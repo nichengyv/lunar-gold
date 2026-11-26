@@ -234,6 +234,18 @@ P4    技术栈评估（结论：不回退）+ 方向评估（按 8.3 信号）
 
 已知不纯点（接受）：`application.yml` 含 app 版本号改成 0.1.4（P8-01）；`SettingsControllerModelsTest` 与 `SettingsController` 同文件，可能含 P8-01 的模型下拉改动。均不影响编译与测试。
 
+**实际执行结果（2026-11-26）**：基线 `mvn clean test` = 736 tests / 0 failures / 18 skipped / BUILD SUCCESS。
+提交顺序调整为「先 C2 再 C1」——因为 `ReActAgentService` 注入了 `WebSearchSettingsService`，先提交 C1 会编译不过。
+
+| 提交 | 哈希 | 内容 | 校验 |
+|---|---|---|---|
+| C2 | `d76c1cd` | 联网搜索产品化 | 10 files, +428/-22；`mvn -o compile` 通过 |
+| C1 | `2042b09` | R8b～R8e 上下文与提示词场景 | 42 files, +3093/-107；`mvn -o compile` 通过 |
+| C3 | `7ecbfc4` | 前端 + P8-01 收口 | 26 files, +877/-619 |
+| C4 | `9cfdec6` | 文档与规格 | 22 files, +1622/-624 |
+
+提交后工作区干净（`git status --porcelain` 无输出）。
+
 ---
 
 ## 12. 关联文档
