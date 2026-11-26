@@ -9,10 +9,19 @@ import { marked } from 'marked';
 import type { Token } from 'marked';
 import DOMPurify from 'dompurify';
 import hljs from 'highlight.js/lib/common';
+import markedKatex from 'marked-katex-extension';
+import 'katex/dist/katex.min.css';
 
 const CACHE_LIMIT = 200;
 /** 已渲染段落缓存：key = token.type + 原始文本，value = HTML */
 const segmentCache = new Map<string, string>();
+
+// KaTeX 的数学标记（MathML）默认会被 DOMPurify 过滤掉 annotation/semantics 及 encoding 属性，
+// 导致公式结构被拆散；这里显式放行，其余 HTML 仍按默认规则清洗。
+const SANITIZE_CONFIG = {
+  ADD_TAGS: ['annotation', 'semantics'],
+  ADD_ATTR: ['encoding']
+};
 
 // 代码块仍然在解析阶段产出语言标签、复制按钮与高亮，避免流式更新时操作 DOM
 marked.use({
@@ -38,9 +47,19 @@ marked.use({
   }
 });
 
+// 模型回答里的 LaTeX（$...$ / $$...$$）交给 KaTeX 渲染，否则会原样显示成一串反斜杠命令。
+// nonStandard 打开：中文行文里 $ 前后常没有空格（如「积分：$$..$$」），按标准规则会漏识别。
+// throwOnError 关闭：个别非法公式退化为红色原文，不影响整段回答展示。
+marked.use(
+  markedKatex({
+    nonStandard: true,
+    throwOnError: false
+  })
+);
+
 /** 整篇解析：非流式内容与流式结束后的最终结果 */
 export function renderMarkdown(content: string): string {
-  return DOMPurify.sanitize(marked.parse(content) as string);
+  return DOMPurify.sanitize(marked.parse(content) as string, SANITIZE_CONFIG);
 }
 
 /** 流式解析：只重新渲染新增/变化的顶层段落，其余命中缓存 */
@@ -66,7 +85,7 @@ export function renderMarkdownStreaming(content: string): string {
   // 只保留本次仍出现的段落，避免跨消息缓存无限增长
   segmentCache.clear();
   next.forEach((html, key) => segmentCache.set(key, html));
-  return DOMPurify.sanitize(parts.join(''));
+  return DOMPurify.sanitize(parts.join(''), SANITIZE_CONFIG);
 }
 
 /** 测试用：清空段落缓存，避免用例之间互相影响 */

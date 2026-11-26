@@ -1,6 +1,7 @@
 package com.capsule.agentkey.tool;
 
 import com.capsule.agentkey.config.Capability;
+import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.service.CapabilityService;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -79,6 +80,32 @@ class ToolRegistryTest {
         assertFalse(registry.hasTool("mcp_demo_read"));
         assertFalse(registry.hasFallback("read_file"), "已关闭的 fallback 不能留在 dispatch 链里");
         assertFalse(registry.unregister("mcp_demo_read"), "重复注销返回 false");
+    }
+
+    @Test
+    void 编程会话不向模型暴露生活类工具() {
+        ToolRegistry registry = registry("desktop");
+        registry.register(tool("read_file", Capability.LOCAL_WORKSPACE));
+        registry.register(tool("write_file", null));
+        registry.register(tool("web_search", null));
+        registry.register(tool("get_current_weather", null));
+        registry.register(tool("get_current_time", null));
+        registry.register(tool("calculator", null));
+
+        var callbackNames = registry.buildToolCallbacks(AgentPolicy.Permission.FULL).stream()
+                .map(cb -> cb.getToolDefinition().name()).toList();
+        assertTrue(callbackNames.contains("read_file"));
+        assertTrue(callbackNames.contains("write_file"));
+        assertFalse(callbackNames.contains("get_current_weather"));
+        assertFalse(callbackNames.contains("get_current_time"));
+        assertFalse(callbackNames.contains("calculator"));
+
+        var rankedNames = registry.buildRankedToolCallbacks("写一个 Java 工具类", AgentPolicy.Permission.FULL).stream()
+                .map(cb -> cb.getToolDefinition().name()).toList();
+        assertTrue(rankedNames.contains("read_file"));
+        assertFalse(rankedNames.contains("get_current_weather"));
+        assertFalse(rankedNames.contains("get_current_time"));
+        assertFalse(rankedNames.contains("calculator"));
     }
 
     private ToolRegistry registry(String profile) {

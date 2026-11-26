@@ -2,6 +2,27 @@
   <div class="page">
     <div class="page-container">
       <div class="card">
+        <h3><Icon name="globe" :size="16" /> 联网搜索</h3>
+        <div class="web-search-row">
+          <div>
+            <div class="web-search-title">使用 Tavily 检索最新信息</div>
+            <div class="web-search-desc">默认关闭。开启后，模型在需要最新信息时会先检索，并在回答中附来源。</div>
+          </div>
+          <el-switch
+            v-model="webSearchEnabled"
+            :disabled="!webSearch.keyConfigured || webSearchLoading"
+            :loading="webSearchLoading"
+            @change="onToggleWebSearch"
+          />
+        </div>
+        <div class="web-search-status" :class="{ 'is-ready': webSearch.ready }">{{ webSearchStatus }}</div>
+        <div class="web-search-actions">
+          <a href="https://app.tavily.com" target="_blank" rel="noopener">获取 Tavily Key</a>
+          <button v-if="!webSearch.keyConfigured" class="btn-small" @click="focusTavily">去配置</button>
+        </div>
+      </div>
+
+      <div class="card">
         <h3><Icon name="key" :size="16" /> API Key 管理</h3>
         <div v-if="loadError" class="empty-state" style="color: var(--danger)">加载失败: {{ loadError }}</div>
         <div v-else-if="keys.length === 0" class="empty-state">
@@ -35,9 +56,10 @@
         <div class="form-row">
           <label>提供商</label>
           <input
+            ref="providerInput"
             v-model.trim="provider"
             type="text"
-            placeholder="DEEPSEEK / SILICONFLOW / 自定义名称"
+            placeholder="DEEPSEEK / SILICONFLOW / TAVILY / 自定义名称"
             list="provider-suggestions"
           >
           <datalist id="provider-suggestions">
@@ -46,6 +68,7 @@
             <option value="OPENAI"></option>
             <option value="ANTHROPIC"></option>
             <option value="OLLAMA"></option>
+            <option value="TAVILY"></option>
           </datalist>
           <small style="color: var(--text-muted); display: block; margin-top: 4px">
             自由输入 provider 名称；保存后在「对话」页可从该 provider 已存 Key 对应的可用模型里选择
@@ -68,15 +91,18 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import * as keysApi from '../api/keys';
+import * as settingsApi from '../api/settings';
+import type { WebSearchState } from '../api/settings';
 import type { KeyInfo } from '../types/api';
 import { formatDateTime } from '../utils/format';
 import Icon from '../components/Icon.vue';
 
 const keys = ref<KeyInfo[]>([]);
 const loadError = ref('');
+const providerInput = ref<HTMLInputElement | null>(null);
 const provider = ref('DEEPSEEK');
 const apiKey = ref('');
 const alias = ref('');
@@ -84,8 +110,23 @@ const status = ref('');
 const statusIsError = ref(false);
 const saving = ref(false);
 const testing = ref(false);
+const webSearch = ref<WebSearchState>({ enabled: false, keyConfigured: false, ready: false });
+const webSearchEnabled = ref(false);
+const webSearchLoading = ref(false);
 
-onMounted(loadKeys);
+const webSearchStatus = computed(() => {
+  if (!webSearch.value.keyConfigured) {
+    return '未配置 Tavily Key，联网不可用';
+  }
+  if (webSearch.value.ready) {
+    return '已开启：模型可在需要时联网检索';
+  }
+  return '已配置 Key，开启后生效';
+});
+
+onMounted(async () => {
+  await Promise.all([loadKeys(), loadWebSearch()]);
+});
 
 async function loadKeys() {
   try {
@@ -94,6 +135,37 @@ async function loadKeys() {
   } catch (e) {
     loadError.value = (e as Error).message;
   }
+}
+
+async function loadWebSearch() {
+  try {
+    webSearch.value = await settingsApi.getWebSearch();
+    webSearchEnabled.value = webSearch.value.enabled && webSearch.value.keyConfigured;
+  } catch {
+    // 设置接口不可用时不阻塞 Key 管理
+  }
+}
+
+async function onToggleWebSearch(value: string | number | boolean) {
+  const enabled = Boolean(value);
+  webSearchLoading.value = true;
+  try {
+    webSearch.value = await settingsApi.updateWebSearch(enabled);
+    webSearchEnabled.value = webSearch.value.enabled && webSearch.value.keyConfigured;
+    ElMessage.success(webSearch.value.ready ? '已开启联网搜索' : '已关闭联网搜索');
+  } catch (e) {
+    webSearchEnabled.value = !enabled;
+    ElMessage.error((e as Error).message);
+  } finally {
+    webSearchLoading.value = false;
+  }
+}
+
+async function focusTavily() {
+  provider.value = 'TAVILY';
+  await nextTick();
+  providerInput.value?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  providerInput.value?.focus();
 }
 
 function setStatus(msg: string, isError = false) {
@@ -112,7 +184,7 @@ async function onSave() {
     setStatus('保存成功');
     apiKey.value = '';
     alias.value = '';
-    await loadKeys();
+    await Promise.all([loadKeys(), loadWebSearch()]);
   } catch (e) {
     setStatus((e as Error).message, true);
   } finally {
@@ -145,9 +217,52 @@ async function onDelete(id: number) {
   }
   try {
     await keysApi.deleteKey(id);
-    await loadKeys();
+    await Promise.all([loadKeys(), loadWebSearch()]);
   } catch (e) {
     ElMessage.error('删除失败: ' + (e as Error).message);
   }
 }
 </script>
+
+<style scoped>
+.web-search-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.web-search-title {
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.web-search-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.web-search-status {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.web-search-status.is-ready {
+  color: var(--success, #22c55e);
+}
+
+.web-search-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.web-search-actions a {
+  color: var(--accent, #3b82f6);
+  text-decoration: none;
+}
+</style>

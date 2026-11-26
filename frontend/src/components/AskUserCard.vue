@@ -5,6 +5,9 @@
  * 和 ApprovalCard（危险工具审批）并列的第二张"用户在环"卡片：
  * 审批是"风险门禁"（要不要让 agent 执行危险操作），
  * 这张是"决策分支"（agent 停下来问方向选 A 还是 B）。
+ *
+ * 设计约束：**用户必须明确做出选择才能提交**——
+ * 不选也能自动用推荐项的行为已移除，避免临时离开时 agent 替用户做决定。
  */
 import { computed, ref } from 'vue';
 import { useChatStore } from '../stores/chat';
@@ -28,16 +31,10 @@ function isRecommended(opt: { label: string; description?: string; recommended?:
   return opt.recommended ?? /recommended|推荐/i.test(`${opt.label} ${opt.description ?? ''}`);
 }
 
-/** 未选择时提交采用的默认项：推荐项优先，没有标记则第一项（与后端 markRecommended 保持一致） */
-const defaultOption = computed(() => {
-  const opts = props.question.options ?? [];
-  return opts.find(isRecommended)?.label ?? opts[0]?.label;
-});
-
+/** 必须明确选择一个选项或输入文本才能提交 */
 const canSubmit = computed(() => {
   if (submitted.value) return false;
-  if (selected.value.length || custom.value.trim()) return true;
-  return hasOptions.value; // 有选项时不选也能提交，默认采用推荐项
+  return selected.value.length > 0 || custom.value.trim().length > 0;
 });
 
 function toggleOption(label: string) {
@@ -56,16 +53,9 @@ function isSelected(label: string) {
 }
 
 async function submit() {
-  if (submitted.value) return;
+  if (!canSubmit.value) return;
   const customText = custom.value.trim();
-  let picked = selected.value;
-  if (!picked.length && !customText && defaultOption.value) {
-    // 没选也没填：直接采用推荐项，不阻塞流程
-    picked = [defaultOption.value];
-  }
-  if (!picked.length && !customText) {
-    return; // 既无选项也无输入，无法提交
-  }
+  const picked = selected.value;
   submitted.value = true;
   try {
     await chat.answerUserQuestion(
@@ -80,13 +70,10 @@ async function submit() {
   }
 }
 
-/** J/K 切换 / Enter 提交 / Esc 清空 */
+/** Esc 清空选择，不自动提交 */
 function onKeydown(e: KeyboardEvent) {
   if (submitted.value) return;
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    void submit();
-  } else if (e.key === 'Escape') {
+  if (e.key === 'Escape') {
     selected.value = [];
     custom.value = '';
   }
@@ -134,7 +121,7 @@ function onKeydown(e: KeyboardEvent) {
     </div>
 
     <div class="userq-actions">
-      <span class="userq-hint">{{ question.multiSelect ? '可多选 · ' : '' }}不选则默认推荐项 · 也可直接在输入框输入回答</span>
+      <span class="userq-hint">{{ question.multiSelect ? '可多选' : '请选择一个选项' }}</span>
       <button class="userq-submit" :disabled="!canSubmit" @click="submit">
         {{ submitted ? '已回答' : '提交回答' }}
       </button>

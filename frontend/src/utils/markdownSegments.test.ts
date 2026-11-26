@@ -52,4 +52,24 @@ describe('markdownSegments', () => {
   it('空内容返回空字符串', () => {
     expect(renderMarkdownStreaming('')).toBe('');
   });
+
+  it('把 LaTeX 公式渲染成 KaTeX 结构，而不是原样输出反斜杠命令', () => {
+    const inline = renderMarkdown('牛顿第二定律 $F=ma$ 很简单。');
+    expect(inline).toContain('class="katex"');
+    expect(inline).not.toContain('$F=ma$');
+  });
+
+  it('行内出现的块级公式（中文冒号后接 $$...$$）也能渲染', () => {
+    const html = renderMarkdown('该曲面积分的积分：$$\\oint_S \\mathbf{F}\\cdot d\\mathbf{S} = \\iint_V \\nabla\\cdot\\mathbf{F}\\,dV$$');
+    expect(html).toContain('class="katex"');
+    expect(html).toContain('katex-display');
+    expect(html).not.toContain('$$');
+  });
+
+  it('流式分段渲染同样渲染公式', () => {
+    const content = '公式 $E=mc^2$。\n\n独立成行：\n\n$$\\int_0^1 x\\,dx$$';
+    const streamed = renderMarkdownStreaming(content);
+    expect(streamed).toContain('class="katex"');
+    expect(streamed).toBe(renderMarkdown(content));
+  });
 });

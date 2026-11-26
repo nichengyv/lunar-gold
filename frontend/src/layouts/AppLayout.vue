@@ -139,12 +139,6 @@
                       :class="{ 'match-hit': part.hit }"
                     >{{ part.text }}</span>
                   </div>
-                  <span
-                    v-if="sessionRunMeta(s)"
-                    class="session-dot"
-                    :class="sessionRunClass(s)"
-                    :title="sessionRunTitle(s)"
-                  ></span>
                   <div class="session-time" :title="formatDateTime(s.updateTime)">{{
                     formatRelativeTime(s.updateTime)
                   }}</div>
@@ -297,7 +291,7 @@
             <el-input v-model="wsName" placeholder="例如：我的博客项目、Lunar Gold" maxlength="50" />
           </div>
           <div class="ws-field">
-            <label>工作区文件夹 <span class="required">*</span></label>
+            <label>工作区文件夹（可选）</label>
             <el-input
               v-model="wsPath"
               placeholder="直接粘贴路径，或点右侧「浏览…」"
@@ -307,7 +301,7 @@
                 <el-button :loading="pickingFolder" @click="pickFolderFor('new')">浏览…</el-button>
               </template>
             </el-input>
-            <p class="ws-hint">Agent 只能读写该文件夹内的内容。</p>
+            <p class="ws-hint">留空也可以，之后可在工作区设置里再绑定。Agent 只能读写该文件夹内的内容。</p>
           </div>
         </div>
         <template #footer>
@@ -355,7 +349,7 @@ import * as agentApi from '../api/agent';
 import WorkspaceFileTree from '../components/WorkspaceFileTree.vue';
 import WorkbenchDock from '../components/WorkbenchDock.vue';
 import Icon from '../components/Icon.vue';
-import type { FileNode, MessageSearchHit, ProjectInfo, SessionInfo } from '../types/api';
+import type { FileNode, MessageSearchHit, ProjectInfo } from '../types/api';
 
 const route = useRoute();
 const router = useRouter();
@@ -602,29 +596,6 @@ function matchedSessions(projectId: number) {
   return list.filter((s) => (s.title || '').toLowerCase().includes(kw));
 }
 
-// ——— P5-12-2：任务状态点（运行中 / 待审批 / 已完成 / 失败）———
-const RUN_STATE_META: Record<string, { cls: string; text: string }> = {
-  RUNNING: { cls: 'running', text: '运行中' },
-  WAITING_APPROVAL: { cls: 'waiting', text: '待审批' },
-  SUCCEEDED: { cls: 'done', text: '已完成' },
-  FAILED: { cls: 'failed', text: '失败' },
-  CANCELLED: { cls: 'cancelled', text: '已停止' }
-};
-
-/** 运行中的轮次优先（runs/running 实时态），其次用会话列表里最近一轮的终态 */
-function sessionRunMeta(s: SessionInfo): { cls: string; text: string } | null {
-  return RUN_STATE_META[chat.runningRunMap[s.id] || s.lastRunState || ''] || null;
-}
-
-function sessionRunClass(s: SessionInfo): string {
-  const meta = sessionRunMeta(s);
-  return meta ? `is-${meta.cls}` : '';
-}
-
-function sessionRunTitle(s: SessionInfo): string {
-  return sessionRunMeta(s)?.text || '';
-}
-
 const filteredProjects = computed(() => {
   const kw = wsKeyword.value.trim().toLowerCase();
   if (!kw) return project.projects;
@@ -745,8 +716,6 @@ onMounted(async () => {
     console.warn('[Project] 加载失败', e);
   }
   await chat.loadAllSessions();
-  // P5-12-2：侧栏状态点需要知道哪些任务还在跑（非对话页进入时也刷新一次）
-  chat.refreshRunningRuns();
   // C2: 拉用户设置的默认值（默认模型/推理档位/权限），否则前端硬编码值不会同步后端
   chat.fetchDefaults();
   // 刷新/首屏：拉审查流，避免待审查的文件变更卡片消失（仅桌面端有文件审查）
@@ -885,20 +854,21 @@ async function saveWorkspace() {
     ElMessage.warning('请输入工作区名称');
     return;
   }
-  if (!wsPath.value.trim()) {
-    ElMessage.warning('请选择工作区文件夹');
-    return;
-  }
   wsSaving.value = true;
   try {
     const created = await project.create(wsName.value.trim());
-    // 新建后绑定文件夹
-    await project.setWorkspacePath(wsPath.value.trim());
+    // 文件夹可选：填了才绑定
+    const bound = wsPath.value.trim();
+    if (bound) {
+      await project.setWorkspacePath(bound);
+    }
     chat.onProjectChanged();
     await chat.loadAllSessions();
     expanded[created.id] = true;
     router.push('/chat');
-    ElMessage.success(`已创建工作区「${created.name}」并绑定文件夹`);
+    ElMessage.success(bound
+      ? `已创建工作区「${created.name}」并绑定文件夹`
+      : `已创建工作区「${created.name}」`);
     wsDialogVisible.value = false;
   } catch (e) {
     if (e instanceof Error && e.message) ElMessage.error(e.message);

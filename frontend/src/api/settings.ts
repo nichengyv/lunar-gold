@@ -37,6 +37,21 @@ export interface HealthInfo {
   uptimeMs: number;
 }
 
+/** 联网搜索状态：开关、是否已配置 Tavily Key、是否真正可用 */
+export interface WebSearchState {
+  enabled: boolean;
+  keyConfigured: boolean;
+  ready: boolean;
+}
+
+export function getWebSearch(): Promise<WebSearchState> {
+  return http.get<never, ApiResponse<WebSearchState>>('/api/settings/web-search').then(unwrap);
+}
+
+export function updateWebSearch(enabled: boolean): Promise<WebSearchState> {
+  return http.put<never, ApiResponse<WebSearchState>>('/api/settings/web-search', { enabled }).then(unwrap);
+}
+
 /** 后端健康检查 + 版本信息 */
 export function getHealth(): Promise<HealthInfo> {
   return http.get<never, ApiResponse<HealthInfo>>('/api/health').then(unwrap);

@@ -168,9 +168,7 @@ export const useChatStore = defineStore('chat', {
     // 为空表示尚未配置，界面应提示用户先在「模型服务」添加 API Key
     defaultModel: '' as string,
     defaultReasoning: 'STANDARD' as ReasoningLevel,
-    defaultPermission: 'MANUAL' as PermissionLevel,
-    /** P5-12-2：仍在运行 / 等待审批的轮次，按会话 id 索引，侧栏与空态共用 */
-    runningRunMap: {} as Record<number, string>
+    defaultPermission: 'MANUAL' as PermissionLevel
   }),
 
   getters: {
@@ -366,44 +364,6 @@ export const useChatStore = defineStore('chat', {
       if (projectId != null) {
         this.sessionsByProject = { ...this.sessionsByProject, [projectId]: list };
       }
-    },
-
-    /** P5-12-2：刷新仍在运行/待审批的轮次，驱动侧栏与空态的状态点 */
-    async refreshRunningRuns() {
-      try {
-        const runs = await agentApi.listRunningRuns();
-        const map: Record<number, string> = {};
-        for (const r of runs) {
-          if (r.sessionId != null) map[r.sessionId] = r.state;
-        }
-        this.runningRunMap = map;
-      } catch {
-        // 状态点是辅助信息，查询失败按没有运行中的任务处理
-        this.runningRunMap = {};
-      }
-    },
-
-    /**
-     * P5-12-2：本地更新某个会话的状态点。
-     * 轮次刚开始/刚结束时后端落库有毫秒级延迟，先用本地结果覆盖，避免侧栏状态点滞后一拍。
-     */
-    markSessionRunState(
-      sessionId: number | null,
-      state: 'RUNNING' | 'WAITING_APPROVAL' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED'
-    ) {
-      if (sessionId == null) return;
-      const patch = (list: SessionInfo[]) =>
-        list.map((s) => (s.id === sessionId ? { ...s, lastRunState: state } : s));
-      this.sessions = patch(this.sessions);
-      const map: Record<number, SessionInfo[]> = {};
-      for (const [pid, list] of Object.entries(this.sessionsByProject)) {
-        map[Number(pid)] = patch(list);
-      }
-      this.sessionsByProject = map;
-      const runs = { ...this.runningRunMap };
-      if (state === 'RUNNING') runs[sessionId] = 'RUNNING';
-      else delete runs[sessionId];
-      this.runningRunMap = runs;
     },
 
     /** 侧栏需要展示所有工作区下的会话，逐个工作区拉一次（工作区数量少，可接受） */
@@ -987,11 +947,8 @@ export const useChatStore = defineStore('chat', {
               if (isNewSession && sentAttachments.length > 0) {
                 msgs.mergeSessionAttachments(id, sentAttachments);
               }
-              // P5-12-2：新任务一建立就在侧栏点亮运行态，不用等列表接口回来
-              this.markSessionRunState(id, 'RUNNING');
               this.loadSessions();
             },
-            onSessionState: (state) => this.markSessionRunState(this.currentSessionId, state),
             markStage: (key) => this.markLiveStage(key),
             recoverRun: (runId, target) => this.recoverRun(runId, target)
           }
@@ -1001,11 +958,6 @@ export const useChatStore = defineStore('chat', {
         aiMsg.durationMs = Date.now() - startedAt;
         if (streamSession.isActive(controller)) streamSession.release(controller);
         this.isProcessing = false;
-        // P5-12-2：本轮收尾，侧栏状态点落到终态（失败 / 停止 / 完成）
-        this.markSessionRunState(
-          this.currentSessionId,
-          aiMsg.failed ? 'FAILED' : aiMsg.stopped ? 'CANCELLED' : 'SUCCEEDED'
-        );
         // 生成结束后刷新审查流与任务交付视图
         void this.refreshChanges();
       }
@@ -1031,7 +983,6 @@ export const useChatStore = defineStore('chat', {
       const stream = useStreamStore();
       stream.beginRun(startedAt);
       stream.setRunId(runId);
-      this.markSessionRunState(this.currentSessionId, 'RUNNING');
 
       const controller = streamSession.begin();
       streamSession.cancelRecovery();
@@ -1042,7 +993,6 @@ export const useChatStore = defineStore('chat', {
           signal: controller.signal,
           getSessionId: () => this.currentSessionId,
           onSessionCreated: () => undefined,
-          onSessionState: (state) => this.markSessionRunState(this.currentSessionId, state),
           markStage: (key) => this.markLiveStage(key),
           recoverRun: (id, t) => this.recoverRun(id, t)
         });
@@ -1050,10 +1000,6 @@ export const useChatStore = defineStore('chat', {
         target.durationMs = Date.now() - startedAt;
         if (streamSession.isActive(controller)) streamSession.release(controller);
         this.isProcessing = false;
-        this.markSessionRunState(
-          this.currentSessionId,
-          target.failed ? 'FAILED' : target.stopped ? 'CANCELLED' : 'SUCCEEDED'
-        );
         void this.refreshChanges();
       }
     },

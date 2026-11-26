@@ -113,8 +113,7 @@ describe('chat store', () => {
     expect(agentApi.stopGeneration).toHaveBeenCalledWith(3);
   });
 
-  it('提交审批后回到运行中，审批项标记为已处理', async () => {
-    const states: Array<string | undefined> = [];
+  it('提交审批后审批项标记为已处理', async () => {
     streamChatMock.mockImplementation(async (_payload, hooks) => {
       hooks.onSessionId?.(3);
       hooks.onRunId?.(9);
@@ -126,17 +125,13 @@ describe('chat store', () => {
         preview: 'a.txt',
         expiresAt: Date.now() + 60_000
       } as never);
-      states.push(useChatStore().runningRunMap[3]);
       hooks.onApprovalResolved?.('ap-1', 'APPROVE');
-      states.push(useChatStore().runningRunMap[3]);
       hooks.onDone?.('');
     });
 
     const store = useChatStore();
     await store.sendMessage('改文件');
 
-    // 待审批时从运行集移除，处理完回到 RUNNING
-    expect(states).toEqual([undefined, 'RUNNING']);
     expect(store.pendingApprovals[0].approvalId).toBe('ap-1');
     expect(store.pendingApprovals[0].resolved).toBe('APPROVE');
   });

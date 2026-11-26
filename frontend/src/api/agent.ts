@@ -84,6 +84,25 @@ export function deleteSession(sessionId: number): Promise<void> {
   return http.delete<never, ApiResponse<void>>(`/api/agent/sessions/${sessionId}`).then(unwrap);
 }
 
+/** R8d：上一任务仍未完成时的目标快照；没有未完成任务时返回 null */
+export interface TaskStateInfo {
+  objective: string;
+  status: string;
+  unfinished: boolean;
+  steps: { title: string; status: string }[];
+}
+
+export function getTaskState(sessionId: number): Promise<TaskStateInfo | null> {
+  return http
+    .get<never, ApiResponse<TaskStateInfo | null>>(`/api/agent/sessions/${sessionId}/task-state`)
+    .then(unwrap);
+}
+
+/** R8d：清除上一任务的任务态跟踪（不删除历史计划与事件） */
+export function clearTaskState(sessionId: number): Promise<void> {
+  return http.delete<never, ApiResponse<void>>(`/api/agent/sessions/${sessionId}/task-state`).then(unwrap);
+}
+
 /** 通知后端停止生成：让 ReAct 循环和运行中的终端命令及时中止 */
 export function stopGeneration(sessionId: number): Promise<void> {
   return http

@@ -31,6 +31,7 @@
               <el-select
                 v-model="local.defaultModel"
                 class="full-width"
+                placeholder="尚未配置模型"
                 :loading="modelsLoading"
                 @change="saveChatDefaults"
               >
@@ -253,32 +254,13 @@
         <template v-else-if="activeTab === 'about'">
           <div class="section">
             <h2 class="section-title">应用信息</h2>
-            <p class="section-desc">查看当前版本、运行环境和本地服务状态</p>
+            <p class="section-desc">查看当前应用版本</p>
 
             <div class="card">
               <h3><Icon name="info" :size="15" /> Lunar Gold</h3>
               <div class="about-row">
                 <span class="about-label">应用版本</span>
                 <span class="about-value">{{ displayVersion }}</span>
-              </div>
-              <div class="about-row">
-                <span class="about-label">后端版本</span>
-                <span class="about-value">{{ meta.info?.version || '—' }}</span>
-              </div>
-              <div class="about-row">
-                <span class="about-label">部署模式</span>
-                <span class="about-value">{{ deploymentMode }}</span>
-              </div>
-              <div class="about-row">
-                <span class="about-label">后端状态</span>
-                <span class="about-value">
-                  <span class="status-dot" :class="health?.status === 'UP' ? 'up' : health ? 'down' : ''"></span>
-                  {{ health?.status === 'UP' ? '在线' : health ? '离线' : '未获取' }}
-                </span>
-              </div>
-              <div class="about-row">
-                <span class="about-label">运行时长</span>
-                <span class="about-value">{{ health ? formatUptime(health.uptimeMs) : '—' }}</span>
               </div>
             </div>
 
@@ -324,7 +306,7 @@ import ExperienceDiagnosticsPanel from '../components/ExperienceDiagnosticsPanel
 import MetricsPanel from '../components/MetricsPanel.vue';
 import KeysView from './KeysView.vue';
 import Icon from '../components/Icon.vue';
-import type { ModelInfo, HealthInfo, ChatDefaults } from '../api/settings';
+import type { ModelInfo, ChatDefaults } from '../api/settings';
 import type { McpStatusResponse } from '../api/mcp';
 
 const router = useRouter();
@@ -334,13 +316,8 @@ const auth = useAuthStore();
 const meta = useMetaStore();
 
 const displayVersion = computed(() => {
-  if (meta.mode === 'DESKTOP') return meta.desktopAppVersion || '未知';
+  if (meta.mode === 'DESKTOP') return meta.desktopAppVersion || meta.info?.version || '—';
   return meta.info?.version || '—';
-});
-const deploymentMode = computed(() => {
-  if (meta.mode === 'DESKTOP') return '桌面端';
-  if (meta.mode === 'CLOUD') return 'Web / 云端';
-  return '未知';
 });
 
 const BASE_TABS = [
@@ -439,6 +416,16 @@ function normalizePermission(p: string | undefined): ChatDefaults['permission'] 
   return 'MANUAL';
 }
 
+/** 默认模型为空或已失效时，自动选中第一个可用模型（只在界面与当前会话生效，不回写后端） */
+function applyModelFallback() {
+  const exists = models.value.some((m) => m.id === local.defaultModel);
+  if (exists) return;
+  const first = models.value.find((m) => m.available);
+  if (!first) return;
+  local.defaultModel = first.id;
+  chat.defaultModel = first.id;
+}
+
 async function loadDefaults() {
   try {
     const d = await settingsApi.getDefaults();
@@ -456,15 +443,12 @@ async function loadDefaults() {
 const mcpStatus = ref<McpStatusResponse | null>(null);
 const mcpLoading = ref(false);
 
-// Health
-const health = ref<HealthInfo | null>(null);
-
+// 初始化
 onMounted(async () => {
   if (meta.has('MCP_READ')) loadMcp();
-  loadHealth();
   await loadAccount();
-  loadDefaults();
-  loadModels();
+  await Promise.all([loadDefaults(), loadModels()]);
+  applyModelFallback();
 });
 
 async function loadMcp() {
@@ -475,10 +459,6 @@ async function loadMcp() {
     local.mcpEnabled = status.enabled;
   } catch { /* 静默 */ }
   finally { mcpLoading.value = false; }
-}
-
-async function loadHealth() {
-  try { health.value = await settingsApi.getHealth(); } catch { /* 静默 */ }
 }
 
 async function loadAccount() {
@@ -550,17 +530,6 @@ async function onPasswordChange() {
   } finally {
     account.changing = false;
   }
-}
-
-function formatUptime(ms: number): string {
-  const sec = Math.floor(ms / 1000);
-  if (sec < 60) return `${sec}s`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m ${sec % 60}s`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `${hr}h ${min % 60}m`;
-  const day = Math.floor(hr / 24);
-  return `${day}d ${hr % 24}h`;
 }
 </script>
 

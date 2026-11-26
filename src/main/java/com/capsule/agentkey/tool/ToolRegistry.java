@@ -125,6 +125,13 @@ public class ToolRegistry {
     private static final Set<String> WRITE_TOOLS = Set.of("write_file", "edit_file", "delete_file");
     private static final Set<String> EXECUTE_TOOLS = Set.of("run_command");
 
+    /**
+     * P8-01：编程会话不向模型暴露生活类工具。
+     * 仍保留注册：MCP fallback、既有会话与直接 dispatch 不受影响。
+     */
+    private static final Set<String> NON_CODING_TOOLS =
+            Set.of("get_current_weather", "get_current_time", "calculator");
+
     private boolean isAllowed(BaseTool tool, AgentPolicy.Permission permission) {
         if (permission == null) return true;
         String toolName = tool.getName();
@@ -142,6 +149,7 @@ public class ToolRegistry {
             List<ToolCallback> callbacks = new ArrayList<>();
             for (BaseTool tool : tools.values()) {
                 if (tool.isFallback()) continue; // 第五十九批：fallback 工具不给模型看
+                if (NON_CODING_TOOLS.contains(tool.getName())) continue;
                 if (!isAllowed(tool, p)) continue;
                 callbacks.add(tool.toToolCallback());
             }
@@ -286,6 +294,7 @@ public class ToolRegistry {
         List<BaseTool> candidates = new ArrayList<>();
         for (BaseTool t : tools.values()) {
             if (t.isFallback()) continue;
+            if (NON_CODING_TOOLS.contains(t.getName())) continue;
             if (!isAllowed(t, permission)) continue;
             // P7-06：ask_user_question 依赖 SSE 通道与 Run 挂起；非流式 / 无 Run 上下文时不暴露给模型
             if ("ask_user_question".equals(t.getName())) {

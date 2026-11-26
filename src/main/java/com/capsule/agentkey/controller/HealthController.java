@@ -27,7 +27,7 @@ import java.util.Map;
 public class HealthController {
 
     /** 对外 API 契约版本：公开子集发生破坏性变更时递增 */
-    public static final int API_CONTRACT_VERSION = 1;
+    public static final int API_CONTRACT_VERSION = 2;
 
     private static final String SERVER_VERSION = "1.0.0-SNAPSHOT";
 

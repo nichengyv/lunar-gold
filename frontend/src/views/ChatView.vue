@@ -50,19 +50,20 @@
             </template>
           </div>
 
-          <!-- 会话缩略导航：右侧每轮一条横线。当前窗口对应那条拉长高亮，悬停其他横线预览该轮问答 -->
+          <!-- 会话缩略导航：右侧每轮一个月相。当前视口那轮为满月，越往上越亏、越往下越缺；
+               最多同时 7 个轨道，当前是最新一轮时下方没有下弦月 -->
           <div v-if="turns.length > 1" class="turn-minimap">
             <button
-              v-for="(t, index) in visibleTurns"
+              v-for="(t, i) in visibleTurns"
               :key="t.id"
               class="turn-tick"
               :class="{ active: activeTurnId === t.id, hovered: hoverTurnId === t.id }"
-              :aria-label="`跳到第 ${index + 1} 轮问答`"
+              :aria-label="`跳到第 ${visibleStart + i + 1} 轮问答`"
               :aria-current="activeTurnId === t.id ? 'true' : undefined"
               @mouseenter="hoverTurnId = t.id"
               @mouseleave="hoverTurnId = null"
               @click="jumpToTurn(t.id)"
-            ><span class="turn-tick-bar"></span></button>
+            ><span class="moon" :class="moonPhase(visibleStart + i)"></span></button>
             <div v-if="hoveredTurn && hoveredIndex >= 0" class="turn-tip" :style="{ '--tip-top': tipTop }">
               <div class="turn-tip-q">{{ questionText(hoveredTurn.question) }}</div>
               <div class="turn-tip-a">{{ answerExcerpt(hoveredTurn.answer) }}</div>
@@ -122,43 +123,25 @@
           <!-- P7-06：agent 执行中决策询问卡片 -->
           <AskUserCard v-if="chat.pendingUserQuestion" :question="chat.pendingUserQuestion" />
 
-          <!-- P5-10-3：长任务执行进度：五阶段时间线 + 轮次/token/时间预算 -->
-          <div v-if="showTaskProgress" class="task-progress" :class="{ 'is-warning': budgetWarning }">
-            <div class="tp-head">
-              <span class="tp-label">执行进度</span>
-              <span class="tp-current">
-                第 {{ currentStageIndex }} 步 · {{ currentStage?.label || '理解' }}
-                <span class="tp-current-time">{{ currentStage ? stageTimeText(currentStage) : '00:00' }}</span>
-              </span>
-              <span class="tp-budget">{{ budgetText }}</span>
-            </div>
-            <div class="tp-stages">
-              <span
-                v-for="s in stageTimeline"
-                :key="s.key"
-                class="tp-stage"
-                :class="'is-' + s.status"
-              >
-                <span class="tp-stage-dot"></span>
-                <span class="tp-stage-label">{{ s.label }}</span>
-                <span class="tp-stage-time">{{ stageTimeText(s) }}</span>
-              </span>
-            </div>
-            <div v-if="budgetWarningText" class="tp-warning">
-              <Icon name="alert" :size="12" /> {{ budgetWarningText }}
-            </div>
-          </div>
-
-          <!-- 计划条：Agent 处理多步任务时显示，可折叠；点「详情」打开工作台的计划面板 -->
-          <div v-if="currentPlan && !planHidden" class="plan-strip" :class="{ collapsed: planCollapsed }">
+          <!-- 轻量计划条：Trae 风格，完成项对勾 + 进行中圆点；默认折叠，点击展开 -->
+          <div v-if="currentPlan && currentPlan.steps.length >= 2" class="plan-strip lite"
+               :class="{ collapsed: planCollapsed }">
             <div class="plan-strip-head" @click="planCollapsed = !planCollapsed">
               <Icon :name="planCollapsed ? 'chevron-right' : 'chevron-down'" :size="11" class="plan-strip-chev" />
-              <span class="plan-strip-label">任务计划</span>
-              <span class="plan-strip-current" :title="currentStepTitle">{{ currentStepTitle }}</span>
-              <span class="plan-strip-count">{{ planDone }}/{{ planTotal }}</span>
-              <span class="plan-strip-track"><span class="plan-strip-bar" :style="{ width: planPercent + '%' }"></span></span>
-              <button class="plan-strip-detail" @click.stop="openPlanDock">详情</button>
-              <button class="plan-strip-close" title="关闭" @click.stop="planHidden = true">×</button>
+              <template v-if="runningStep">
+                <span class="plan-strip-mark is-in_progress">
+                  <span class="plan-strip-dot"></span>
+                </span>
+                <span class="plan-strip-title">{{ runningStep.title }}</span>
+              </template>
+              <template v-else-if="completedSteps.length">
+                <Icon name="check" :size="11" class="plan-strip-mark is-completed" />
+                <span class="plan-strip-title">
+                  {{ completedSteps[completedSteps.length - 1].title }}
+                  <span v-if="currentPlan.steps.length > 2" class="plan-strip-sub">（{{ planDone }}/{{ planTotal }}）</span>
+                </span>
+              </template>
+              <span v-else class="plan-strip-title">{{ currentPlan.steps[0].title }}</span>
             </div>
             <div v-if="!planCollapsed" class="plan-strip-body">
               <div
@@ -171,7 +154,7 @@
                   <Icon v-if="s.status === 'completed'" name="check" :size="10" />
                   <Icon v-else-if="s.status === 'aborted'" name="x" :size="10" />
                   <span v-else-if="s.status === 'in_progress'" class="plan-strip-dot"></span>
-                  <span v-else class="plan-strip-index">{{ i + 1 }}</span>
+                  <span v-else class="plan-strip-pending"></span>
                 </span>
                 <span class="plan-strip-text">{{ s.title }}</span>
               </div>
@@ -218,6 +201,14 @@
             >
               重新加载
             </button>
+          </div>
+
+          <!-- R8d：上一任务未完成时才出现；清除后本轮及后续不再关联它 -->
+          <div v-if="pendingTaskState && !chat.isProcessing" class="task-state-banner">
+            <span class="task-state-banner-text">
+              上一任务未完成：<strong>{{ pendingTaskState.objective }}</strong>
+            </span>
+            <button class="task-state-banner-btn" @click="clearPendingTaskState">清除</button>
           </div>
 
           <div class="input-bar">
@@ -321,7 +312,7 @@
             <div class="input-bar-row-bottom">
               <div class="input-bar-footer">
                 <!-- 模型 -->
-                <el-dropdown class="pill-dropdown" trigger="click" @command="onModelChange">
+                <el-dropdown v-if="modelOptions.length" class="pill-dropdown" trigger="click" @command="onModelChange">
                   <span class="chat-pill chat-pill-btn" :title="`切换对话模型：${chat.model}`">
                     <Icon name="cpu" :size="11" /> {{ chat.model }}
                   </span>
@@ -333,6 +324,14 @@
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
+                <router-link
+                  v-else
+                  to="/settings"
+                  class="chat-pill chat-pill-btn"
+                  title="尚未配置模型，前往 设置 → 模型服务 添加 API Key"
+                >
+                  <Icon name="cpu" :size="11" /> 配置模型
+                </router-link>
                 <!-- 推理档位 -->
                 <el-dropdown class="pill-dropdown" trigger="click" @command="onReasoningChange">
                   <span class="chat-pill chat-pill-btn" :title="`调整推理档位：${reasoningLabel}`">
@@ -359,6 +358,7 @@
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
+
               </div>
             </div>
           </div>
@@ -403,13 +403,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { ElMessage } from 'element-plus';
-import { buildStageTimeline, isBatchApprovable, TASK_STAGES, useChatStore } from '../stores/chat';
+import { isBatchApprovable, useChatStore } from '../stores/chat';
 import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
 import * as workspaceApi from '../api/workspace';
 import * as knowledgeApi from '../api/knowledge';
 import * as settingsApi from '../api/settings';
+import * as agentApi from '../api/agent';
 import type { ModelInfo } from '../api/settings';
+import type { TaskStateInfo } from '../api/agent';
 import { createFrameThrottle } from '../utils/frameThrottle';
 import { trapTabKey } from '../utils/focusTrap';
 import { isReducedMotion } from '../utils/motion';
@@ -423,7 +425,7 @@ import ApprovalCard from '../components/ApprovalCard.vue';
 import AskUserCard from '../components/AskUserCard.vue';
 import Icon from '../components/Icon.vue';
 import type { DocumentInfo } from '../types/api';
-import type { PermissionLevel, PlanSnapshot, ReasoningLevel, SubtaskUpdate, TaskStageItem } from '../types/chat';
+import type { PermissionLevel, PlanSnapshot, ReasoningLevel, SubtaskUpdate } from '../types/chat';
 
 /** P5-09：历史加载失败时也能直接带走诊断，不用先去设置页 */
 function exportDiagnostics() {
@@ -885,8 +887,8 @@ watch(
   }
 );
 
-// ——— 计划条：折叠状态只在前端保留 ———
-const planCollapsed = ref(false);
+// ——— 轻量计划条：默认折叠，只展示摘要；点箭头展开看完整步骤清单 ———
+const planCollapsed = ref(true);
 const planHidden = ref(false);
 const currentPlan = computed<PlanSnapshot | null>(() => {
   // 运行中只认本次任务的实时快照：新任务还没产出计划时不回落到历史，否则会弹上一个任务的卡片
@@ -895,6 +897,56 @@ const currentPlan = computed<PlanSnapshot | null>(() => {
   const last = [...chat.messages].reverse().find((m) => m.role === 'assistant');
   return last?.plan?.steps?.length ? last.plan : null;
 });
+
+/** 进行中的步骤（最多一个）；用于头部摘要 */
+const runningStep = computed(() =>
+  currentPlan.value?.steps.find((s) => s.status === 'in_progress')
+);
+
+/** 已完成的步骤列表；头部展示最后一个完成项的标题 */
+const completedSteps = computed(() =>
+  (currentPlan.value?.steps ?? []).filter((s) => s.status === 'completed')
+);
+
+const planTotal = computed(() => currentPlan.value?.steps.length ?? 0);
+const planDone = computed(() => completedSteps.value.length);
+
+// ——— R8d：上一任务未完成的横幅。只在会话切换与任务结束时刷新，运行中隐藏 ———
+const pendingTaskState = ref<TaskStateInfo | null>(null);
+
+async function refreshPendingTaskState() {
+  const sessionId = chat.currentSessionId;
+  if (!sessionId || chat.isProcessing) {
+    pendingTaskState.value = null;
+    return;
+  }
+  try {
+    pendingTaskState.value = await agentApi.getTaskState(sessionId);
+  } catch {
+    // 任务态只是辅助提示，失败不影响对话
+    pendingTaskState.value = null;
+  }
+}
+
+async function clearPendingTaskState() {
+  const sessionId = chat.currentSessionId;
+  if (!sessionId) return;
+  try {
+    await agentApi.clearTaskState(sessionId);
+    pendingTaskState.value = null;
+    ElMessage.success('已清除上一任务状态');
+  } catch {
+    ElMessage.error('清除失败，请重试');
+  }
+}
+
+watch(
+  () => [chat.currentSessionId, chat.isProcessing] as const,
+  () => {
+    void refreshPendingTaskState();
+  },
+  { immediate: true }
+);
 
 // R7c：串行子智能体的轻量状态条；子任务全部结束或没有委派时不展示
 const currentSubtasks = computed<SubtaskUpdate[]>(() => {
@@ -923,110 +975,6 @@ watch(
     }
   }
 );
-const planTotal = computed(() => currentPlan.value?.steps.length ?? 0);
-const planDone = computed(() => currentPlan.value?.steps.filter((s) => s.status === 'completed').length ?? 0);
-const planPercent = computed(() => (planTotal.value ? Math.round((planDone.value / planTotal.value) * 100) : 0));const currentStepTitle = computed(() => {
-  const steps = currentPlan.value?.steps ?? [];
-  const running = steps.find((s) => s.status === 'in_progress');
-  if (running) return '进行中：' + running.title;
-  const pending = steps.find((s) => s.status === 'pending');
-  if (pending) return '待开始：' + pending.title;
-  return steps.length ? '全部步骤已完成' : '';
-});
-
-function openPlanDock() {
-  chat.openDock('plan');
-}
-
-// ——— P5-10-3：阶段时间线与预算 ———
-const nowTick = ref(Date.now());
-let progressTimer: number | undefined;
-
-watch(
-  () => chat.isProcessing,
-  (busy) => {
-    if (progressTimer != null) {
-      window.clearInterval(progressTimer);
-      progressTimer = undefined;
-    }
-    if (busy) {
-      nowTick.value = Date.now();
-      progressTimer = window.setInterval(() => {
-        nowTick.value = Date.now();
-      }, 1000);
-    }
-  },
-  { immediate: true }
-);
-
-onUnmounted(() => {
-  if (progressTimer != null) window.clearInterval(progressTimer);
-});
-
-const stageTimeline = computed(() => buildStageTimeline(chat.liveStageMarks, nowTick.value));
-const currentStage = computed(() => {
-  const active = stageTimeline.value.find((s) => s.status === 'active');
-  if (active) return active;
-  return [...stageTimeline.value].reverse().find((s) => s.status === 'done');
-});
-const currentStageIndex = computed(() => {
-  if (!currentStage.value) return 1;
-  const idx = TASK_STAGES.findIndex((s) => s.key === currentStage.value?.key);
-  return idx < 0 ? 1 : idx + 1;
-});
-/** 短问答不显示进度条，避免一闪而过；进入读取及以后立即显示 */
-const showTaskProgress = computed(() => {
-  if (!chat.isProcessing) return false;
-  if (nowTick.value - chat.runStartedAt >= 3000) return true;
-  return !!(chat.liveStageMarks.read || chat.liveStageMarks.modify || chat.liveStageMarks.verify);
-});
-
-const budget = computed(() => chat.liveBudget);
-const budgetElapsedMs = computed(() =>
-  Math.max(budget.value?.elapsedMs ?? 0, chat.isProcessing ? nowTick.value - chat.runStartedAt : 0)
-);
-const budgetText = computed(() => {
-  const b = budget.value;
-  const round = b?.round != null && b?.maxRounds != null ? `第 ${b.round}/${b.maxRounds} 轮` : '轮次 —';
-  const tokens = b
-    ? b.maxTokens
-      ? `${formatTokenCount(b.totalTokens)}/${formatTokenCount(b.maxTokens)} token`
-      : `${formatTokenCount(b.totalTokens)} token（不限）`
-    : 'token —';
-  const elapsed = b?.maxElapsedMs
-    ? `${formatDuration(budgetElapsedMs.value)}/${formatDuration(b.maxElapsedMs)}`
-    : `${formatDuration(budgetElapsedMs.value)}${b ? '（不限）' : ''}`;
-  return `${round} · ${tokens} · ${elapsed}`;
-});
-const budgetWarningText = computed(() => {
-  const b = budget.value;
-  if (!b) return '';
-  const parts: string[] = [];
-  if (b.round != null && b.maxRounds && b.round / b.maxRounds >= 0.8) parts.push('轮次接近上限');
-  if (b.maxTokens && b.totalTokens / b.maxTokens >= 0.8) parts.push('token 接近上限');
-  if (b.maxElapsedMs && budgetElapsedMs.value / b.maxElapsedMs >= 0.8) parts.push('时间接近上限');
-  return parts.length ? `${parts.join(' · ')}，Agent 会优先收口` : '';
-});
-const budgetWarning = computed(() => !!budgetWarningText.value);
-
-function formatDuration(ms: number): string {
-  const total = Math.max(0, Math.round(ms / 1000));
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
-
-function formatTokenCount(n: number): string {
-  if (n >= 10000) return `${Math.round(n / 1000)}k`;
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
-  return String(n);
-}
-
-function stageTimeText(stage: TaskStageItem): string {
-  if (stage.status === 'skipped') return '跳过';
-  if (stage.status === 'pending') return '待开始';
-  return formatDuration(stage.durationMs ?? 0);
-}
 
 // 第六十八批 A2 / P5-12-4：当前会话所有**未处理**待审批项按队列渲染——
 // 已 resolved 的审批留在数组里给 resolved 态过渡用，队列必须过滤掉。
@@ -1169,7 +1117,7 @@ function onScroll() {
 }
 
 /** 统一的消息定位：虚拟窗口下先按估算偏移滚动，渲染后按实测高度校正一次 */
-async function scrollToMessage(id: number) {
+async function scrollToMessage(id: number, block: ScrollLogicalPosition = 'center') {
   const el = messagesEl.value;
   if (!el) return;
   const idx = chat.messages.findIndex((m) => m.id === id);
@@ -1185,7 +1133,7 @@ async function scrollToMessage(id: number) {
     await nextTick();
     node = el.querySelector<HTMLElement>(`[data-msg-id="${id}"]`);
   }
-  node?.scrollIntoView({ block: 'center', behavior: isReducedMotion() ? 'auto' : 'smooth' });
+  node?.scrollIntoView({ block, behavior: isReducedMotion() ? 'auto' : 'smooth' });
 }
 
 /** 全文搜索命中后定位：等消息渲染完，滚动到那条消息并清空定位目标 */
@@ -1230,22 +1178,49 @@ const turns = computed<TurnEntry[]>(() => {
   return list;
 });
 
-// 当前窗口对应的那一轮：视窗顶部往下一点的位置，落在哪一轮就高亮哪条横线
+// 当前窗口对应的那一轮：视窗顶部往下一点的位置，落在哪一轮就点亮哪一个月相
 const activeTurnId = ref<number | null>(null);
 const hoverTurnId = ref<number | null>(null);
 
-/** 条纹数量上限：超过后只显示当前位置附近的一段，滚动时这段窗口跟着移动 */
-const MAX_VISIBLE_TICKS = 18;
+/** 月相轨道上限：当前轮 + 上下各最多 3 轮，共 7 个 */
+const MAX_VISIBLE_TICKS = 7;
+
+/** 当前轮在全部轮次里的下标；未定位到具体轮次时为 -1 */
+const activeTurnIndex = computed(() =>
+  turns.value.findIndex((t) => t.id === activeTurnId.value)
+);
 
 const visibleStart = computed(() => {
   const n = turns.value.length;
-  if (n <= MAX_VISIBLE_TICKS) return 0;
-  const idx = turns.value.findIndex((t) => t.id === activeTurnId.value);
-  const start = (idx < 0 ? 0 : idx) - Math.floor(MAX_VISIBLE_TICKS / 2);
-  return Math.min(Math.max(start, 0), n - MAX_VISIBLE_TICKS);
+  const idx = activeTurnIndex.value;
+  if (idx < 0) return 0;
+  const half = Math.floor(MAX_VISIBLE_TICKS / 2);
+  // 贴到首/尾时反向补齐，保证总数够时永远是 7 个轨道
+  return Math.min(Math.max(idx - half, 0), Math.max(0, n - MAX_VISIBLE_TICKS));
 });
 
-/** 实际渲染的那一段条纹 */
+/**
+ * 月相：以当前视口那轮为满月，按与它的距离取相位。
+ * 上方（更早）依次盈凸 → 上弦 → 蛾眉，下方（更晚）依次亏凸 → 下弦 → 残月。
+ * 距离超过 3 轮的统一取最极端的蛾眉/残月，保证贴边时也能凑满 7 个轨道。
+ */
+function moonPhase(absoluteIndex: number): string {
+  const base = activeTurnIndex.value;
+  if (base < 0) return 'is-new';
+  const offset = absoluteIndex - base;
+  if (offset <= -3) return 'is-waxing-crescent';
+  if (offset >= 3) return 'is-waning-crescent';
+  switch (offset) {
+    case 0: return 'is-full';
+    case -1: return 'is-waxing-gibbous';
+    case -2: return 'is-first-quarter';
+    case 1: return 'is-waning-gibbous';
+    case 2: return 'is-last-quarter';
+    default: return 'is-new';
+  }
+}
+
+/** 实际渲染的轨道段：总数够时固定 7 个，贴首/尾也补齐，停在最新时仍有 7 个 */
 const visibleTurns = computed(() =>
   turns.value.slice(visibleStart.value, visibleStart.value + MAX_VISIBLE_TICKS)
 );
@@ -1324,9 +1299,33 @@ function updateActiveTurn() {
   activeTurnId.value = current;
 }
 
-/** 点横线：把那一轮的用户消息滚到视窗偏上位置（虚拟化下自动先渲染再校正） */
-function jumpToTurn(id: number) {
-  void scrollToMessage(id);
+/**
+ * 点轨道：把该轮提问顶到会话区顶部。
+ * 若点的是最新一轮、且它下面的内容不足以把提问顶到顶部，则直接回到最新消息。
+ */
+async function jumpToTurn(id: number) {
+  const el = messagesEl.value;
+  if (!el) return;
+  const list = turns.value;
+  const isLast = list.length > 0 && list[list.length - 1].id === id;
+  if (isLast) {
+    // 虚拟化下先让目标进入 DOM，才能量出真实偏移
+    const idx = chat.messages.findIndex((m) => m.id === id);
+    if (virtualEnabled.value && idx >= 0) {
+      virtualScrollToIndex(idx);
+      await nextTick();
+    }
+    const node = el.querySelector<HTMLElement>(`[data-msg-id="${id}"]`);
+    if (node) {
+      const offsetTop = node.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+      // 下方剩余内容撑不满一屏 → 提问无法顶到顶部，直接回到底部
+      if (el.scrollHeight - offsetTop <= el.clientHeight) {
+        scrollToBottom();
+        return;
+      }
+    }
+  }
+  void scrollToMessage(id, 'start');
 }
 
 // 消息条数变化（切会话 / 新发一轮）后重算当前位置；流式 chunk 只改内容不改条数，不重复计算
@@ -1526,8 +1525,6 @@ onMounted(() => {
   window.addEventListener('dragenter', preventStrayFileDrop);
   window.addEventListener('dragover', preventStrayFileDrop);
   window.addEventListener('drop', preventStrayFileDrop);
-  // 侧栏任务列表与空态概览共用 store 里的运行态，这里刷新一次
-  chat.refreshRunningRuns();
   // 首屏回填的草稿可能是多行，等 DOM 就绪后按内容撑高输入框
   if (inputText.value) nextTick(resizeInput);
   // 搜索命中时可能从别的页面跳进对话页，等本页挂载后补一次定位
@@ -1692,12 +1689,15 @@ function preventStrayFileDrop(e: DragEvent) {
 
 .chat-pill-btn {
     cursor: pointer;
+    text-decoration: none;
     transition: all var(--dur-fast);
 }
 .chat-pill-btn:hover {
     color: var(--text);
     border-color: var(--primary);
 }
+
+/* 联网搜索开启态已移除（2026-11-25 下线聊天页入口） */
 
 .pill-chevron {
     opacity: 0.6;
@@ -1759,55 +1759,81 @@ function preventStrayFileDrop(e: DragEvent) {
     outline-offset: 2px;
 }
 
-/* ===== 会话缩略导航：右侧竖排横线，一轮对话一条 ===== */
-/* 目录高度随条纹数量自适应、整体垂直居中；间距固定，不随对话数量被拉开
-   （最多渲染 18 条，多出的靠滚动换段） */
+/* ===== 会话缩略导航：右侧竖排月相，一轮对话一个 ===== */
+/* 槽位从消息区顶部固定起点向下排列，不随轨道数量整体移动；
+   最多同时 7 个轨道，当前视口那轮为满月，向上走盈凸→上弦→蛾眉，向下走亏凸→下弦→残月 */
 .turn-minimap {
+    --moon-lit: var(--primary);
+    --moon-dark: color-mix(in srgb, var(--text) 14%, var(--surface-2));
     position: absolute;
-    top: 50%;
-    /* 让开消息区右侧的滚动条，避免刻度轨压住滚动条 */
+    top: 24px;
+    /* 让开消息区右侧的滚动条，避免轨道压住滚动条 */
     right: 16px;
-    transform: translateY(-50%);
     z-index: 4;
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
-    gap: 0;
+    align-items: center;
+    gap: 2px;
 }
 
-/* 点击/悬停判定区：宽 18px（与高亮条纹同宽）、高 11px，彼此紧挨不留缝，好瞄准；
-   真正的条纹画在内部 .turn-tick-bar 上，视觉上仍是 3px 细线 + 8px 间距 */
+/* 点击/悬停判定区：12x12，比月相大一圈，好瞄准 */
 .turn-tick {
-    flex: 0 0 11px;
-    width: 18px;
+    flex: 0 0 12px;
+    width: 12px;
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: center;
     padding: 0;
     border: none;
     background: none;
     cursor: pointer;
 }
 
-/* 默认用正文色（白天模式接近黑色）压暗显示，短且细；当前窗口那条最长最亮，悬停那条提亮拉长 */
-.turn-tick-bar {
-    height: 3px;
-    width: 6px;
-    border-radius: 1px;
-    background: var(--text);
-    opacity: 0.55;
-    transition: width 0.15s ease, opacity 0.15s ease, background 0.15s ease;
+/* 单色月相：7px 圆盘，亮面跟随主题色，暗面比背景略亮以便看见轨道 */
+.moon {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--moon-dark);
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.turn-tick.hovered .turn-tick-bar {
-    width: 13px;
-    opacity: 1;
-}
+.turn-tick:hover .moon,
+.turn-tick.hovered .moon { transform: scale(1.2); }
+.turn-tick.active .moon { transform: scale(1.3); }
 
-.turn-tick.active .turn-tick-bar {
-    width: 18px;
-    background: var(--primary);
-    opacity: 1;
+/* 满月：当前视口所在轮 */
+.moon.is-full {
+    background: var(--moon-lit);
+    box-shadow: 0 0 3px color-mix(in srgb, var(--moon-lit) 55%, transparent);
+}
+/* 盈凸月：更早一轮，右侧大半亮 */
+.moon.is-waxing-gibbous {
+    background: var(--moon-lit);
+    box-shadow: inset 2px 0 0 0 var(--moon-dark);
+}
+/* 上弦月：更早两轮，右半亮 */
+.moon.is-first-quarter {
+    background: linear-gradient(90deg, var(--moon-dark) 0 50%, var(--moon-lit) 50% 100%);
+}
+/* 蛾眉月：更早三轮，右侧只留细亮边 */
+.moon.is-waxing-crescent {
+    background: var(--moon-dark);
+    box-shadow: inset -2px 0 0 0 var(--moon-lit);
+}
+/* 亏凸月：更晚一轮，左侧大半亮 */
+.moon.is-waning-gibbous {
+    background: var(--moon-lit);
+    box-shadow: inset -2px 0 0 0 var(--moon-dark);
+}
+/* 下弦月：更晚两轮，左半亮 */
+.moon.is-last-quarter {
+    background: linear-gradient(90deg, var(--moon-lit) 0 50%, var(--moon-dark) 50% 100%);
+}
+/* 残月：更晚三轮，左侧只留细亮边 */
+.moon.is-waning-crescent {
+    background: var(--moon-dark);
+    box-shadow: inset 2px 0 0 0 var(--moon-lit);
 }
 
 /* 悬停卡片：问题加粗在上，下面截取开头一段回答；不拦截鼠标，避免来回闪烁 */

@@ -418,24 +418,6 @@ body {
     flex-shrink: 0;
 }
 
-/* P5-12-2：任务状态点，运行中做呼吸动画，一眼区分普通历史会话 */
-.session-dot {
-    width: 6px; height: 6px;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: var(--text-secondary);
-}
-.session-dot.is-running { background: var(--primary); animation: session-dot-pulse 1.4s ease-in-out infinite; }
-.session-dot.is-waiting { background: var(--warning); }
-.session-dot.is-done { background: var(--success); }
-.session-dot.is-failed { background: var(--danger); }
-.session-dot.is-cancelled { background: var(--text-secondary); }
-
-@keyframes session-dot-pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: .35; }
-}
-
 .new-session-btn {
     margin: 0 8px 8px;
     padding: 8px;
@@ -905,6 +887,15 @@ body {
 .md-content tbody tr:nth-child(even) { background: var(--surface-2); }
 .md-content tbody tr:last-child td { border-bottom: none; }
 
+/* 公式（KaTeX）：长公式允许横向滚动，避免撑破气泡；块级公式收紧上下留白 */
+.md-content .katex-display {
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 4px 0;
+}
+.md-content .katex-display > .katex { text-align: left; }
+.md-content .katex { font-size: 1.05em; }
+
 .code-block {
     background: var(--bg);
     border: 1px solid var(--border);
@@ -986,18 +977,19 @@ body {
 }
 
 .msg-action-btn {
-    font-size: var(--fs-xs);
-    padding: 4px 10px;
-    border: 1px solid var(--border);
-    background: var(--surface);
-    border-radius: 6px;
+    padding: 3px 4px;
+    border: none;
+    background: transparent;
+    border-radius: 5px;
     cursor: pointer;
-    color: var(--text-secondary);
-    display: flex;
+    color: var(--text-tertiary);
+    display: inline-flex;
     align-items: center;
-    gap: 4px;
+    justify-content: center;
+    line-height: 1;
 }
-.msg-action-btn:hover { border-color: var(--primary); color: var(--primary); }
+.msg-action-btn:hover { color: var(--primary); }
+.msg-action-btn:active { transform: translateY(1px); }
 
 /* P5-10：读屏专用文本，视觉隐藏但保留在无障碍树里 */
 .sr-only {
@@ -1065,6 +1057,39 @@ body {
     50% { opacity: .35; }
 }
 
+/* R8d：上一任务未完成提示条：可清除，避免后续对话继续关联旧任务 */
+.task-state-banner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 20px 6px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+}
+.task-state-banner-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.task-state-banner-text strong { color: var(--text); font-weight: 500; }
+.task-state-banner-btn {
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-size: var(--fs-xs);
+    cursor: pointer;
+}
+.task-state-banner-btn:hover { border-color: var(--primary); color: var(--primary); }
+
 /* 上排：textarea + 右侧紧凑按钮 */
 .input-bar-row-top {
     display: flex;
@@ -1111,102 +1136,7 @@ body {
 }
 .input-bar-footer .pill-chevron { display: none; }
 
-/* ——— P5-10-3：长任务执行进度（阶段时间线 + 预算） ——— */
-.task-progress {
-  margin: 0 20px 6px;
-  padding: 6px 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  flex-shrink: 0;
-}
-.tp-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.tp-label {
-  flex-shrink: 0;
-  font-weight: 600;
-  color: var(--text);
-}
-.tp-current {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-.tp-current-time {
-  margin-left: 4px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-}
-.tp-budget {
-  flex-shrink: 0;
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-.tp-stages {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-.tp-stages::-webkit-scrollbar { display: none; }
-.tp-stage {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  color: var(--text-tertiary);
-  font-size: 11px;
-}
-.tp-stage-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--border);
-}
-.tp-stage.is-active {
-  color: var(--primary);
-  font-weight: 600;
-}
-.tp-stage.is-active .tp-stage-dot {
-  background: var(--primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
-}
-.tp-stage.is-done {
-  color: var(--text-secondary);
-}
-.tp-stage.is-done .tp-stage-dot { background: var(--success); }
-.tp-stage.is-skipped { opacity: 0.55; }
-.tp-stage-time {
-  font-variant-numeric: tabular-nums;
-  color: var(--text-tertiary);
-}
-.task-progress.is-warning {
-  border-color: var(--warning);
-}
-.task-progress.is-warning .tp-budget {
-  color: var(--warning);
-}
-.tp-warning {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  margin-top: 4px;
-  color: var(--warning);
-  font-size: 11px;
-}
-
-/* ——— 计划条：输入区上方的任务计划预览 ——— */
+/* ——— 轻量计划条：Trae 风格；默认折叠，头部只展示当前/最近状态 ——— */
 .plan-strip {
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -1226,19 +1156,24 @@ body {
 }
 .plan-strip-head:hover { background: var(--surface-hover); }
 .plan-strip-chev { flex-shrink: 0; color: var(--text-secondary); }
-.plan-strip-label {
-  flex-shrink: 0;
-  font-weight: 600;
-  color: var(--text);
-}
-.plan-strip-current {
+.plan-strip-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-secondary);
+  color: var(--text);
+  font-size: 12px;
+}
+.plan-strip-sub {
+  color: var(--text-tertiary);
   font-size: 11px;
+  margin-left: 4px;
+}
+.plan-strip-label {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--text);
 }
 .plan-strip-count {
   flex-shrink: 0;
@@ -1246,48 +1181,6 @@ body {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
-.plan-strip-track {
-  flex-shrink: 0;
-  width: 64px;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--surface);
-  overflow: hidden;
-}
-.plan-strip-bar {
-  display: block;
-  height: 100%;
-  background: var(--primary);
-  border-radius: 3px;
-  transition: width var(--dur-base) ease;
-}
-.plan-strip-detail {
-  flex-shrink: 0;
-  padding: 2px 8px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 5px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  cursor: pointer;
-}
-.plan-strip-detail:hover { border-color: var(--primary); color: var(--primary); }
-.plan-strip-close {
-  flex-shrink: 0;
-  background: none;
-  border: none;
-  color: var(--text-tertiary);
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0 2px;
-  margin-left: 2px;
-  opacity: 0;
-  transition: opacity .15s, color .15s;
-}
-.plan-strip:hover .plan-strip-close,
-.plan-strip-close:focus { opacity: 1; }
-.plan-strip-close:hover { color: var(--danger); }
 .plan-strip-body {
   border-top: 1px solid var(--border);
   padding: 4px 6px;
@@ -1320,18 +1213,20 @@ body {
   justify-content: center;
   color: var(--text-secondary);
 }
-.plan-strip-step.is-completed .plan-strip-mark { color: var(--success); }
-.plan-strip-index {
-  font-size: 10px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
+.plan-strip-step.is-completed .plan-strip-mark,
+.plan-strip-mark.is-completed { color: var(--success); }
 .plan-strip-dot {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--primary);
   animation: planStripPulse 1.2s ease-in-out infinite;
+}
+.plan-strip-pending {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
 }
 @keyframes planStripPulse {
   0%, 100% { opacity: 1; }

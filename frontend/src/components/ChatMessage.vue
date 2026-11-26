@@ -151,8 +151,8 @@
     </div>
 
     <div v-if="!msg.streaming && msg.content && !msg.failed" class="msg-actions">
-      <button class="msg-action-btn" @click="onCopy"><Icon name="copy" :size="13" /> 复制</button>
-      <button class="msg-action-btn" @click="chat.regenerate(msg.id)"><Icon name="refresh" :size="13" /> 重新生成</button>
+      <button class="msg-action-btn" @click="onCopy" title="复制" aria-label="复制"><Icon name="copy" :size="13" /></button>
+      <button class="msg-action-btn" @click="chat.regenerate(msg.id)" title="重新生成" aria-label="重新生成"><Icon name="refresh" :size="13" /></button>
       <span v-if="usageText" class="msg-usage" :title="usageTitle">{{ usageText }}</span>
     </div>
 

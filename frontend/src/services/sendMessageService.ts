@@ -38,8 +38,6 @@ export interface SendMessageDeps {
   getSessionId(): number | null;
   /** 新建会话拿到 id：写会话缓存、合并附件、刷新侧栏 */
   onSessionCreated(sessionId: number): void;
-  /** 侧栏运行状态点：待审批 / 回到运行中 */
-  onSessionState(state: 'RUNNING' | 'WAITING_APPROVAL'): void;
   /** 记录阶段首次到达 */
   markStage(key: TaskStageKey): void;
   /** 连接提前结束但后端仍在跑：按 runId 续上 */
@@ -126,15 +124,11 @@ async function runStream(
         // 危险工具执行前挂起：把审批项挂到当前会话，切换会话时互不干扰
         onApprovalRequired: (req) => {
           approvals.request(req, deps.getSessionId());
-          // P5-12-2：侧栏状态点同步成「待审批」，和审批卡片一致
-          deps.onSessionState('WAITING_APPROVAL');
         },
         // 审批被处理（用户点击 / 超时 / 停止会话）：标记为 resolved，卡片切到"已处理"态并给叉号
         onApprovalResolved: (approvalId, decision, source, batchId) => {
           // P5-10-2：通知追踪页刷新审批历史（resolve 内部已自增 approvalRevision）
           approvals.resolve(approvalId, decision, source, batchId);
-          // P5-12-2：处理完就回到运行中，终态由本轮收尾统一落
-          deps.onSessionState('RUNNING');
         },
         // P7-06：agent 暂停等用户回答决策询问
         onUserQuestion: (q) => {
