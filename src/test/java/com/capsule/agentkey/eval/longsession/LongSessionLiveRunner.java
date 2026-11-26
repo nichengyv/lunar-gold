@@ -33,6 +33,7 @@ import com.capsule.agentkey.service.ScopeConstraintService;
 import com.capsule.agentkey.service.SessionPermissionTracker;
 import com.capsule.agentkey.service.ToolApprovalRegistry;
 import com.capsule.agentkey.service.WorkspaceFileService;
+import com.capsule.agentkey.service.sandbox.ProcessSandbox;
 import com.capsule.agentkey.service.index.CodeIndexService;
 import com.capsule.agentkey.service.index.LightweightCodeIndexer;
 import com.capsule.agentkey.tool.AskUserQuestionSchemaTool;
@@ -44,6 +45,7 @@ import com.capsule.agentkey.tool.ReadFileTool;
 import com.capsule.agentkey.tool.SearchFilesTool;
 import com.capsule.agentkey.tool.ToolRegistry;
 import com.capsule.agentkey.tool.ToolResult;
+import com.capsule.agentkey.tool.RunCommandTool;
 import com.capsule.agentkey.tool.UpdatePlanTool;
 import com.capsule.agentkey.tool.WorkspaceContext;
 import com.capsule.agentkey.tool.WriteFileTool;
@@ -253,6 +255,16 @@ public class LongSessionLiveRunner {
             tools.register(new WriteFileTool(projectService, fileService, pendingRepo));
             tools.register(new EditFileTool(projectService, fileService, pendingRepo));
             tools.register(new UpdatePlanTool());
+            // P0-2：与产品环境对齐——AUTO/FULL 下模型可见 run_command，能自行跑验证命令；
+            // MANUAL 下保持隐藏（评测没有真人审批，暴露只会让工具卡在 120s 批准等待后自动拒绝）。
+            CommandService commandService = new CommandService(fileService, ProcessSandbox.NONE);
+            boolean runCommandExposed = spec.permission() != null
+                    && !"MANUAL".equalsIgnoreCase(spec.permission());
+            if (runCommandExposed) {
+                tools.register(new RunCommandTool(projectService, commandService));
+            }
+            System.out.println("[p7-02] " + spec.id() + " permission=" + spec.permission()
+                    + " run_command_exposed=" + runCommandExposed);
 
             AskUserQuestionTool askTool = askUserEnabled ? new AskUserQuestionTool(0) : null;
             if (askUserEnabled) tools.register(new AskUserQuestionSchemaTool());
@@ -270,7 +282,7 @@ public class LongSessionLiveRunner {
                     new ScopeConstraintService(), new SessionPermissionTracker(),
                     new PromptCatalog(new MockEnvironment()),
                     new DiagnosticsService(new AgentDiagnosticsProperties(), List.of(new JavacDiagnosticsProvider())),
-                    new VerifyService(new AgentVerifyProperties(), mock(CommandService.class)),
+                    new VerifyService(new AgentVerifyProperties(), commandService),
                     new RepoMapService(new AgentRepoMapProperties(),
                             new CodeIndexService(new LightweightCodeIndexer())));
             ReflectionTestUtils.setField(agent, "maxRepeatedToolCalls", 3);
