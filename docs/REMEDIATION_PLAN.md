@@ -80,6 +80,16 @@
 - **验收**：单 case 复跑报告中，若为纯 Java 工作区，完成原因应来自 `autoSource`（自动探测/全量编译）而非 `VERIFY_NOT_CONFIGURED`；或报告中明确写出「评测环境未暴露命令工具」的标注。
 - **风险**：中。涉及评测环境装配，不要为了「让数据好看」放宽判定规则——判定规则是预注册的，不许事后调整。
 - **规模**：S～M。
+- **实际结论（2026-11-26，代码已修，数据已取）**：
+  - 修复内容：AUTO/FULL 下暴露 `run_command`；`VerifyService` 从 `mock(CommandService)` 改为真实实例；MANUAL 保持隐藏（避免无人审批的 120s 挂起）。提交 `7b31ab1`。
+  - 复跑（`l3-30turn-goal-keeping#r01`，deepseek-flash，79 分钟，约 $0.3–0.7）：
+    - `VERIFY_NOT_CONFIGURED` **0 次**（旧报告 12/12 轮），"未知工具" **0 次** → 两处修复都生效
+    - 验证实际执行 **151 次，131 PASSED，0 FAILED**；出现 `COMPLETED:VERIFY_PASSED` 完成原因
+    - 但 **success=false，归因 `HISTORY_REPETITION`**：357 次模型调用、343.5 万 tokens、`repeatedCalls=31`、`incompleteTurns=10`、`planCompletionRate=0.67`、`fileChanges=146`、`updatePlanCalls=57`
+    - `memoryProbePassed=true`，`contextPeakPromptTokens=13.4k`；按预注册门禁样本不足，**不构成完成率结论**
+  - **新发现 1（验证成本）**：131 次验证、平均间隔 35.9s，79 分钟墙钟时间几乎全部消耗在"每次验证都对 150 个文件做全量编译"上。真实大项目上这会成为主要卡顿来源，需要后续做增量编译/缓存/降频。
+  - **新发现 2（重复调用未消除）**：`HISTORY_REPETITION` 正是 R8 要解决的场景，本次仍未通过。尚不能区分是模型能力（deepseek-flash 30 轮 150 文件）还是循环控制/上下文缺陷——需要读日志做只读定位后再判。
+  - **对 A/B 计划的影响**：按 79 分钟/case，L3 全量 10 case × 2 组 ≈ 26 小时，必须分片且考虑把 L3 降到 5 case（低于统计门禁，需另行确认）。
 
 ---
 
