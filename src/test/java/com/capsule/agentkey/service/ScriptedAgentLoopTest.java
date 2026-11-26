@@ -47,6 +47,20 @@ class ScriptedAgentLoopTest {
     private static final long SESSION_ID = 3L;
 
     // ------------------------------------------------------------------
+    // P0-2b：慢验证节流
+    // ------------------------------------------------------------------
+
+    @Test
+    void 慢验证且上次通过时跳过中间验证_失败时不跳过() {
+        assertTrue(AgentOrchestrator.shouldThrottleRoundVerify(16_000L, false),
+                "超过阈值且上次通过 → 应用节流");
+        assertFalse(AgentOrchestrator.shouldThrottleRoundVerify(16_000L, true),
+                "上次失败必须继续验证，保证模型拿到修复反馈");
+        assertFalse(AgentOrchestrator.shouldThrottleRoundVerify(5_000L, false),
+                "小项目验证很快，保持逐轮验证");
+    }
+
+    // ------------------------------------------------------------------
     // 计划：update_plan 写入 RunContext，收尾时未完成步骤标 aborted
     // ------------------------------------------------------------------
 

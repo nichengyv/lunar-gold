@@ -98,6 +98,11 @@ public class AgentOrchestrator {
     private final RunTermination termination;
     private final StreamPublisher streamPublisher = new StreamPublisher();
     private final ObjectMapper mapper = new ObjectMapper();
+    /**
+     * P0-2b：单次验证耗时超过该阈值后，本轮后续中间轮次跳过验证，只在模型候选完成时验证。
+     * 大工作区里「每改一个文件就全量编译」会吃掉整轮时间预算，导致计划未完成就被迫收尾。
+     */
+    private static final long VERIFY_ROUND_THROTTLE_MS = 15_000L;
 
     public AgentOrchestrator(AgentClient springAiClient,
                              ToolExecutor toolExecutor,
@@ -172,6 +177,9 @@ public class AgentOrchestrator {
         //P5-06：验证次数与验证不可用提示，避免重复执行验证
         int verifyAttempts = 0;
         boolean verifyUnavailableNotified = false;
+        long lastVerifyCostMs = 0L;
+        boolean lastVerifyFailed = false;
+        boolean verifyThrottleNotified = false;
         // R7b：从断点续跑时恢复轮次、预算与停滞状态；消息列表由调用方从快照装配
         RunCheckpoint resume = invocation.resumeFrom();
         if (resume != null) {
@@ -615,9 +623,20 @@ public class AgentOrchestrator {
 
             //P5-06：一轮写操作结束 → 执行一次项目验证。通过则告诉模型不要重复验证；
             //失败则在预算内回灌输出，让模型修复；超过重试或重复指纹阈值立即停止。
-            if (roundFileChanged) {
+            //P0-2b：若上次验证已超过阈值（大工作区全量编译很慢），中间轮次跳过验证，
+            //由「候选完成」分支补一次验证——保证收尾时仍有验证证据，但不再逐文件编译。
+            boolean verifyThrottled = shouldThrottleRoundVerify(lastVerifyCostMs, lastVerifyFailed);
+            if (roundFileChanged && verifyThrottled && !verifyThrottleNotified) {
+                verifyThrottleNotified = true;
+                log.info("上次验证耗时 {}ms 超过 {}ms，本轮跳过中间验证，候选完成时再验证",
+                        lastVerifyCostMs, VERIFY_ROUND_THROTTLE_MS);
+            }
+            if (roundFileChanged && !verifyThrottled) {
+                long verifyStartNanos = System.nanoTime();
                 com.capsule.agentkey.verify.VerifyResult verify =
                         runVerification(workspacePath, cancelRequested, ++verifyAttempts, callback);
+                lastVerifyCostMs = (System.nanoTime() - verifyStartNanos) / 1_000_000L;
+                lastVerifyFailed = verify.failed();
                 runContext.markVerified();
                 if (verify.failed()) {
                     LoopGuard.Signal verifySignal = loopGuard.onVerifyFailure(
@@ -702,6 +721,11 @@ public class AgentOrchestrator {
         callback.onComplete();
     }
 
+
+    /** P0-2b：慢验证节流判定。上次失败时不节流，保证模型能拿到修复反馈。 */
+    static boolean shouldThrottleRoundVerify(long lastVerifyCostMs, boolean lastVerifyFailed) {
+        return lastVerifyCostMs > VERIFY_ROUND_THROTTLE_MS && !lastVerifyFailed;
+    }
 
     /** P5-06：执行一次项目验证；任何异常都降级为 UNAVAILABLE，并始终推送 onVerify */
     private com.capsule.agentkey.verify.VerifyResult runVerification(
