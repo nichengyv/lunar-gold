@@ -1162,13 +1162,16 @@ public class ReActAgentService {
         // R8c：初始装配统一走 ContextPipeline；未开启 token 强制时与 R8b 的裁剪口径一致
         int countLimit = policy.reasoning().historyCount(ragContext != null && !ragContext.isEmpty());
         int charBudget = policy.reasoning().historyCharBudget();
-        if (taskState != null && taskState.isWorthInjecting()) {
+        if (taskState != null) {
             // 任务态是否真的进入 prompt，直接影响「模型是否还需要重读任务书」，需要可观测
-            long pending = taskState.steps().stream()
-                    .filter(s -> TaskState.isUnfinished(s.status()))
+            long unfinished = taskState.steps().stream()
+                    .filter(s -> TaskState.isUnfinished(s.status()) || "aborted".equals(s.status()))
                     .count();
-            log.info("任务态注入: status={}, 步骤={}, 未完成={}, objective={}",
-                    taskState.status(), taskState.steps().size(), pending, taskState.objective());
+            log.info("task-state inject={} worth={} status={} steps={} unfinished={}",
+                    true, taskState.isWorthInjecting(), taskState.status(),
+                    taskState.steps().size(), unfinished);
+        } else {
+            log.info("task-state inject=false scenario={}", promptScenario);
         }
         return CONTEXT_PIPELINE.assemble(systemContent.toString(), taskState, history,
                 countLimit, charBudget, planMessages, List.of(userMsg), enforceTokenBudget,

@@ -42,11 +42,15 @@ public record TaskState(String objective,
      *
      * <p>只有「确实还有未完成步骤」或「上一轮被停止/失败」时才注入：
      * 计划全部结束（completed/aborted）后旧任务不再影响新话题，避免每轮都重复强调上一个任务。
+     *
+     * <p>P0-2c：计划里存在 {@code aborted} 步骤也算未完成。收尾时系统会把没做完的步骤
+     * 标成 aborted，若只看 pending/in_progress 就永远看不到这部分欠账，跨轮会整段漏做。
      */
     public boolean isWorthInjecting() {
         boolean hasActiveStep = steps.stream()
                 .anyMatch(step -> "pending".equals(step.status()) || "in_progress".equals(step.status()));
-        return hasActiveStep || isUnfinished(status);
+        boolean hasAbortedStep = steps.stream().anyMatch(step -> "aborted".equals(step.status()));
+        return hasActiveStep || hasAbortedStep || isUnfinished(status);
     }
 
     /** 状态是否是「任务未完成」的终态 */

@@ -116,6 +116,24 @@ class TaskStateProjectorTest {
         assertTrue(state.objective().endsWith("…"));
     }
 
+    @Test
+    void 计划只剩aborted步骤时仍值得注入() {
+        TaskState state = TaskStateProjector.project(List.of(),
+                List.of(new PlanStep("Goal61", "completed"), new PlanStep("Goal62", "aborted")),
+                "SUCCEEDED", null, "继续下一个区间");
+
+        assertTrue(state.isWorthInjecting(), "aborted 表示上一轮没做完，必须提示下一轮收尾");
+    }
+
+    @Test
+    void 计划全部completed且运行成功时不注入() {
+        TaskState state = TaskStateProjector.project(List.of(),
+                List.of(new PlanStep("Goal61", "completed"), new PlanStep("Goal62", "completed")),
+                "SUCCEEDED", null, "1+1 等于几");
+
+        assertFalse(state.isWorthInjecting(), "任务已收尾，不应污染新话题");
+    }
+
     private ChatMessage message(ChatMessage.MessageRole role, String content, String trace) {
         ChatMessage message = new ChatMessage();
         message.setRole(role);
