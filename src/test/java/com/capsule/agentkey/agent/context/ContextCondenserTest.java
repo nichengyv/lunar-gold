@@ -174,6 +174,32 @@ class ContextCondenserTest {
     }
 
     @Test
+    void 任务状态消息不被摘要或滑窗吞掉() {
+        List<ObjectNode> messages = new ArrayList<>();
+        messages.add(system());
+        messages.add(user(TaskStateMessage.HEADER + "\n目标：修复登录"));
+        for (int i = 0; i < 4; i++) {
+            messages.add(user("旧消息" + i + ":" + "x".repeat(300)));
+        }
+        messages.add(user("最后问题"));
+
+        ContextCondenser summary = new ContextCondenser(
+                new ContextCondenser.Settings(2_000, 500, 2),
+                transcript -> "SUMMARY-X");
+        List<ObjectNode> summarized = summary.condense(messages);
+        assertTrue(summarized.get(1).path("content").asText().startsWith(TaskStateMessage.HEADER),
+                "任务态必须紧跟 system，不能被摘要覆盖");
+        assertTrue(summarized.get(2).path("content").asText().contains("SUMMARY-X"));
+
+        ContextCondenser window = new ContextCondenser(
+                new ContextCondenser.Settings(200, 200, 2), null);
+        List<ObjectNode> windowed = window.condense(new ArrayList<>(messages));
+        assertTrue(windowed.get(1).path("content").asText().startsWith(TaskStateMessage.HEADER),
+                "任务态不能被滑窗淘汰");
+        assertTrue(windowed.size() < messages.size());
+    }
+
+    @Test
     void 压缩参数非法时阈值被钳到滑窗上限() {
         ContextCondenser.Settings settings = new ContextCondenser.Settings(1_000, 5_000, 0);
 

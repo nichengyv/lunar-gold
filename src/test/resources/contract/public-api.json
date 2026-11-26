@@ -1,5 +1,5 @@
 {
-  "contractVersion": 1,
+  "contractVersion": 2,
   "endpoints": [
     {
       "method": "DELETE",
@@ -36,6 +36,12 @@
       "path": "/api/agent/sessions/{sessionId}/resumable-run",
       "scope": "run:read",
       "group": "任务闭环"
+    },
+    {
+      "method": "GET",
+      "path": "/api/agent/sessions/{sessionId}/task-state",
+      "scope": "run:read",
+      "group": "只读上下文"
     },
     {
       "method": "GET",

@@ -27,9 +27,17 @@ class PromptCatalogTest {
     void loadsCodingScenarioFromProductionIndex() {
         PromptCatalog catalog = new PromptCatalog(new MockEnvironment());
 
-        assertEquals("coding-system@v1", catalog.describe().get("coding"));
+        assertEquals("coding-system@v2", catalog.describe().get("coding"));
         assertTrue(catalog.text("coding").contains("【完成与验证】"));
         assertTrue(catalog.text("coding").contains("未验证"));
+    }
+
+    @Test
+    void loadsQaScenarioFromProductionIndex() {
+        PromptCatalog catalog = new PromptCatalog(new MockEnvironment());
+
+        assertEquals("qa-system@v1", catalog.describe().get("qa"));
+        assertTrue(catalog.text("qa").contains("【公式与代码】"));
     }
 
     @Test

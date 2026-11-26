@@ -1,19 +1,27 @@
 {
   "prompts": [
     {
-      "id": "agent-system",
-      "version": "v1",
-      "scenario": "agent",
-      "path": "prompts/agent/system-v1.md",
-      "sha256": "1bb5360a23e08197e10e5078277e42a3abcb283f2c32be81e512dbb293c3466e",
-      "default": true
-    },
-    {
       "id": "coding-system",
       "version": "v1",
       "scenario": "coding",
       "path": "prompts/coding/system-v1.md",
       "sha256": "485d1f9630e979b678228bdaa9a538297ca73f9589c0a96186d85784c4e3afe6",
+      "default": false
+    },
+    {
+      "id": "coding-system",
+      "version": "v2",
+      "scenario": "coding",
+      "path": "prompts/coding/system-v2.md",
+      "sha256": "07cde8e0e08d480c79cb6b560f1e25ab486ec98b90bab2afbc81bfa3fe863986",
+      "default": true
+    },
+    {
+      "id": "qa-system",
+      "version": "v1",
+      "scenario": "qa",
+      "path": "prompts/qa/system-v1.md",
+      "sha256": "2bd68ad028962278c2e6b32fffc81251d343655f6a5c1c4732dde913dadb3548",
       "default": true
     },
     {

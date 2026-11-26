@@ -60,6 +60,8 @@ public class PublicApiCatalog implements SmartInitializingSingleton {
             new PublicEndpoint("GET", "/api/projects", ApiScope.PROJECT_READ.value(), GROUP_CONTEXT),
             new PublicEndpoint("GET", "/api/agent/sessions", ApiScope.PROJECT_READ.value(), GROUP_CONTEXT),
             new PublicEndpoint("GET", "/api/agent/sessions/{sessionId}/messages", ApiScope.RUN_READ.value(), GROUP_CONTEXT),
+            // R8d：会话当前未完成的任务目标（只读投影）
+            new PublicEndpoint("GET", "/api/agent/sessions/{sessionId}/task-state", ApiScope.RUN_READ.value(), GROUP_CONTEXT),
             // 客户端自管理
             new PublicEndpoint("GET", "/api/clients/self", ApiScope.CLIENT_ADMIN.value(), GROUP_SELF),
             new PublicEndpoint("DELETE", "/api/clients/self", ApiScope.CLIENT_ADMIN.value(), GROUP_SELF),

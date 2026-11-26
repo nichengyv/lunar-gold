@@ -41,6 +41,7 @@ public class ScriptedAgentClient implements AgentClient {
     private final AtomicInteger promptTokens = new AtomicInteger(0);
     private final AtomicInteger completionTokens = new AtomicInteger(0);
     private final List<List<ObjectNode>> messageSnapshots = new ArrayList<>();
+    private final List<List<String>> toolSnapshots = new ArrayList<>();
     private final String syncText;
     private final String visionText;
 
@@ -59,6 +60,8 @@ public class ScriptedAgentClient implements AgentClient {
                                    List<ToolCallback> toolCallbacks, String memorySummary,
                                    AgentStreamCallback callback) {
         messageSnapshots.add(messages.stream().map(ObjectNode::deepCopy).toList());
+        toolSnapshots.add(toolCallbacks.stream()
+                .map(tool -> tool.getToolDefinition().name()).toList());
         int idx = cursor.getAndIncrement();
         if (idx >= turns.size()) {
             // 脚本耗尽：返回空文本，ReAct 会判定无工具调用而收尾
@@ -104,6 +107,11 @@ public class ScriptedAgentClient implements AgentClient {
     /** 每次真实 ReAct 模型调用前的完整消息快照，含 assistant tool_calls 与 tool 结果回灌。 */
     public List<List<ObjectNode>> messageSnapshots() {
         return List.copyOf(messageSnapshots);
+    }
+
+    /** 每次模型调用时暴露给模型的工具名，用于验证联网开关是否生效 */
+    public List<List<String>> toolSnapshots() {
+        return List.copyOf(toolSnapshots);
     }
 
     public int modelCalls() { return cursor.get(); }

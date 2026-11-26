@@ -149,6 +149,11 @@ agent:
   # 【R5 / P7-07 + P7-09】上下文接缝：计划软注入与三层压缩。
   # 默认关闭：尚未完成 L2/L3 真实模型 A/B，先保持既有行为；开启后先用 `AGENT_CONTEXT_*` 灰度验证。
   context:
+    # 【R8c】统一上下文管线：默认只统计不改变裁剪量；开启后按估算 token 收紧历史
+    pipeline:
+      enforce-token-budget: ${AGENT_CONTEXT_PIPELINE_ENFORCE_TOKEN_BUDGET:false}
+    # 【R8d】模型上下文窗口：开启 token 强制时，历史超 80% 窗口按 16% 整组保留
+    model-window-tokens: ${AGENT_CONTEXT_MODEL_WINDOW_TOKENS:128000}
     plan-injection:
       # 每轮从 agent_run.plan_json 重读最新计划，作为 user 消息软注入（不做控制流）
       enabled: ${AGENT_CONTEXT_PLAN_INJECTION_ENABLED:false}
@@ -212,14 +217,20 @@ agent:
   # 运行中可 POST /api/admin/prompts/reload 校验并热加载（仅本机）
   prompt:
     scenario:
-      agent:
-        version: ${AGENT_PROMPT_AGENT_VERSION:v1}
       coding:
-        version: ${AGENT_PROMPT_CODING_VERSION:v1}
+        version: ${AGENT_PROMPT_CODING_VERSION:v2}
+      qa:
+        version: ${AGENT_PROMPT_QA_VERSION:v1}
       tool-mcp:
         version: ${AGENT_PROMPT_TOOL_MCP_VERSION:v1}
       tool-terminal:
         version: ${AGENT_PROMPT_TOOL_TERMINAL_VERSION:v1}
+    # 【R8e】提示词场景自动判定（coding / qa）：
+    #   enabled=false 时全部走 coding，等同 R8e 之前的行为，可一键回退；
+    #   coding-hints 留空使用代码内置词表，可用 AGENT_PROMPT_SCENARIO_DETECT_CODING_HINTS 逗号覆盖
+    scenario-detect:
+      enabled: ${AGENT_PROMPT_SCENARIO_DETECT_ENABLED:true}
+      coding-hints: ${AGENT_PROMPT_CODING_HINTS:}
   # 【第五十一批】MCP 接入与工具注册策略
   mcp:
     client:
@@ -326,7 +337,7 @@ workspace:
       max-processes: ${WORKSPACE_COMMAND_SANDBOX_MAX_PROCESSES:64}
 
 app:
-  version: ${APP_VERSION:1.0.0}
+  version: ${APP_VERSION:0.1.4}
   mail:
     # 未配置 SMTP 时是否把验证码打到日志。仅开发环境可开，生产保持 false：
     # 否则会出现「接口成功、用户却收不到邮件」的静默故障

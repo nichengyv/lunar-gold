@@ -176,17 +176,20 @@ public class ContextSummaryService {
 
         ObjectNode system = mapper.createObjectNode();
         system.put("role", "system");
+        // R8c：固定四字段，便于后续按段统计与稳定回放；不解析、不重排，模型未遵守时保留原文
         system.put("content", "你是一个会话记忆压缩器。请把用户与助手的对话压缩成简洁的中文要点摘要，"
-                + "用于后续对话保持连贯。必须保留：用户的目标与偏好、已确认的结论、已做过的改动或关键命令、"
-                + "尚未完成的事项、重要的文件路径或名称。不要编造对话里没有的信息，不要寒暄，不要分点以外的修饰。"
-                + "只输出摘要正文，不超过 300 字。");
+                + "用于后续对话保持连贯。必须严格按以下四个标签分四段输出，每段 1～3 条短句：\n"
+                + "目标：\n已完成：\n关键结论：\n待办：\n"
+                + "保留用户的目标与偏好、已确认的结论、已做过的改动或关键命令、尚未完成的事项、"
+                + "重要的文件路径或名称；没有内容的段写「无」。不要编造对话里没有的信息，"
+                + "不要寒暄，不要输出这四个标签以外的标题。总长不超过 300 字。");
         messages.add(system);
 
         ObjectNode user = mapper.createObjectNode();
         user.put("role", "user");
         user.put("content", "【已有摘要】\n" + (oldSummary.isBlank() ? "（无）" : oldSummary)
                 + "\n\n【新增对话】\n" + transcript
-                + "\n\n请输出合并后的最新摘要（纯文本，不要标题）：");
+                + "\n\n请输出合并后的最新摘要（按目标/已完成/关键结论/待办四段，纯文本，不要额外标题）：");
         messages.add(user);
 
         return springAiClient.callSync(apiKey, summaryModel, messages).trim();

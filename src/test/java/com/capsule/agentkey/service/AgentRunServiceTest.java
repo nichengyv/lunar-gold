@@ -5,6 +5,7 @@ import com.capsule.agentkey.entity.AgentRun;
 import com.capsule.agentkey.entity.AgentRun.RunState;
 import com.capsule.agentkey.entity.AgentRunEvent;
 import com.capsule.agentkey.entity.AgentRunEvent.EventType;
+import com.capsule.agentkey.entity.ChatSession;
 import com.capsule.agentkey.repository.AgentRunEventRepository;
 import com.capsule.agentkey.repository.AgentRunRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,6 +32,7 @@ class AgentRunServiceTest {
 
     @Mock AgentRunRepository runRepo;
     @Mock AgentRunEventRepository eventRepo;
+    @Mock com.capsule.agentkey.repository.ChatSessionRepository sessionRepo;
 
     private AgentRunService service;
     private final ObjectMapper om = new ObjectMapper();
@@ -49,6 +51,7 @@ class AgentRunServiceTest {
     void setup() {
         service = new AgentRunService(runRepo, eventRepo, om,
                 new RunEventStore(runRepo, eventRepo, om));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "sessionRepo", sessionRepo);
         // 默认：事件 repo 查最大 seq 返回 null（空表）
         lenient().when(eventRepo.findMaxSeqByRunId(anyLong())).thenReturn(null);
         // R1：追加事件前会先锁 Run 行；mock 默认返回空 Optional，会让 append 抛错
@@ -450,5 +453,112 @@ class AgentRunServiceTest {
         assertEquals(41L, result.run().getId());
         verify(runRepo, never()).save(any(AgentRun.class));
         verify(eventRepo, never()).save(any(AgentRunEvent.class));
+    }
+
+    // ------------------------------------------------------------------
+    // R8b：会话任务态来源
+    // ------------------------------------------------------------------
+
+    @Test
+    void 任务态优先取最近一条非空计划及其运行状态() {
+        AgentRun newest = run(10L, RunState.RUNNING);
+        AgentRun planned = run(9L, RunState.CANCELLED);
+        planned.setStopReason("USER_STOP");
+        planned.setPlanJson("[{\"title\":\"读取项目\",\"status\":\"completed\"}]");
+        AgentRun older = run(8L, RunState.SUCCEEDED);
+        when(runRepo.findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(1L, 3L))
+                .thenReturn(List.of(newest, planned, older));
+        when(runRepo.findById(10L)).thenReturn(Optional.of(newest));
+        when(runRepo.findById(9L)).thenReturn(Optional.of(planned));
+
+        AgentRunService.SessionTaskSnapshot snapshot = service.latestSessionTask(1L, 3L).orElseThrow();
+
+        assertEquals("CANCELLED", snapshot.state());
+        assertEquals("USER_STOP", snapshot.stopReason());
+        assertEquals(1, snapshot.plan().size());
+        assertEquals("读取项目", snapshot.plan().get(0).title());
+    }
+
+    @Test
+    void 无计划且最近终态已停止时返回未完成任务态() {
+        AgentRun running = run(20L, RunState.RUNNING);
+        AgentRun cancelled = run(19L, RunState.CANCELLED);
+        cancelled.setStopReason("USER_STOP");
+        when(runRepo.findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(1L, 3L))
+                .thenReturn(List.of(running, cancelled));
+        when(runRepo.findById(20L)).thenReturn(Optional.of(running));
+        when(runRepo.findById(19L)).thenReturn(Optional.of(cancelled));
+
+        AgentRunService.SessionTaskSnapshot snapshot = service.latestSessionTask(1L, 3L).orElseThrow();
+
+        assertEquals("CANCELLED", snapshot.state());
+        assertTrue(snapshot.plan().isEmpty());
+    }
+
+    @Test
+    void 无计划且最近终态成功时不注入任务态() {
+        AgentRun success = run(30L, RunState.SUCCEEDED);
+        when(runRepo.findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(1L, 3L))
+                .thenReturn(List.of(success));
+        when(runRepo.findById(30L)).thenReturn(Optional.of(success));
+
+        assertTrue(service.latestSessionTask(1L, 3L).isEmpty());
+    }
+
+    @Test
+    void 清除游标后旧任务态不再返回() {
+        AgentRun cancelled = run(19L, RunState.CANCELLED);
+        cancelled.setStopReason("USER_STOP");
+        when(runRepo.findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(1L, 3L))
+                .thenReturn(List.of(cancelled));
+        when(sessionRepo.findById(3L)).thenReturn(Optional.of(session(19L)));
+
+        assertTrue(service.latestSessionTask(1L, 3L).isEmpty(),
+                "id <= 清除游标的历史 Run 不能再影响新话题");
+    }
+
+    @Test
+    void 清除游标之后的新Run恢复任务态() {
+        AgentRun planned = run(21L, RunState.RUNNING);
+        planned.setPlanJson("[{\"title\":\"新任务\",\"status\":\"in_progress\"}]");
+        when(runRepo.findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(1L, 3L))
+                .thenReturn(List.of(planned));
+        when(runRepo.findById(21L)).thenReturn(Optional.of(planned));
+        when(sessionRepo.findById(3L)).thenReturn(Optional.of(session(19L)));
+
+        AgentRunService.SessionTaskSnapshot snapshot = service.latestSessionTask(1L, 3L).orElseThrow();
+
+        assertEquals("RUNNING", snapshot.state());
+        assertEquals(1, snapshot.plan().size());
+    }
+
+    @Test
+    void 清除任务态把游标推进到最新Run() {
+        AgentRun latest = run(40L, RunState.CANCELLED);
+        when(runRepo.findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(1L, 3L))
+                .thenReturn(List.of(latest));
+        ChatSession session = session(null);
+        when(sessionRepo.findById(3L)).thenReturn(Optional.of(session));
+
+        service.clearSessionTaskState(1L, 3L);
+
+        assertEquals(40L, session.getTaskStateClearedRunId());
+        verify(sessionRepo).save(session);
+    }
+
+    @Test
+    void 清除不属于自己的会话任务态会报错() {
+        when(sessionRepo.findById(3L)).thenReturn(Optional.empty());
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.clearSessionTaskState(1L, 3L));
+    }
+
+    private ChatSession session(Long clearedRunId) {
+        ChatSession session = new ChatSession();
+        session.setId(3L);
+        session.setUserId(1L);
+        session.setTaskStateClearedRunId(clearedRunId);
+        return session;
     }
 }

@@ -79,6 +79,8 @@ public class AgentRunEvent {
         /** R7b：可续跑断点已写入，payload 含 round / messages / bytes（完整快照在 agent_run.checkpoint_json） */
         CHECKPOINT,
         /** R7c：串行子智能体状态变更，payload 含 parentRunId / childRunId / subtaskId / status */
-        SUBTASK
+        SUBTASK,
+        /** R8c：每轮上下文组成，payload 含 round / segments / token 估算 / 裁剪统计 */
+        CONTEXT_REPORT
     }
 }

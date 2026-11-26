@@ -4,8 +4,10 @@ import com.capsule.agentkey.entity.AgentRun;
 import com.capsule.agentkey.entity.AgentRun.RunState;
 import com.capsule.agentkey.entity.AgentRunEvent;
 import com.capsule.agentkey.entity.AgentRunEvent.EventType;
+import com.capsule.agentkey.entity.ChatSession;
 import com.capsule.agentkey.repository.AgentRunEventRepository;
 import com.capsule.agentkey.repository.AgentRunRepository;
+import com.capsule.agentkey.repository.ChatSessionRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
@@ -40,6 +42,9 @@ public class AgentRunService {
     private final ObjectMapper objectMapper;
     /** R1：事件与计划快照的唯一写入入口；状态迁移的审计事件也统一走它 */
     private final com.capsule.agentkey.agent.run.RunEventStore runEventStore;
+    /** R8d：读取/写入会话级任务态清除游标；测试手动装配时为 null，按未清除处理 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ChatSessionRepository sessionRepo;
 
     /**
      * 合法状态转移表。key = 当前状态；value = 允许迁移到的目标状态集合。
@@ -581,6 +586,101 @@ public class AgentRunService {
                 .stream()
                 .filter(run -> AgentRun.isTerminal(run.getState()))
                 .findFirst();
+    }
+
+    /**
+     * R8b：会话任务态快照。
+     *
+     * @param state      产生该计划的 Run 状态名
+     * @param stopReason 停止原因（通常只有 CANCELLED 才有）
+     * @param plan       最近一条非空计划；无计划时为空列表
+     */
+    public record SessionTaskSnapshot(String state, String stopReason,
+                                      List<com.capsule.agentkey.agent.run.PlanStep> plan) {
+    }
+
+    /**
+     * R8b：读取会话任务态投影的来源数据（只读，不写任何状态）。
+     *
+     * <p>优先取「最近一条有计划快照的顶层 Run」：新 Run 刚创建时自身还没有计划，
+     * 但用户需要看到上一轮做到了哪一步。最多扫描 5 条，避免长会话每次请求都全量反序列化。
+     * 所有 Run 都没有计划时，仅在最近一条终态 Run 为 CANCELLED/FAILED 时返回，
+     * 让「停止在计划之前」的场景也能得到一条未完成任务态。
+     */
+    @Transactional(readOnly = true)
+    public Optional<SessionTaskSnapshot> latestSessionTask(Long userId, Long sessionId) {
+        if (userId == null || sessionId == null) {
+            return Optional.empty();
+        }
+        Long clearedRunId = taskStateClearedRunId(userId, sessionId);
+        List<AgentRun> runs = runRepo
+                .findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(userId, sessionId)
+                .stream()
+                .filter(run -> clearedRunId == null || run.getId() == null || run.getId() > clearedRunId)
+                .toList();
+        int scanned = 0;
+        for (AgentRun run : runs) {
+            if (scanned++ >= 5) {
+                break;
+            }
+            List<com.capsule.agentkey.agent.run.PlanStep> plan = loadPlan(run.getId());
+            if (plan != null && !plan.isEmpty()) {
+                return Optional.of(new SessionTaskSnapshot(
+                        run.getState() == null ? null : run.getState().name(),
+                        run.getStopReason(),
+                        plan));
+            }
+        }
+        for (AgentRun run : runs) {
+            if (!AgentRun.isTerminal(run.getState())) {
+                continue;
+            }
+            if (run.getState() == RunState.CANCELLED || run.getState() == RunState.FAILED) {
+                return Optional.of(new SessionTaskSnapshot(
+                        run.getState().name(), run.getStopReason(), List.of()));
+            }
+            // 最近一条终态是成功：没有未完成任务，不需要注入
+            break;
+        }
+        return Optional.empty();
+    }
+
+    /** 读取会话的清除游标；会话不存在、不属于该用户或未装配仓库时视为未清除 */
+    private Long taskStateClearedRunId(Long userId, Long sessionId) {
+        if (sessionRepo == null) {
+            return null;
+        }
+        return sessionRepo.findById(sessionId)
+                .filter(session -> userId.equals(session.getUserId()))
+                .map(ChatSession::getTaskStateClearedRunId)
+                .orElse(null);
+    }
+
+    /**
+     * R8d：清除会话的任务态跟踪。
+     *
+     * <p>把游标推进到会话最新顶层 Run 的 id：不删除计划与事件，只是让这些历史 Run
+     * 不再参与任务态投影；之后创建的新 Run id 更大，会重新开始跟踪。
+     *
+     * @throws IllegalArgumentException 会话不存在或不属于该用户
+     */
+    @Transactional
+    public void clearSessionTaskState(Long userId, Long sessionId) {
+        if (sessionRepo == null) {
+            throw new IllegalStateException("会话仓库未装配");
+        }
+        ChatSession session = sessionRepo.findById(sessionId)
+                .filter(s -> userId.equals(s.getUserId()))
+                .orElseThrow(() -> new IllegalArgumentException("会话不存在"));
+        Long latestRunId = runRepo
+                .findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(userId, sessionId)
+                .stream()
+                .map(AgentRun::getId)
+                .filter(Objects::nonNull)
+                .findFirst()
+                .orElse(null);
+        session.setTaskStateClearedRunId(latestRunId);
+        sessionRepo.save(session);
     }
 
     /**

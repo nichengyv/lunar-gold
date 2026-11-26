@@ -32,6 +32,7 @@ public final class ContextAssembler {
 
     /** 计划、摘要、检索记忆与预算提示都是系统合成消息，不参与查询/检索 */
     private static final List<String> SYNTHETIC_PREFIXES = List.of(
+            TaskStateMessage.HEADER,
             "【当前计划 Current plan】", "【历史检索记忆】", "【较早上下文摘要】", "注意：本轮只剩");
     private static final int MAX_QUERY_CHARS = 4_000;
 
@@ -115,10 +116,24 @@ public final class ContextAssembler {
         ObjectNode message = mapper.createObjectNode();
         message.put("role", "user");
         message.put("content", formatPlan(plan));
-        int index = (!working.isEmpty() && "system".equals(role(working.get(0)))) ? 1 : 0;
+        int index = syntheticEnd(working);
         working.add(index, message);
         log.debug("计划软注入：{} 步（插入位置 {}）", plan.size(), index);
         return plan;
+    }
+
+    /**
+     * R8b：system 之后连续合成段的终点。
+     *
+     * <p>任务态必须紧贴 system；计划与检索记忆都插在它之后，避免把任务态挤到历史中间。
+     * 没有合成段时返回 1（或没有 system 时的 0），与旧行为一致。
+     */
+    private static int syntheticEnd(List<ObjectNode> working) {
+        int index = (!working.isEmpty() && "system".equals(role(working.get(0)))) ? 1 : 0;
+        while (index < working.size() && isSynthetic(working.get(index).path("content").asText(""))) {
+            index++;
+        }
+        return index;
     }
 
     /**
@@ -161,7 +176,7 @@ public final class ContextAssembler {
             ObjectNode memory = mapper.createObjectNode();
             memory.put("role", "user");
             memory.put("content", formatMemory(kept));
-            int index = (!working.isEmpty() && "system".equals(role(working.get(0)))) ? 1 : 0;
+            int index = syntheticEnd(working);
             working.add(index, memory);
             log.debug("历史检索记忆注入：{} 条片段（会话内共省略 {} 条）", kept.size(), omitted.size());
         } catch (Exception e) {

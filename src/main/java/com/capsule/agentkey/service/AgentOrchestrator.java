@@ -1,6 +1,8 @@
 package com.capsule.agentkey.service;
 
 import com.capsule.agentkey.agent.context.ContextAssembler;
+import com.capsule.agentkey.agent.context.ContextInspector;
+import com.capsule.agentkey.agent.context.ContextPipeline;
 import com.capsule.agentkey.agent.run.FileChangeService;
 import com.capsule.agentkey.agent.run.LoopGuard;
 import com.capsule.agentkey.agent.run.PlanEvidenceService;
@@ -73,7 +75,15 @@ public class AgentOrchestrator {
                              /** R7c：串行子智能体协调器；为 null 时 delegate_subtasks 不可用 */
                              com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator subtaskCoordinator,
                              /** R7c：父子共享的 token/时间预算；为 null 时保持旧预算口径 */
-                             com.capsule.agentkey.agent.run.RunBudget budget) {
+                             com.capsule.agentkey.agent.run.RunBudget budget,
+                             /** R8c：初始装配统计；非首轮或未知为 null */
+                             ContextPipeline.Stats initialContextStats,
+                             /** R8c：初始装配后的消息数；<=0 表示未知，按全部剩余计入历史 */
+                             int initialMessageCount,
+                             /** R8c：固定段预算；为 null 时不上报上下文报告 */
+                             ContextPipeline.SegmentBudget contextBudget,
+                             /** R8c：每轮模型调用前的上下文报告出口；为 null 时不上报 */
+                             java.util.function.Consumer<Map<String, Object>> contextReportSink) {
     }
 
     private final AgentClient springAiClient;
@@ -139,6 +149,12 @@ public class AgentOrchestrator {
         com.capsule.agentkey.agent.run.RunBudget budget = invocation.budget();
         com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator subtaskCoordinator =
                 invocation.subtaskCoordinator();
+        // R8c：首轮装配统计与固定段预算；预算为 null 时不写上下文报告（保持旧行为）
+        ContextPipeline.Stats initialContextStats = invocation.initialContextStats();
+        int initialMessageCount = invocation.initialMessageCount();
+        ContextPipeline.SegmentBudget contextBudget = invocation.contextBudget();
+        java.util.function.Consumer<Map<String, Object>> contextReportSink =
+                invocation.contextReportSink();
 
         int round = 0;
         // P5-10-3：本轮开始时间，用于时间预算检查和前端耗时展示的对账
@@ -262,9 +278,12 @@ public class AgentOrchestrator {
                     budget.addTokens(promptTokens + completionTokens);
                 }
             };
+            List<ObjectNode> modelMessages = prepareContext(contextAssembler, messages, round,
+                    initialContextStats, initialMessageCount, contextBudget, contextReportSink,
+                    advisorSummary);
             StreamPublisher.Turn turn = streamPublisher.stream(
                     springAiClient, invocation.apiKey(), policy.model(),
-                    assembleContext(contextAssembler, messages), tools, advisorSummary,
+                    modelMessages, tools, advisorSummary,
                     callback::onChunk, usageSink,
                     promptTokensTotal, completionTokensTotal, turnMaxTokens);
             String streamedText = turn.text();
@@ -670,7 +689,9 @@ public class AgentOrchestrator {
         //第三个参数传空工具列表：收尾这一次调用模型不能再发起 tool_calls，只能输出文本答案
         //R4：统一走 StreamPublisher，chunk/usage/预算判定与主循环一致
         streamPublisher.stream(springAiClient, invocation.apiKey(), policy.model(),
-                assembleContext(contextAssembler, messages), List.of(),
+                prepareContext(contextAssembler, messages, round,
+                        initialContextStats, initialMessageCount, contextBudget, contextReportSink,
+                        advisorSummary), List.of(),
                 advisorSummary, callback::onChunk, callback::onUsage,
                 promptTokensTotal, completionTokensTotal, limits.maxTokensPerRun());
         // 批次 B 修复：finalizePlan 必须在 onComplete 之前推 plan 事件，
@@ -708,6 +729,35 @@ public class AgentOrchestrator {
     /** R5：未启用上下文接缝时原样返回权威消息列表，保证默认行为零改动 */
     private List<ObjectNode> assembleContext(ContextAssembler assembler, List<ObjectNode> messages) {
         return assembler == null ? messages : assembler.assemble(messages);
+    }
+
+    /**
+     * R8c：装配本轮实际发送的消息，并在模型调用前写一条上下文报告。
+     *
+     * <p>报告基于真正要发送的列表生成，避免「上报的是装配中间态、发出去的是另一个列表」。
+     * 预算或出口缺失时只装配不上报；统计异常只记 debug，不能中断模型调用。
+     */
+    private List<ObjectNode> prepareContext(ContextAssembler assembler, List<ObjectNode> messages,
+                                            int round, ContextPipeline.Stats initialStats,
+                                            int initialMessageCount,
+                                            ContextPipeline.SegmentBudget budget,
+                                            java.util.function.Consumer<Map<String, Object>> sink,
+                                            String advisorSummary) {
+        List<ObjectNode> modelMessages = assembleContext(assembler, messages);
+        if (budget == null || sink == null) {
+            return modelMessages;
+        }
+        try {
+            int removed = assembler == null ? 0
+                    : Math.max(0, messages.size() - modelMessages.size());
+            Map<String, Object> report = ContextInspector.inspect(modelMessages,
+                    initialMessageCount, round + 1, round == 0 ? initialStats : null,
+                    removed, budget, advisorSummary);
+            sink.accept(report);
+        } catch (Exception e) {
+            log.debug("上下文报告生成失败，跳过本轮上报：{}", e.getMessage());
+        }
+        return modelMessages;
     }
 
     /**

@@ -106,7 +106,7 @@ class AgentOrchestratorSubtaskResumeTest {
                 new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                 messages, List.of(), "", workspace.toString(), USER_ID, PROJECT_ID, SESSION_ID,
                 new AtomicBoolean(false), capture, null, null, PARENT_RUN_ID, resume,
-                checkpoints::add, coordinator, null);
+                checkpoints::add, coordinator, null, null, 0, null, null);
 
         AgentOrchestrator orchestrator = new AgentOrchestrator(client,
                 mock(ToolExecutor.class), mock(FileChangeService.class),
@@ -192,7 +192,7 @@ class AgentOrchestratorSubtaskResumeTest {
                 new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                 messages, List.of(), "", workspace.toString(), USER_ID, PROJECT_ID, SESSION_ID,
                 new AtomicBoolean(false), capture, null, null, PARENT_RUN_ID, resume,
-                checkpoints::add, coordinator, null);
+                checkpoints::add, coordinator, null, null, 0, null, null);
 
         AgentOrchestrator orchestrator = new AgentOrchestrator(client,
                 mock(ToolExecutor.class), mock(FileChangeService.class),

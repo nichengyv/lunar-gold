@@ -39,6 +39,8 @@ public final class ContextCondenser {
     private static final int MAX_MESSAGE_CHARS = 4_000;
     /** 字符数到 token 的粗略折算，仅用于日志与阈值展示 */
     private static final int CHARS_PER_TOKEN = 4;
+    /** R8b：紧贴 system、不允许被摘要或滑窗淘汰的合成段（目前只有任务态） */
+    private static final List<String> PINNED_PREFIXES = List.of(TaskStateMessage.HEADER);
 
     /**
      * 压缩参数。
@@ -213,8 +215,9 @@ public final class ContextCondenser {
         if (summarizer == null || working.size() < 3) {
             return;
         }
-        int protectedStart = protectedStart(working);
-        if (protectedStart <= 1) {
+        int pinnedEnd = pinnedEnd(working);
+        int protectedStart = Math.max(pinnedEnd, protectedStart(working));
+        if (protectedStart <= pinnedEnd) {
             return;
         }
 
@@ -223,8 +226,9 @@ public final class ContextCondenser {
             boolean needResummarize = cachedSummary.length() + newMiddleChars > settings.summarizeAtChars();
             if (!needResummarize) {
                 // 复用已有摘要：只替换它覆盖的那段历史，新增消息原样保留
-                replaceRange(working, 1, summaryEnd,
-                        summaryMessage(cachedSummary, summaryEnd - 1));
+                int coveredEnd = Math.max(pinnedEnd, summaryEnd);
+                replaceRange(working, pinnedEnd, coveredEnd,
+                        summaryMessage(cachedSummary, coveredEnd - pinnedEnd));
                 return;
             }
         } else if (chars(working) <= settings.summarizeAtChars()) {
@@ -232,7 +236,7 @@ public final class ContextCondenser {
         }
 
         // 二次摘要只取上次覆盖点之后的新增历史，避免与已有摘要重复计入
-        int transcriptStart = cachedSummary == null ? 1 : Math.max(1, summaryEnd);
+        int transcriptStart = cachedSummary == null ? pinnedEnd : Math.max(pinnedEnd, summaryEnd);
         String transcript = transcript(working, transcriptStart, protectedStart);
         String input = cachedSummary == null ? transcript : cachedSummary + "\n" + transcript;
         try {
@@ -242,12 +246,32 @@ public final class ContextCondenser {
             }
             cachedSummary = summary;
             summaryEnd = protectedStart;
-            replaceRange(working, 1, protectedStart, summaryMessage(summary, protectedStart - 1));
-            log.info("上下文摘要已生成：覆盖 {} 条历史消息", protectedStart - 1);
+            replaceRange(working, pinnedEnd, protectedStart,
+                    summaryMessage(summary, protectedStart - pinnedEnd));
+            log.info("上下文摘要已生成：覆盖 {} 条历史消息", protectedStart - pinnedEnd);
         } catch (Exception e) {
             // 摘要失败继续走滑窗兜底，不影响本轮调用
             log.warn("上下文摘要失败，降级为滑窗裁剪：{}", e.getMessage());
         }
+    }
+
+    /** R8b：system 之后连续 pinned 合成段的终点；没有 pinned 段时恒为 1 */
+    private int pinnedEnd(List<ObjectNode> messages) {
+        int end = 1;
+        while (end < messages.size() && isPinned(messages.get(end))) {
+            end++;
+        }
+        return end;
+    }
+
+    private static boolean isPinned(ObjectNode message) {
+        String content = message.path("content").asText("");
+        for (String prefix : PINNED_PREFIXES) {
+            if (content.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 末尾保留区起点；遇到 tool 消息时向前扩展，避免把 tool_calls 组切开 */
@@ -306,10 +330,11 @@ public final class ContextCondenser {
         if (chars(working) <= settings.windowChars()) {
             return 0;
         }
+        int pinnedEnd = pinnedEnd(working);
         int sizeBefore = working.size();
         int cut = working.size();
         int kept = 0;
-        while (cut > 1) {
+        while (cut > pinnedEnd) {
             int len = chars(working.get(cut - 1));
             if (kept + len > settings.windowChars()) {
                 break;
@@ -318,11 +343,11 @@ public final class ContextCondenser {
             cut--;
         }
         // 首条保留消息是 tool 时，说明切开了 tool_calls 组：整组一起淘汰
-        while (cut > 1 && "tool".equals(role(working.get(cut)))) {
+        while (cut > pinnedEnd && "tool".equals(role(working.get(cut)))) {
             cut--;
         }
-        if (cut > 1) {
-            working.subList(1, cut).clear();
+        if (cut > pinnedEnd) {
+            working.subList(pinnedEnd, cut).clear();
         }
         int removed = sizeBefore - working.size();
         removed += removeOrphanToolMessages(working);

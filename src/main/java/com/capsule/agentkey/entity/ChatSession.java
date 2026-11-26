@@ -48,6 +48,12 @@ public class ChatSession {
     @Column(length = 20)
     private String permission;
 
+    /**
+     * R8d：任务态清除游标。id <= 该值的历史 Run 不再参与任务态投影；
+     * 只影响投影，不删除计划与事件，之后的新 Run 自然恢复跟踪。
+     */
+    private Long taskStateClearedRunId;
+
     @CreatedDate
     private LocalDateTime createTime;
 

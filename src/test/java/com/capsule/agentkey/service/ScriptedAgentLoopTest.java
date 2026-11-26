@@ -293,8 +293,243 @@ class ScriptedAgentLoopTest {
     }
 
     // ------------------------------------------------------------------
+    // R8b：任务态注入与历史整组裁剪
+    // ------------------------------------------------------------------
+
+    @Test
+    void 上一轮已停止时任务态紧跟system且历史轨迹被压缩() {
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofText("1+1=2")));
+        Capture capture = new Capture();
+        ReActAgentService agent = newAgent(client, capture, List.of());
+
+        AgentRunService runService = mock(AgentRunService.class);
+        when(runService.loadPlan(900L)).thenReturn(List.of());
+        when(runService.latestSessionTask(USER_ID, SESSION_ID)).thenReturn(
+                java.util.Optional.of(new AgentRunService.SessionTaskSnapshot("CANCELLED", "USER_STOP",
+                        List.of(new PlanStep("读取项目", "completed"),
+                                new PlanStep("修改接口", "in_progress")))));
+        ReflectionTestUtils.setField(agent, "agentRunService", runService);
+        ReflectionTestUtils.setField(agent, "runEventStore", mock(RunEventStore.class));
+        // R8e：本用例验证任务态注入的内容与顺序，固定为 coding 场景，
+        // 避免被「问答轮跳过任务态」的新逻辑干扰；问答跳过由下一个用例单独覆盖
+        PromptScenarioSelector forceCoding = org.mockito.Mockito.mock(PromptScenarioSelector.class);
+        org.mockito.Mockito.when(forceCoding.select(
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(PromptScenarioSelector.CODING);
+        ReflectionTestUtils.setField(agent, "promptScenarioSelector", forceCoding);
+
+        List<com.capsule.agentkey.entity.ChatMessage> history = List.of(
+                chatMessage(com.capsule.agentkey.entity.ChatMessage.MessageRole.USER, "帮我把旧接口改完", null, false),
+                chatMessage(com.capsule.agentkey.entity.ChatMessage.MessageRole.ASSISTANT, "已修改部分接口",
+                        "{\"turnId\":\"turn-old\",\"tools\":[{\"name\":\"edit_file\","
+                                + "\"args\":\"{\\\"path\\\":\\\"src/Old.java\\\"}\",\"status\":\"success\"}],"
+                                + "\"changes\":[{\"path\":\"src/Old.java\",\"action\":\"edit\"}]}", true));
+
+        try {
+            agent.execute("test-key",
+                    new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
+                    "1+1等于几", history, USER_ID, PROJECT_ID, 900L, SESSION_ID,
+                    "turn-new-topic", false, "", "", "", "", new AtomicBoolean(false), capture);
+        } finally {
+            agent.shutdownReadOnlyToolPool();
+        }
+
+        List<com.fasterxml.jackson.databind.node.ObjectNode> sent = client.messageSnapshots().get(0);
+        assertEquals("system", sent.get(0).path("role").asText());
+        String taskState = sent.get(1).path("content").asText();
+        assertTrue(taskState.startsWith(com.capsule.agentkey.agent.context.TaskStateMessage.HEADER),
+                "任务态必须紧跟 system，先于历史与本轮消息");
+        assertTrue(taskState.contains("已停止"), "必须把上一轮的停止状态告诉模型");
+        assertTrue(taskState.contains("src/Old.java"), "任务态必须带上上一轮改动过的文件");
+        assertTrue(taskState.contains("不要调用旧任务的工具"));
+
+        String historyAssistant = sent.stream()
+                .filter(m -> "assistant".equals(m.path("role").asText()))
+                .map(m -> m.path("content").asText())
+                .filter(c -> c.contains("该轮已由用户中断"))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("历史 assistant 必须保留中断标记"));
+        assertTrue(historyAssistant.contains(com.capsule.agentkey.agent.context.ToolTraceCompactor.MARKER),
+                "历史工具轨迹必须压缩为动作 + 结果摘要");
+        assertFalse(sent.stream().anyMatch(m -> "assistant".equals(m.path("role").asText())
+                        && !m.path("content").asText().contains("该轮已由用户中断")),
+                "历史不得从 assistant 中间开始，出现没有对应问题的孤儿回答");
+        assertEquals("1+1等于几", sent.get(sent.size() - 1).path("content").asText());
+    }
+
+    /**
+     * R8e：换话题的问答轮不注入上一轮未完成任务态。
+     *
+     * <p>这正是用户反馈的核心痛点——明明换了话题，智能体还在联系之前的任务。
+     * 即便 latestSessionTask 返回未完成快照，只要本轮被判定为 qa，就不应把旧任务塞进上下文。
+     */
+    @Test
+    void 换话题问答轮不注入上一轮未完成任务态() {
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofText("1+1=2")));
+        Capture capture = new Capture();
+        ReActAgentService agent = newAgent(client, capture, List.of());
+
+        AgentRunService runService = mock(AgentRunService.class);
+        when(runService.loadPlan(901L)).thenReturn(List.of());
+        when(runService.latestSessionTask(USER_ID, SESSION_ID)).thenReturn(
+                java.util.Optional.of(new AgentRunService.SessionTaskSnapshot("CANCELLED", "USER_STOP",
+                        List.of(new PlanStep("修改接口", "in_progress")))));
+        ReflectionTestUtils.setField(agent, "agentRunService", runService);
+
+        agent.execute("test-key",
+                new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
+                "1+1等于几", List.of(), USER_ID, PROJECT_ID, 901L, SESSION_ID,
+                "turn-qa", false, "", "", "", "", new AtomicBoolean(false), capture);
+
+        List<com.fasterxml.jackson.databind.node.ObjectNode> sent = client.messageSnapshots().get(0);
+        assertEquals("system", sent.get(0).path("role").asText());
+        // system 之后直接是本轮用户消息，中间不应出现任务态消息
+        String afterSystem = sent.get(1).path("content").asText();
+        assertFalse(afterSystem.startsWith(com.capsule.agentkey.agent.context.TaskStateMessage.HEADER),
+                "问答轮不得注入上一轮任务态");
+        assertEquals("1+1等于几", afterSystem);
+        // 系统提示词应使用 qa 场景，而非编码交付提示词
+        String systemPrompt = sent.get(0).path("content").asText();
+        assertTrue(systemPrompt.contains("【回答方式】"), "问答轮应使用 qa 提示词");
+        assertFalse(systemPrompt.contains("【文件修改规则】"), "问答轮不应套用编码提示词");
+    }
+
+    // ------------------------------------------------------------------
+    // R8c：每轮上下文报告
+    // ------------------------------------------------------------------
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 每轮模型调用前写入上下文报告事件() {
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofTools(List.of(
+                        new ScriptedAgentClient.ToolCallSpec("read_file", "{\"path\":\"a.txt\"}"))),
+                ScriptedAgentClient.ScriptedTurn.ofText("完成")));
+        Capture capture = new Capture();
+        ReActAgentService agent = newAgent(client, capture,
+                List.of(tool("read_file", ToolResult.ok("file content"))));
+        RunEventStore eventStore = mock(RunEventStore.class);
+        ReflectionTestUtils.setField(agent, "runEventStore", eventStore);
+
+        try {
+            agent.execute("test-key",
+                    new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
+                    "读取文件", List.of(), USER_ID, PROJECT_ID, 777L, SESSION_ID,
+                    "turn-report", false, "", "", "", "", new AtomicBoolean(false), capture);
+        } finally {
+            agent.shutdownReadOnlyToolPool();
+        }
+
+        org.mockito.ArgumentCaptor<Map<String, Object>> captor =
+                org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(eventStore, org.mockito.Mockito.atLeast(2)).append(
+                eq(777L),
+                eq(com.capsule.agentkey.entity.AgentRunEvent.EventType.CONTEXT_REPORT),
+                captor.capture());
+
+        Map<String, Object> first = captor.getAllValues().get(0);
+        assertEquals(1, first.get("round"), "第一次模型调用对应第 1 轮报告");
+        assertEquals("heuristic", first.get("estimate"));
+        List<Map<String, Object>> segments = (List<Map<String, Object>>) first.get("segments");
+        assertEquals(List.of("system", "taskState", "summary", "history", "plan", "current"),
+                segments.stream().map(s -> s.get("name")).toList());
+        assertTrue((Integer) first.get("totalTokens") > 0);
+        assertEquals(2, captor.getAllValues().get(1).get("round"), "工具批之后第二轮继续上报");
+    }
+
+    // ------------------------------------------------------------------
+    // 联网搜索产品化
+    // ------------------------------------------------------------------
+
+    @Test
+    void 未开启联网时不暴露联网工具且系统提示说明未开启() {
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofText("完成")));
+        Capture capture = new Capture();
+        ReActAgentService agent = newAgent(client, capture,
+                List.of(stubTool("web_search"), stubTool("fetch_webpage")));
+        try {
+            agent.execute("test-key",
+                    new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
+                    "最近有什么新闻", List.of(), USER_ID, PROJECT_ID, 901L, SESSION_ID,
+                    "turn-web-off", false, "", "", "", "", new AtomicBoolean(false), capture);
+        } finally {
+            agent.shutdownReadOnlyToolPool();
+        }
+
+        List<String> tools = client.toolSnapshots().get(0);
+        assertFalse(tools.contains("web_search"), "未开启联网时不能把 web_search 暴露给模型");
+        assertFalse(tools.contains("fetch_webpage"), "未开启联网时不能把 fetch_webpage 暴露给模型");
+        String system = client.messageSnapshots().get(0).get(0).path("content").asText();
+        assertTrue(system.contains("当前未开启联网搜索"));
+    }
+
+    @Test
+    void 开启联网且Key可用时暴露工具并要求先检索() {
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofText("完成")));
+        Capture capture = new Capture();
+        ReActAgentService agent = newAgent(client, capture,
+                List.of(stubTool("web_search"), stubTool("fetch_webpage")));
+        WebSearchSettingsService webSearch = mock(WebSearchSettingsService.class);
+        when(webSearch.isReady(USER_ID)).thenReturn(true);
+        ReflectionTestUtils.setField(agent, "webSearchSettingsService", webSearch);
+        try {
+            agent.execute("test-key",
+                    new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
+                    "最近有什么新闻", List.of(), USER_ID, PROJECT_ID, 902L, SESSION_ID,
+                    "turn-web-on", false, "", "", "", "", new AtomicBoolean(false), capture);
+        } finally {
+            agent.shutdownReadOnlyToolPool();
+        }
+
+        List<String> tools = client.toolSnapshots().get(0);
+        assertTrue(tools.contains("web_search"));
+        assertTrue(tools.contains("fetch_webpage"));
+        String system = client.messageSnapshots().get(0).get(0).path("content").asText();
+        assertTrue(system.contains("先调用 web_search"));
+    }
+
+    private BaseTool stubTool(String name) {
+        return new BaseTool() {
+            @Override
+            public String getName() {
+                return name;
+            }
+
+            @Override
+            public String getDescription() {
+                return "测试工具";
+            }
+
+            @Override
+            public Map<String, Object> getParametersSchema() {
+                return Map.of("type", "object", "properties", Map.of());
+            }
+
+            @Override
+            public ToolResult execute(com.fasterxml.jackson.databind.JsonNode arguments) {
+                return ToolResult.ok("");
+            }
+        };
+    }
+
+    // ------------------------------------------------------------------
     // 脚手架
     // ------------------------------------------------------------------
+
+    private com.capsule.agentkey.entity.ChatMessage chatMessage(
+            com.capsule.agentkey.entity.ChatMessage.MessageRole role,
+            String content, String trace, boolean cancelled) {
+        com.capsule.agentkey.entity.ChatMessage message = new com.capsule.agentkey.entity.ChatMessage();
+        message.setRole(role);
+        message.setContent(content);
+        message.setTrace(trace);
+        message.setCancelled(cancelled);
+        return message;
+    }
 
     private void run(ScriptedAgentClient client, Capture capture, BaseTool... tools) {
         run(client, capture, tools, new AtomicBoolean(false));

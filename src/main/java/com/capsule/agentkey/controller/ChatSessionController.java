@@ -2,6 +2,8 @@ package com.capsule.agentkey.controller;
 
 import com.capsule.agentkey.config.PublicApi;
 import com.capsule.agentkey.config.PublicApiCatalog;
+import com.capsule.agentkey.agent.context.TaskState;
+import com.capsule.agentkey.agent.context.TaskStateProjector;
 import com.capsule.agentkey.dto.ApiResponse;
 import com.capsule.agentkey.dto.ChatSessionStats;
 import com.capsule.agentkey.dto.MessageSearchHit;
@@ -125,5 +127,40 @@ public class ChatSessionController {
     }
 
     public record SessionPermissionRequest(String permission) {
+    }
+
+    /**
+     * R8d：当前会话仍未完成的任务目标（用户可见）。
+     *
+     * <p>没有未完成任务时返回 {@code null}，前端据此决定是否展示「上一任务未完成」横幅。
+     * 只读投影：不回写计划、不触发任何状态迁移。
+     */
+    @GetMapping("/sessions/{sessionId}/task-state")
+    @PublicApi(scope = "run:read", group = PublicApiCatalog.GROUP_CONTEXT)
+    public ApiResponse<Map<String, Object>> getTaskState(@PathVariable Long sessionId) {
+        Long userId = CurrentUser.requireId();
+        List<ChatMessage> history = chatService.getHistory(sessionId, userId);
+        TaskState state = agentRunService.latestSessionTask(userId, sessionId)
+                .map(snapshot -> TaskStateProjector.project(history, snapshot.plan(),
+                        snapshot.state(), snapshot.stopReason(), null))
+                .orElseGet(() -> TaskStateProjector.project(history, List.of(), null, null, null));
+        if (!state.isWorthInjecting()) {
+            return ApiResponse.success(null);
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("objective", state.objective());
+        payload.put("status", state.status());
+        payload.put("unfinished", TaskState.isUnfinished(state.status()));
+        payload.put("steps", state.steps().stream()
+                .map(step -> Map.<String, Object>of("title", step.title(), "status", step.status()))
+                .toList());
+        return ApiResponse.success(payload);
+    }
+
+    /** R8d：清除会话的任务态跟踪；只影响后续投影，不删除历史计划与事件 */
+    @DeleteMapping("/sessions/{sessionId}/task-state")
+    public ApiResponse<Void> clearTaskState(@PathVariable Long sessionId) {
+        agentRunService.clearSessionTaskState(CurrentUser.requireId(), sessionId);
+        return ApiResponse.success(null);
     }
 }
