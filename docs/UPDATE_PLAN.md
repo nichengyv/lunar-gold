@@ -18,6 +18,8 @@ Phase 0～2、P3-00～03 已完成；Windows 安装/卸载、GitHub Release、�
 
 **2026-11-24 新立项 R8（会话状态与上下文治理），优先于 R7 剩余项执行。** 实测故障：用户停止旧任务后在同一会话问「1+1等于几」，模型第 1 轮仍调用 `git status` 并弹审批，两分钟后才回答新问题。根因是任务生命周期只存在于 `agent_run.state`，从未进入模型上下文；历史按字符硬切且不按任务边界对齐；原文窗口、会话摘要、计划快照三套机制各管一段。方案与业界对照见 14.12。
 
+**2026-11-24 已完成 P8-01 去强绑定与产品收口**（规格见 `.trae/specs/p8/p8-01-fit-and-finish/spec.md`）：桌面端在 `app.desktop.data-dir/workspace` 自动准备默认工作区且不覆盖已有绑定；新建工作区不再强制选择文件夹；删除 `agent` 聊天机器人提示词，统一走 coding 提示词；模型侧不再暴露天气/当前时间/计算器；应用版本统一为 `0.1.4`，应用信息只保留「应用版本」；设置页模型下拉增加默认值与占位，聊天页无可用模型时提供「配置模型」入口。空态与两项视觉建议（底部验证行、默认变更 tab）按用户要求保持不动。规格 `spec.md` 与 `tasks.md` 记录实现与验证结论。
+
 1. **智能体能力增强轨道**：P5-13 真实 ReAct 端到端评测与完成控制、P5-05 LSP 诊断闭环、P5-06 验证回路、P5-04 代码索引（repo map + 符号索引/增量缓存）、P5-07 RAG 混合检索/RRF/引用与检索质量量化、P5-08 并行只读工具均已完成；P5-07-2 用 24 切片 / 22 查询的标注语料实测 hybrid Recall@5 100% vs vector 68.42%（exact 类 0%→100%），按预写规则判定不启用模型 reranker。P5-04 已于 2026-11-16 用 deepseek-chat 完成 96 run A/B：repo map 开成功率 100% vs 关 62.5%，prompt tokens 4,126 vs 25,072，耗时 1.76s vs 10.17s，B1～B5 全过，判定保持默认开启；持久缓存按 C2 判定不建。**Phase 5 出口条件四条已全部满足，本阶段收口。**
 2. **工作台体验增强轨道**：P5-14 任务级 ChangeSet 与交付已完成基础交付（矩阵见第 5 节），P5-11-1 前端 Vitest/Playwright 基线、P5-11-2 体验可观测性、P5-11-3 长会话性能、P5-10-3 长任务进度、P5-10-2 审批效率、P5-10-4 键盘与无障碍与 P5-09 视觉体系已落地；剩余未勾选项（三态覆盖、长回答折叠、三档宽度、断网实测、J/K 与批量审批、axe 校验、500 会话性能）为打磨与合规加固，不阻塞 Phase 5 出口，转入后续批次。
 3. **并行 Windows 发布收尾**：签名、诊断 ZIP 导出人工复核、干净机器完整任务验收和 P3-08 所有者确认项单独跟踪，不阻塞 Phase 5。
@@ -1236,8 +1238,8 @@ views/        ChatView（布局与挂载；暂仍承担较多交互编排）
 | 批次 | 内容 | 出口 |
 |---|---|---|
 | **R8a 任务边界（P0）✅ 2026-11-24** | `agent_run` 增加 `stop_reason`（V27，可空，USER_STOP/FAILED/TIMEOUT）；停止链路写入；被停止轮次的最后一条 assistant 消息加 `cancelled` 标记，回放时渲染为「（该轮已被用户中断）」而不是删除；新 Run 装载历史前查同会话上一条顶层 Run，若 `CANCELLED/FAILED`：在历史尾部插入 system 段「上一轮已停止/失败，未完成，不要自动续跑，只回答本轮消息」；`resume` 接受带 checkpoint 的 `CANCELLED`（仍仅手动触发）；前端「继续」只在有 checkpoint 时显示 | 复现脚本 100% 不调旧工具；`ScriptedAgentLoopTest` 新增 3 例（停止→新话题、正常追问仍可继续、CANCELLED 显式续跑）；全量测试绿 |
-| **R8b 结构化任务态（P1）** | `TaskState{objective,status,steps,filesTouched,decisions,openQuestions}` 作为只读投影，来源为 `plan_json` + 工具结果 + 终止原因；拼装顺序固定为 system → TaskState → 摘要 → 最近原文 → 本轮；历史按 `turn_id` 裁剪；工具轨迹压缩为动作+结果摘要 | R7 L2/L3 A/B 达标；任务边界抽检 0 切断 |
-| **R8c 统一管线（P2）** | `ContextPipeline` 单一入口，固定各段预算比例；token 估算替代字符；摘要改为四字段结构；新增 `CONTEXT_REPORT` 事件与只读诊断接口 | 每轮上下文组成 100% 可回放；默认行为可开关回滚 |
+| **R8b 结构化任务态（P1）✅ 2026-11-24** | `TaskState{objective,status,steps,filesTouched,decisions,openQuestions}` 作为只读投影，来源为 `plan_json` + 工具结果 + 终止原因；拼装顺序固定为 system → TaskState → 摘要 → 最近原文 → 本轮；历史按 turn 整组裁剪；工具轨迹压缩为动作+结果摘要。实现与测试见 14.12.7 | 任务边界抽检 0 切断（单测覆盖）；真实模型 A/B 本机无凭据，并入 R8c 统一管线一并验证 |
+| **R8c 统一管线（P2）✅ 代码落地 2026-11-24（真实模型 A/B 待凭据）** | `ContextPipeline` 单一入口，固定各段预算比例；token 估算替代字符；摘要改为四字段结构；新增 `CONTEXT_REPORT` 事件与只读诊断接口。实现与测试见 14.12.7 | 每轮上下文组成 100% 可回放（已用 scripted + 单测验证）；默认行为可开关回滚（`agent.context.pipeline.enforce-token-budget=false`）；R7 L2/L3 A/B（含 R8b 回归）待本机有凭据后补跑 |
 
 R8a 不重写控制流、不动工具协议，可独立提交与回滚；R8b/R8c 必须复用 R7 数据集与预注册阈值，不新建真实模型评测。
 
@@ -1262,3 +1264,61 @@ R8a 不重写控制流、不动工具协议，可独立提交与回滚；R8b/R8c
 - **显式续跑**：`isResumableByUser` 接受 `FAILED/PROCESS_RESTARTED` 或 `CANCELLED + USER_STOP`，且必须有 checkpoint；`/resume`、`resumable-run`、`runEvents.resumable` 同步切换；仍只由用户点击触发。
 - **验证**：新增 `AgentRunStopReasonTest`（4）、`TaskBoundaryNoteTest`（4）；连同 `ChatStreamBridgeTest`（8）、`AgentRunServiceTest`（19）、`ScriptedAgentLoopTest`（7）、`PublicApiContractTest`（5）共 **47 tests / 0 failures**；`mvn package` 与桌面后端启动通过。
 - **未验证**：真实模型「停止→换话题」端到端未跑；工具轨迹结构化回放归 R8b。
+
+##### R8b 结构化任务态与按 turn 裁剪（2026-11-24）
+
+- **只读投影**：新增 `agent/context/TaskState` 与 `TaskStateProjector`，字段 `objective/status/steps/filesTouched/decisions/openQuestions`；来源为 `plan_json`、`agent_run.state + stop_reason`、历史 assistant 的 `trace`；不落库、不新增迁移，写入事实源仍是计划与事件流。
+- **注入位置**：`ReActAgentService.buildMessages` 在 system 之后注入 `TaskStateMessage`，仅当有计划或上一轮 `CANCELLED/FAILED` 时出现；子任务传 `injectTaskState=false`，不继承会话任务态。
+- **来源查询**：`AgentRunService.latestSessionTask` 取最近一条有计划的顶层 Run（最多扫 5 条）及其状态/停止原因；所有 Run 都无计划时，仅最近终态为未完成才返回。
+- **历史裁剪**：新增 `HistoryTurnSelector`，以 USER 消息为 turn 边界整组保留或整组丢弃，最新 turn 无条件保留；未新增 `chat_message.turn_id`（历史表无该列，结构分组与 turn_id 等价且无需迁移）。
+- **轨迹压缩**：新增 `ToolTraceCompactor`，把历史 assistant 的 `trace.tools` 压成「动作 + 结果摘要」，上限 8 项 / 400 字。
+- **压缩保护**：`ContextCondenser` 把 TaskState 视为 pinned 段，摘要与滑窗都不淘汰；`ContextAssembler` 将 TaskState 记为合成前缀，计划与检索记忆插入到它之后。
+- **验证**：新增 `TaskStateProjectorTest`(5)、`TaskStateMessageTest`(4)、`HistoryTurnSelectorTest`(5)、`ToolTraceCompactorTest`(4)；`ContextCondenserTest` +1、`ScriptedAgentLoopTest` +1、`AgentRunServiceTest` +3。`mvn -o test` = **675 tests / 0 failures / 18 skipped，BUILD SUCCESS**。
+- **未验证**：R7 L2/L3 真实模型 A/B（本机无模型凭据）并入 R8c 统一管线验证；不以 scripted 用例替代成功率与 token 结论。
+
+##### R8c 统一上下文管线与可观测（2026-11-24）
+
+- **单一入口**：新增 `ContextPipeline`，固定装配顺序 system → TaskState → 历史 → 计划快照 → 本轮；`ReActAgentService.buildMessages` 改为返回 `Assembly(messages, stats)`，不再自行拼接各段。
+- **预算比例**：以推理档位的历史字符预算 H 为基准，估算窗口 `windowTokens=2H`；system 10%、TaskState 5%、summary 15%、plan 5%、history 55%、current 10%。默认 `agent.context.pipeline.enforce-token-budget=false`，只统计不改变裁剪量；开启后历史按估算 token 整组收紧。
+- **token 估算**：新增 `TokenEstimator`，CJK 与全角标点按 1 token/字，其余按 3.5 字符/token 向上取整；`HistoryTurnSelector.selectByTokens` 复用同一分 turn 逻辑。
+- **摘要结构**：`ContextSummaryService` 提示词改为「目标/已完成/关键结论/待办」四段；不解析、不重排，报告用 `summaryShape=structured|unstructured|absent` 标记模型是否遵守。
+- **可观测**：新增 `AgentRunEvent.EventType.CONTEXT_REPORT`；`AgentOrchestrator` 在每轮模型调用前基于实际发送列表调用 `ContextInspector.inspect`，写入 `round / estimate / windowTokens / segments[6] / totalTokens / historySelectedMessages / historyTrimmedTurns / condensedRemovedMessages / planInjected / taskStateInjected / summaryShape`。报告只写统计不写正文，写入失败只降级不影响对话；读取沿用现有 `GET /api/chat/runs/{runId}/events`。
+- **摘要归属**：摘要由 `SessionMemoryAdvisor` 在客户端调用前注入，报告按同一标记单独计入 summary 段，避免 15% 预算漏统计。
+- **验证**：新增 `TokenEstimatorTest`(5)、`ContextPipelineTest`(5)、`ContextInspectorTest`(5)、`HistoryTurnSelectorTest` +3、`ScriptedAgentLoopTest` +1（断言每轮 `CONTEXT_REPORT`）。`mvn -o test` = **693 tests / 0 failures / 18 skipped，BUILD SUCCESS**。
+
+##### R8d 任务态注入收敛与上下文裁剪调优（2026-11-25）
+
+- **问题**：`TaskState.isWorthInjecting()` 只要有计划就注入，而 agent 几乎每轮都调用 `update_plan`，导致换话题后仍每轮强调旧任务；`objective` 又取上一轮 USER 消息，进一步把模型拉回旧上下文。
+- **注入判定**：改为「存在 `pending`/`in_progress` 步骤，或状态以 `CANCELLED`/`FAILED` 开头」才注入；计划全部结束即自动丢弃旧任务态。
+- **目标来源**：`TaskStateProjector.objective` 优先本轮 `currentPrompt`，其次历史最后一条 USER，最后「未记录」。
+- **显式目标可清除**：迁移 V29 新增 `chat_session.task_state_cleared_run_id`；`AgentRunService.latestSessionTask` 跳过 `id <= 游标` 的历史 Run，`clearSessionTaskState` 把游标推进到会话最新顶层 Run。新增 `GET/DELETE /api/agent/sessions/{id}/task-state`（契约版本升至 2）。
+- **目标可见**：前端在输入区上方显示「上一任务未完成：<objective>」横幅，提供「清除」按钮；运行中隐藏，会话切换/任务结束时刷新。
+- **窗口比例裁剪**：`HistoryTurnSelector.selectByWindow` 对齐 DSH 参数——历史超窗口 80% 时整组裁剪到 16%，最新 turn 必留；`ContextPipeline` 新增带 `windowTokens` 的重载，`agent.context.model-window-tokens` 默认 128000，仍由 `enforce-token-budget` 开关控制（默认关闭）。
+- **工具结果剪枝**：落盘分支由「只留头部 1500」改为「头 4096 + 尾 1024 + 中间省略字符数与落盘路径」。
+- **验证**：新增 `ChatSessionControllerTaskStateTest`(3)；`TaskStateProjectorTest` +3、`AgentRunServiceTest` +4、`HistoryTurnSelectorTest` +4、`ContextPipelineTest` +1。`mvn -o test` = **724 tests / 1 failure / 18 skipped**；唯一失败为 `JavacDiagnosticsProviderTest.validJavaHasNoErrors`（进程内 javac 15s 超时；该测试与本次改动无关，单独运行仍复现，属本机环境问题）。`vue-tsc --noEmit` 通过。
+- **未验证**：真实模型下「换话题」端到端与 token 收益未跑；窗口裁剪默认关闭，需 A/B 后再决定默认值。
+- **未验证**：R7 L2/L3 真实模型 A/B（含 R8b 回归）本机无模型凭据，待补跑；不以 scripted/单测替代成功率与 token 结论。
+
+##### R8e 提示词场景拆分与问答收口（2026-11-26）
+
+- **问题**：所有请求都套用 `coding` 提示词，纯知识问答被“修改文件 / 验证 / 计划”规则约束，回答末尾出现“未执行工具调用或验证”的冗余收口，也更容易把上一轮未完成任务当成本轮目标。
+- **提示词场景**：新增 `qa` 场景 `prompts/qa/system-v1.md`（核心原则 / 回答方式 / 公式与代码 / 边界）；`coding` 升到 v2，补充“只处理本轮任务、换话题不强行关联历史”“公式用 `$...$` / `$$` 独占行”“纯问答不附加未验证说明”；v1 保留用于回滚。
+- **自动选择**：新增 `PromptScenarioSelector`——未绑定工作区一律 `qa`；有工作区且输入包含代码/文件/执行等意图词则 `coding`；其余 `qa`。选择结果只影响提示词，不改变工具权限。
+- **收口联动**：`qa` 场景不注入上一轮任务态（`injectTaskState=false`）；无工作区改动时终态沿用既有 `COMPLETED / NO_VERIFICATION_REQUIRED`，不再进入验证重试。
+- **配置**：`agent.prompt.scenario.coding.version` 默认升到 `v2`，新增 `agent.prompt.scenario.qa.version`（默认 `v1`）；均可用环境变量覆盖回滚。
+- **配置化（二期）**：`PromptScenarioSelector` 改为 Spring 组件，意图词表与总开关外置到 `AgentPromptProperties`（`agent.prompt.scenario-detect.enabled` / `coding-hints`）；`enabled=false` 时全部走 `coding`，一键回退到 R8e 之前的行为；词表可用环境变量 `AGENT_PROMPT_SCENARIO_DETECT_CODING_HINTS` 逗号覆盖，无需改代码重新部署。
+- **可观测（二期）**：每轮 `CONTEXT_REPORT` 事件附带 `promptScenario` 字段，复用既有 `GET /api/agent/runs/{runId}/events` 即可按 run 抽样统计场景分布与误判率，不改表结构；真实 QA run（run 186）已确认 `promptScenario=qa`。
+- **回归用例扩展**：后端新增 `DesktopTokenControllerOriginTest`（回环放行、Origin 白名单、非回环 / 非白名单 403，覆盖此前内置浏览器 5174 端口 403 的根因）；`ScriptedAgentLoopTest` 新增「换话题问答轮不注入上一轮任务态」并把原任务态用例固定为 coding 场景；前端新增 `e2e/task-state-banner.spec.ts`（横幅显示 → 清除 → 隐藏），并扩展 mock 夹具支持 task-state 路由。
+- **验证**：`PromptCatalogTest / PromptScenarioSelectorTest / DesktopTokenControllerOriginTest / RunTerminationTest / ScriptedAgentLoopTest` 全绿；Playwright `math-render / task-state-banner / reconnect` 三条通过；`vue-tsc --noEmit` 通过。重启后端后用真实会话提问「什么是闭包」，`CONTEXT_REPORT` 中 `promptScenario=qa`。
+- **未验证**：真实模型下场景误判率的抽样统计尚未累计足够样本；关键词表待按真实会话语料迭代。
+
+##### 联网搜索产品化（Tavily BYOK，2026-11-24）
+
+- **开关与 Key**：V28 给 `user_setting` 增加 `web_search_enabled`（NOT NULL DEFAULT FALSE）；新增 `WebSearchSettingsService`（state / setEnabled / resolveKey）与 `ApiKeyService.hasKey`；`GET/PUT /api/settings/web-search`，未配置 Key 时开启返回 400 并提示去「设置 → 模型服务」配置。Key 优先级：用户 `TAVILY` Key > `tavily.api.key` / `TAVILY_API_KEY` 兜底。
+- **工具暴露**：`ReActAgentService.buildTools` 统一主执行、子任务、续跑三条路径；未 ready 时从模型工具列表移除 `web_search` / `fetch_webpage`。`SearchTool` 改为按用户 Key 解析并执行，无 Key 返回可操作文案。
+- **系统提示**：`buildMessages` 按 ready 状态追加固定段：已联网要求时效信息先检索、回答附 Markdown 来源、检索失败说明知识截止；未联网要求不声称已联网、不编造链接并说明知识可能过时。
+- **前端**：设置页「模型服务」新增「联网搜索」卡片（未配 Key 时开关禁用、Tavily 申请链接、去配置）；聊天页底部新增「联网 / 未联网」药丸，与设置页共用同一全局开关，未配 Key 时提示并跳转设置页。
+- **联调修复**：`GET/PUT /api/settings/web-search` 原返回裸 `State`，而 `api/settings.ts` 按 `{code,message,data}` 解包，导致页面永远显示「未配置」。现两个接口统一返回 `ApiResponse<State>`，与 `keys` 等接口一致。
+- **验证**：新增 `WebSearchSettingsServiceTest`(8)、`SearchToolTest`(3)、`SettingsControllerWebSearchTest`(3)、`ScriptedAgentLoopTest` +2；`mvn -o test` = **709 tests / 0 failures / 18 skipped，BUILD SUCCESS**；前端 `vue-tsc --noEmit` 与 `vite build` 通过。
+- **浏览器四条路径（2026-11-25，真实 Tavily Key）**：① 未配 Key：设置页开关禁用、状态「未配置 Tavily Key，联网不可用」，聊天页「未联网」点击提示并跳转设置页；② 有效 Key：开关可开启并显示「已开启：模型可在需要时联网检索」，聊天页药丸高亮「联网」；③ 提问「最近一周 AI 领域有什么重要新闻」：模型先调用多次 `web_search`，回答引用检索结果；④ 关闭开关：新一轮无联网工具调用，回答明确说明未开启联网、知识可能过时；⑤ 无效 Key：`web_search` 返回 `Tavily API 错误: HTTP 401`，回答明确表示无法联网确认、拒绝编造具体新闻。
+- **观察**：真实检索回答引用了结果内容，但未总是给出显式 URL；系统提示已要求 Markdown 链接，属模型输出习惯差异，可后续加强。

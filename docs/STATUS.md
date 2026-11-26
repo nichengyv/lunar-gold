@@ -1,14 +1,27 @@
 # Lunar Gold（金月）· 项目状态速查
 
 > 进入项目先读这一页；细节按「文档导航」跳转，本文只保留当前状态与产品边界。
-> 更新日期：2026-11-24；基线提交 `31f1fef`（master，已推 GitHub/Gitee）。0.1.3 于 2026-11-20 发布（tag `v0.1.3` + Release 已公开）；**0.1.4 于 2026-11-24 发布**（tag `v0.1.4`，GitHub Release 已公开，自动更新清单已生效）：插件中心/插件管理器（T1–T12）、安装包内置 Node 运行时、R8a 任务边界与停止原因、决策询问推荐项、拖拽上传与橙色主题等。设计与 task 清单见 [phase8](phases/phase8/plugin-center.md) 与 [UPDATE_PLAN 5.4](UPDATE_PLAN.md)；T11 剩余「桌面真机全功能核对」随发版后统一执行。
-> 后端 **625 tests / 0 failures / 18 skipped**（`mvn clean test`）；前端 **117 tests** 通过，`vue-tsc + vite build` 通过。本次未运行真实模型门禁（L1～L8 真实模型 A/B 仍需单独执行），只有离线/脚本化验证。
+> 更新日期：2026-11-26；基线提交 `d29fde9`（master）。0.1.4 于 2026-11-24 发布（tag `v0.1.4`，GitHub Release 已公开）：插件中心/插件管理器、安装包内置 Node 运行时、橙色主题、拖拽上传、R8a 任务边界与停止原因等。发版后工作区又积累 R8b～R8e、联网搜索产品化与 P8-01 收口改动，**尚未提交**，详见 [handover-20261126.md](handover-20261126.md)。
+> 后端 **738 tests / 1 failure / 18 skipped**（`target/surefire-reports` 汇总，最近一次运行 2026-11-26 17:57）；唯一失败为 `JavacDiagnosticsProviderTest.validJavaHasNoErrors`（本机进程内 javac 15s 超时，与改动无关）。前端 `vue-tsc` 通过、Vitest 117 例、Playwright 3 条通过。未运行真实模型门禁（L1～L8 真实模型 A/B 仍需单独执行）。
 
 ## 一句话定位
 
-Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面端是首个完整客户端。Phase 0～7 已收口，Phase 8 并入 R7；当前处于 R7 长任务能力收尾。
+Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面端是首个完整客户端。Phase 0～7 已收口，Phase 8 并入 R7；当前在 R8「会话状态与上下文治理」批次收尾，R7 长任务能力进入收尾。
 
-## 当前主线：R7 长任务能力
+## 当前主线：R8 会话状态与上下文治理（代码完成，真实模型 A/B 待凭据）
+
+| 子项 | 状态 | 已完成内容 | 剩余 |
+|---|---|---|---|
+| R8a 任务边界 | 已完成（已提交） | `agent_run.stop_reason`（V27）+ 中断标记 + 上一轮停止的 system 段 | — |
+| R8b 结构化任务态 | 代码完成（未提交） | `TaskState` 只读投影、system 后注入、按 turn 整组裁剪、历史工具轨迹压缩 | 真实模型 A/B |
+| R8c 统一上下文管线 | 代码完成（未提交） | `ContextPipeline` 单一入口、`TokenEstimator`、四字段摘要、`CONTEXT_REPORT` 每轮回放 | 真实模型 A/B；token 收益 |
+| R8d 注入收敛与裁剪调优 | 代码完成（未提交） | 任务态按需注入、objective 取本轮、目标可清除（V29 + 两接口）、窗口比例裁剪（默认关）、工具结果头尾剪枝 | 窗口裁剪 A/B 后再定默认值 |
+| R8e 提示词场景拆分 | 代码完成（未提交） | `qa`/`coding` 分场景、`PromptScenarioSelector` 自动判定、qa 不注入旧任务态、`promptScenario` 可观测 | 真实会话误判率抽样 |
+| 联网搜索产品化 | 已实现并验证（未提交） | Tavily BYOK、开关默认关闭、按 ready 暴露工具、系统提示分联网/未联网、设置页与聊天页入口 | 回答来源 URL 稳定性 |
+
+> 逐条实现与测试结论见 [UPDATE_PLAN 14.12.7](UPDATE_PLAN.md)；本轮交接见 [handover-20261126.md](handover-20261126.md)。
+
+## R7 长任务能力（收尾）
 
 | 子项 | 状态 | 已完成内容 | 剩余 |
 |---|---|---|---|
@@ -24,6 +37,9 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 ## 当前能力边界（用户可见）
 
 - 可执行多轮长会话：计划跟踪、循环保护、可选上下文压缩（默认关闭）
+- 上一任务未完成时，聊天页输入区上方显示「上一任务未完成：<目标>」横幅并可「清除」；运行中不显示，清除后旧 Run 不再注入任务态
+- 提示词按场景自动选择：无工作区或纯知识问答走 `qa`，涉及代码/文件/执行意图走 `coding`；`scenario-detect.enabled=false` 可一键回退到全走 coding
+- 联网搜索为 BYOK：在「设置 → 模型服务」保存 Tavily Key 并打开开关（默认关闭）；只有「开关开启 + Key 可用」时模型才看得到 `web_search` / `fetch_webpage`
 - 执行中可调用 `ask_user_question` 向用户提问（仅 root agent；等待上限 15 分钟；断线可还原卡片）
 - 崩溃后仅 `RUNNING` 可手动续跑；工具副作用按 at-least-once 语义可能重复执行
 - 尚未支持自动续跑；子智能体默认关闭，仅根 Run 可委派且深度固定为 1
@@ -32,7 +48,7 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 
 ## 文档导航
 
-完整索引与「事实归属」见 [README.md](README.md)。常用入口：未完成计划与阈值 → [UPDATE_PLAN.md](UPDATE_PLAN.md)（第 14 节）；完成证据 → [COMPLETED_WORK.md](COMPLETED_WORK.md)；架构实现 → [architecture/README.md](architecture/README.md)；命令与排障 → [operations.md](operations.md)；新会话接手 → [handover-20261121.md](handover-20261121.md)。
+完整索引与「事实归属」见 [README.md](README.md)。常用入口：未完成计划与阈值 → [UPDATE_PLAN.md](UPDATE_PLAN.md)（第 14 节）；完成证据 → [COMPLETED_WORK.md](COMPLETED_WORK.md)；架构实现 → [architecture/README.md](architecture/README.md)；命令与排障 → [operations.md](operations.md)；新会话接手 → [handover-20261126.md](handover-20261126.md)。
 
 ## 改代码前先读
 
@@ -42,7 +58,9 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 | ReAct 主循环 | `AgentOrchestrator`（`ReActAgentService` 只保留入口与装配） |
 | 工具执行与审批 | `ToolExecutor` + `ApprovalGate` + `ToolRegistry.dispatch` |
 | Run 状态与断点 | `AgentRunService` + `RunEventStore` + `RunCheckpoint` |
-| 上下文组装 | `ContextAssembler` + `ContextCondenser`（`agent/context`） |
+| 上下文组装 | `ContextPipeline`（单一入口）+ `ContextAssembler` + `ContextCondenser` + `TaskStateProjector`（`agent/context`） |
+| 提示词与场景 | `PromptCatalog` + `PromptScenarioSelector`（`service`）、`AgentPromptProperties` |
+| 联网搜索 | `WebSearchSettingsService` + `SearchTool`（未 ready 时从工具列表移除） |
 
 ## 已知边界
 
@@ -55,7 +73,11 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 | 平台 | 当前只适配 Windows；PowerShell 5 与 NSIS 打包限制见 operations.md |
 | 完成判定 | 计划收口已强制（R7b 口径），验证命令支持自动探测；纯 Java 裸源码支持有界全量编译；计划步骤可声明确定性工件/验证证据契约，候选完成与收口都重新核对，证据不满足的 completed 会降级 aborted（R7c 续）；父 Run 只有在全部子 Run SUCCEEDED 后才允许 COMPLETED |
 | 子智能体 | `agent.subtasks.enabled=false` 默认关闭；开启后根 Run 可调用 `delegate_subtasks`，单次最多 4 个、串行、深度 1；子 Run 独立 state/plan/checkpoint/event，父 SSE 只转发 `subtask` 轻量状态与带 childRunId 的审批/询问 |
-| 上下文组装 | `ContextAssembler` + `ContextCondenser` + `RunHistoryRetriever`（`agent/context`）；压缩后按本地确定性关键词召回被省略的历史片段，默认关闭 |
+| 上下文组装 | `ContextPipeline` 固定顺序 system → TaskState → 历史 → 计划快照 → 本轮；`TokenEstimator` 估算；`ContextCondenser` + `RunHistoryRetriever` 压缩与召回默认关闭 |
+| 任务态 | `TaskState` 只读投影（`TaskStateProjector`）；仅当存在 pending/in_progress 步骤或上轮 `CANCELLED/FAILED` 时注入；前端横幅可清除（V29 游标），清除后旧 Run 不再投影 |
+| 提示词场景 | `PromptScenarioSelector` 自动判定 qa/coding；意图词表与总开关在 `AgentPromptProperties`，可用 `AGENT_PROMPT_CODING_HINTS` 覆盖 |
+| 联网搜索 | Tavily BYOK，默认关闭；用户 `TAVILY` Key 优先，`TAVILY_API_KEY` 仅兜底；未 ready 时工具不暴露给模型 |
+| 窗口裁剪 | `agent.context.pipeline.enforce-token-budget=false` 默认关闭；开启后历史超 80% 窗口按 16% 整组保留，最新 turn 必留 |
 | 项目指令文件 | 自动读取工作区根目录 `AGENTS.md` / `CLAUDE.md` / `.cursorrules` / `.github/copilot-instructions.md`；单文件 8000 字符、总量 20000 字符，超出截断；不递归、不跟随符号链接；优先级低于应用内显式规则 |
 
 ## 踩坑速查（完整版见 operations.md）
@@ -65,3 +87,5 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 3. **新增公开端点**：必须同步 `PublicApiCatalog.DECLARED` 与 `src/test/resources/contract/public-api.json`，否则应用启动自检失败（`PublicApiContractTest` 有漂移守卫）。
 4. **验证用 clean**：涉及新符号时跑 `mvn clean test`；增量编译曾掩盖缺少 import 的编译错误。
 5. **前端 build**：沙箱下把 `TEMP`/`TMP` 指向 `frontend/node_modules/.cache/esbuild-tmp`，避免 esbuild 临时文件删除失败。
+6. **接口统一 `ApiResponse<T>`**：`/api/settings/web-search` 曾返回裸 `State`，前端按 `{code,message,data}` 解包导致永远显示「未配置」。
+7. **`JavacDiagnosticsProviderTest.validJavaHasNoErrors` 偶发失败**：进程内 javac 15s 超时，机器负载高时 `available=false`；单跑或重跑通常通过，不要据此改产品代码。

@@ -172,7 +172,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop-runtime.ps1
 | `MCP_ENABLED` | `false` | 默认关闭；关闭时不创建 MCP client、不注册 MCP 工具 |
 | `MCP_FS_TMPDIR` | `java.io.tmpdir` | stdio 初始安全根目录；项目工作区通过 MCP Roots 动态追加 |
 | `MCP_FILESYSTEM_PACKAGE` | `@modelcontextprotocol/server-filesystem@2.2.0` | 固定包版本，避免拉取不可审计的最新代码 |
-| `TAVILY_API_KEY` | — | web_search，可选 |
+| `TAVILY_API_KEY` | — | web_search，可选；配置兜底。正常入口是 设置 → 模型服务 保存 `TAVILY` Key 并打开「联网搜索」开关（默认关闭） |
 | `SERVER_PORT` | `8080` | |
 | `WORKSPACE_COMMAND_TIMEOUT_SECONDS` | **120** | 默认命令超时（已从 60 升级）|
 | `WORKSPACE_COMMAND_MAX_TIMEOUT_SECONDS` | **600** | Agent 可传的最大 timeout（已从 300 升级）|
@@ -189,6 +189,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop-runtime.ps1
 | `DESKTOP_EXPOSE_TOKEN_ENDPOINT` | `true` | 仅 desktop：是否开放 `GET /api/desktop/token`（仅回环地址 + 来源白名单）；打包发布应置 `false` |
 
 > `REDIS_*` 与 `DB_URL` 只对 `dev`/`prod` 生效；`desktop` 排除了 Redis 自动配置并自行创建数据源，这两组变量会被忽略。
+>
+> 联网搜索默认关闭。用户在 设置 → 模型服务 保存 Tavily Key（provider `TAVILY`）后，开关才可打开；只有「开关已开 + Key 可用」时模型才能看到 `web_search` / `fetch_webpage`。环境变量 `TAVILY_API_KEY` 仅作运维兜底，用户 Key 优先。
 
 ---
 

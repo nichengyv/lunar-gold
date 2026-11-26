@@ -9,7 +9,7 @@
 | [COMPLETED_WORK.md](COMPLETED_WORK.md) | 已完成工作归档与验收证据 |
 | [design.md](design.md) | 产品定位与架构取舍（2026-11-10 快照，实现细节以 architecture/ 为准） |
 | [operations.md](operations.md) | 启动、构建、环境变量、运维与发布 |
-| [handover-20261121.md](handover-20261121.md) | 新会话交接：现状、下一步、命令与踩坑 |
+| [handover-20261126.md](handover-20261126.md) | 新会话交接（当前）：现状、未提交批次、下一步、命令与踩坑 |
 
 ## 事实归属（避免重复）
 
