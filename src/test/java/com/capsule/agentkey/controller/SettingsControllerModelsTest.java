@@ -3,6 +3,7 @@ package com.capsule.agentkey.controller;
 import com.capsule.agentkey.entity.UserApiKey;
 import com.capsule.agentkey.repository.UserSettingRepository;
 import com.capsule.agentkey.service.ApiKeyService;
+import com.capsule.agentkey.service.WebSearchSettingsService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,7 +35,8 @@ class SettingsControllerModelsTest {
     @BeforeEach
     void setUp() {
         apiKeyService = mock(ApiKeyService.class);
-        controller = new SettingsController(mock(UserSettingRepository.class), apiKeyService);
+        controller = new SettingsController(mock(UserSettingRepository.class), apiKeyService,
+                mock(WebSearchSettingsService.class));
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(USER_ID, null, List.of()));
     }

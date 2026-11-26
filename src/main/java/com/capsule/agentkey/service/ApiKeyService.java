@@ -49,6 +49,16 @@ public class ApiKeyService {
         return aesUtil.decrypt(key.getEncryptedKey());
     }
 
+    /** 只判断是否已保存非空 Key，不涉及解密；用于联网开关状态判断 */
+    public boolean hasKey(Long userId, String provider) {
+        if (userId == null || provider == null || provider.isBlank()) {
+            return false;
+        }
+        return repo.findByUserIdAndProvider(userId, provider.trim().toUpperCase())
+                .map(key -> key.getEncryptedKey() != null && !key.getEncryptedKey().isBlank())
+                .orElse(false);
+    }
+
     public List<UserApiKey> listByUserId(Long userId) {
         return repo.findByUserId(userId);
     }

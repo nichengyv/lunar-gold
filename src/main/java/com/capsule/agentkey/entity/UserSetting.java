@@ -38,6 +38,10 @@ public class UserSetting {
     @Column(length = 16)
     private String defaultPermission = "MANUAL";
 
+    /** 联网搜索开关（Tavily BYOK）；默认关闭，未配置 Key 时不可开启 */
+    @Column(nullable = false)
+    private Boolean webSearchEnabled = false;
+
     @CreatedDate
     @Column(updatable = false)
     private LocalDateTime createdAt;

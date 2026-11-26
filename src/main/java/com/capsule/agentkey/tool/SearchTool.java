@@ -1,11 +1,11 @@
 //联网搜索工具（Tavily + DuckDuckGo 降级）
 package com.capsule.agentkey.tool;
 
+import com.capsule.agentkey.service.WebSearchSettingsService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -27,12 +27,11 @@ public class SearchTool implements BaseTool {
             .build();
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    //配置密钥
-    @Value("${tavily.api.key:}")
-    private String tavilyApiKey;
+    private final WebSearchSettingsService webSearchSettingsService;
 
-    //可用性标记：标记这个工具能不能用
-    private boolean available = false;
+    public SearchTool(WebSearchSettingsService webSearchSettingsService) {
+        this.webSearchSettingsService = webSearchSettingsService;
+    }
 
     @Override
     public String getName() {
@@ -47,12 +46,9 @@ public class SearchTool implements BaseTool {
 
     @Override
     public String getDescription() {
-        // 如果没有配置 Key，返回空描述，LLM 不会调用此工具
-        if (!isAvailable()) {
-            return "搜索工具未配置，暂不可用";
-        }
         return "联网搜索实时信息。当你需要获取最新新闻、当前事件、实时数据、或不确定的知识时，使用此工具。"
-                + "支持中文和英文搜索。返回搜索结果摘要和来源链接。";
+                + "支持中文和英文搜索。返回搜索结果摘要和来源链接。"
+                + "需要用户先在设置中开启联网搜索并配置 Tavily Key；未开启时本工具不会出现。";
     }
 
     @Override
@@ -77,19 +73,20 @@ public class SearchTool implements BaseTool {
     }
 
     /**
-     * 检查工具是否可用（有配置 Key 才可用）
+     * 是否有可用 Key（用户 Key 或配置兜底）。仅用于降级判断，不代表联网开关已开启。
      */
     public boolean isAvailable() {
-        if (!available && tavilyApiKey != null && !tavilyApiKey.isBlank()) {
-            available = true;
-        }
-        return available;
+        WorkspaceContext ctx = WorkspaceContext.get();
+        return webSearchSettingsService.state(ctx == null ? null : ctx.userId()).keyConfigured();
     }
 
     @Override
     public ToolResult execute(JsonNode arguments) {
-        if (!isAvailable()) {
-            return ToolResult.fail("搜索工具未配置 API Key，请在 application.yml 中配置 tavily.api.key");
+        WorkspaceContext ctx = WorkspaceContext.get();
+        Long userId = ctx == null ? null : ctx.userId();
+        String apiKey = webSearchSettingsService.resolveKey(userId);
+        if (apiKey == null || apiKey.isBlank()) {
+            return ToolResult.fail("联网搜索未配置 Tavily Key，请在 设置 → 模型服务 添加 TAVILY Key 并开启联网搜索");
         }
 
         long start = System.currentTimeMillis();
@@ -103,19 +100,31 @@ public class SearchTool implements BaseTool {
             return ToolResult.fail("搜索关键词不能为空");
         }
 
-        return searchByTavily(this, query, maxResults, start);
+        return searchByTavily(apiKey, query, maxResults, start);
     }
 
-    private static ToolResult searchByTavily(SearchTool searchTool, String query, int maxResults, long start) {
+    private static ToolResult searchByTavily(String apiKey, String query, int maxResults, long start) {
         try {
             Map<String, Object> body = new HashMap<>();
-            body.put("api_key", searchTool.tavilyApiKey);
+            body.put("api_key", apiKey);
             body.put("query", query);
             body.put("max_results", maxResults);
             body.put("search_depth", "advanced");
             body.put("include_answer", true);
             body.put("include_domains", new ArrayList<>());
             body.put("exclude_domains", new ArrayList<>());
+
+            // 给带时效关键词的查询加上 news topic 和天数限制，
+            // 让 Tavily 优先返回近期结果（默认 general 常会混进综述/历史页面）
+            String ql = query.toLowerCase();
+            boolean temporal = ql.contains("最新") || ql.contains("最近") || ql.contains("本周")
+                    || ql.contains("本周") || ql.contains("昨天") || ql.contains("今日")
+                    || ql.contains("刚刚") || ql.contains("news") || ql.contains("latest")
+                    || ql.contains("recent") || ql.contains("today") || ql.contains("yesterday");
+            if (temporal) {
+                body.put("topic", "news");
+                body.put("days", 7);
+            }
 
             Request request = new Request.Builder()
                     .url("https://api.tavily.com/search")

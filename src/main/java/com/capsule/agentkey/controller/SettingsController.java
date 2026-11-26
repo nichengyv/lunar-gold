@@ -1,9 +1,13 @@
 package com.capsule.agentkey.controller;
 
+import com.capsule.agentkey.dto.ApiResponse;
 import com.capsule.agentkey.entity.UserApiKey;
 import com.capsule.agentkey.entity.UserSetting;
+import com.capsule.agentkey.exception.BusinessException;
+import com.capsule.agentkey.exception.ErrorCode;
 import com.capsule.agentkey.repository.UserSettingRepository;
 import com.capsule.agentkey.service.ApiKeyService;
+import com.capsule.agentkey.service.WebSearchSettingsService;
 import com.capsule.agentkey.util.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +37,7 @@ public class SettingsController {
 
     private final UserSettingRepository settingRepo;
     private final ApiKeyService apiKeyService;
+    private final WebSearchSettingsService webSearchSettingsService;
 
     // ========== 默认对话参数 ==========
 
@@ -73,6 +78,27 @@ public class SettingsController {
         resp.put("reasoning", s.getDefaultReasoning());
         resp.put("permission", s.getDefaultPermission());
         return ResponseEntity.ok(resp);
+    }
+
+    // ========== 联网搜索 ==========
+
+    @GetMapping("/web-search")
+    public ResponseEntity<ApiResponse<WebSearchSettingsService.State>> getWebSearch() {
+        return ResponseEntity.ok(ApiResponse.success(
+                webSearchSettingsService.state(CurrentUser.requireId())));
+    }
+
+    @PutMapping("/web-search")
+    public ResponseEntity<ApiResponse<WebSearchSettingsService.State>> updateWebSearch(
+            @RequestBody Map<String, Object> body) {
+        Object raw = body.get("enabled");
+        if (!(raw instanceof Boolean enabled)) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID, "enabled 必须为布尔值");
+        }
+        Long userId = CurrentUser.requireId();
+        webSearchSettingsService.setEnabled(userId, enabled);
+        return ResponseEntity.ok(ApiResponse.success(
+                webSearchSettingsService.state(userId)));
     }
 
     // ========== 模型列表 ==========
