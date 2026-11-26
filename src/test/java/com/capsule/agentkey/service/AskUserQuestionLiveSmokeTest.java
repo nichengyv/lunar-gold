@@ -97,7 +97,7 @@ class AskUserQuestionLiveSmokeTest {
                 new RepoMapService(new AgentRepoMapProperties(),
                         new com.capsule.agentkey.service.index.CodeIndexService(
                                 new com.capsule.agentkey.service.index.LightweightCodeIndexer())));
-        AskUserQuestionTool askTool = new AskUserQuestionTool();
+        AskUserQuestionTool askTool = new AskUserQuestionTool(0);
         ReflectionTestUtils.setField(agent, "askUserQuestionTool", askTool);
 
         AtomicBoolean asked = new AtomicBoolean(false);

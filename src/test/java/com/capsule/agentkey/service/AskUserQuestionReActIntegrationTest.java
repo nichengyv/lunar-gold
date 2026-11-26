@@ -230,7 +230,7 @@ class AskUserQuestionReActIntegrationTest {
 
     /** 与 ReadOnlyToolBatchTest 相同的真实 ReActAgentService 装配，额外注入 AskUserQuestionTool */
     private static final class Harness {
-        final AskUserQuestionTool askTool = new AskUserQuestionTool();
+        final AskUserQuestionTool askTool = new AskUserQuestionTool(0);
         final ToolRegistry registry;
         private final ReActAgentService agent;
 

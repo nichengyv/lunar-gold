@@ -40,7 +40,7 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 - 上一任务未完成时，聊天页输入区上方显示「上一任务未完成：<目标>」横幅并可「清除」；运行中不显示，清除后旧 Run 不再注入任务态
 - 提示词按场景自动选择：无工作区或纯知识问答走 `qa`，涉及代码/文件/执行意图走 `coding`；`scenario-detect.enabled=false` 可一键回退到全走 coding
 - 联网搜索为 BYOK：在「设置 → 模型服务」保存 Tavily Key 并打开开关（默认关闭）；只有「开关开启 + Key 可用」时模型才看得到 `web_search` / `fetch_webpage`
-- 执行中可调用 `ask_user_question` 向用户提问（仅 root agent；等待上限 15 分钟；断线可还原卡片）
+- 执行中可调用 `ask_user_question` 向用户提问（仅 root agent；卡片默认不设等待上限，靠停止/取消退出，可用 `AGENT_ASK_USER_MAX_WAIT_SECONDS` 配置；断线可还原卡片；推荐项由智能体标注）
 - 崩溃后仅 `RUNNING` 可手动续跑；工具副作用按 at-least-once 语义可能重复执行
 - 尚未支持自动续跑；子智能体默认关闭，仅根 Run 可委派且深度固定为 1
 - 桌面端可在设置页添加本机 stdio MCP server；其命令等同本机进程执行，只应添加可信来源；0.1.4 起提供「插件管理器」（已安装列表 + 工具清单预览 + 测试连接 + 配置导入导出，引导为弹窗内轻量提示，原在线市场与安装指引页已移除；安装包内置 Node 运行时，npx 类 server 免装环境），见 [UPDATE_PLAN 5.4](UPDATE_PLAN.md)

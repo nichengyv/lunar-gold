@@ -254,7 +254,7 @@ public class LongSessionLiveRunner {
             tools.register(new EditFileTool(projectService, fileService, pendingRepo));
             tools.register(new UpdatePlanTool());
 
-            AskUserQuestionTool askTool = askUserEnabled ? new AskUserQuestionTool() : null;
+            AskUserQuestionTool askTool = askUserEnabled ? new AskUserQuestionTool(0) : null;
             if (askUserEnabled) tools.register(new AskUserQuestionSchemaTool());
             // R1/R5：计划必须真正落库，否则软注入只能读到内存快照，无法验证单一事实源。
             // R7b：断点/续跑也需要真实 Run 服务，因此先于 agent 构造。

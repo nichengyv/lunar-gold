@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AskUserQuestionToolTest {
 
-    private final AskUserQuestionTool tool = new AskUserQuestionTool();
+    private final AskUserQuestionTool tool = new AskUserQuestionTool(0);
     private final ExecutorService pool = Executors.newCachedThreadPool();
 
     @AfterEach
@@ -136,6 +136,39 @@ class AskUserQuestionToolTest {
 
         tool.cleanup(runId);
         assertTrue(pending.get(2, TimeUnit.SECONDS).contains("CANCELLED"));
+    }
+
+    @Test
+    void configuredLimitReturnsTimeout() throws Exception {
+        long runId = 106L;
+        AskUserQuestionTool limited = new AskUserQuestionTool(1);
+        CountDownLatch asked = new CountDownLatch(1);
+
+        Future<String> result = pool.submit(() -> limited.ask(
+                runId, "q1", "继续吗？", null, List.of(), false,
+                new CapturingCallback(asked), () -> false));
+
+        assertTrue(asked.await(2, TimeUnit.SECONDS));
+        String json = result.get(5, TimeUnit.SECONDS);
+        assertTrue(json.contains("USER_INPUT_TIMEOUT"), json);
+    }
+
+    @Test
+    void defaultHasNoWaitLimit() throws Exception {
+        long runId = 107L;
+        CountDownLatch asked = new CountDownLatch(1);
+
+        Future<String> pending = pool.submit(() -> tool.ask(
+                runId, "q2", "继续吗？", null,
+                List.of(Map.of("label", "A", "description", "a")),
+                false, new CapturingCallback(asked), () -> false));
+
+        assertTrue(asked.await(2, TimeUnit.SECONDS));
+        Thread.sleep(1_500);
+        assertFalse(pending.isDone(), "默认不设上限，不应自行超时返回");
+
+        tool.resolve(runId, new AskUserQuestionTool.UserAnswer("q2", List.of("A"), null));
+        assertTrue(pending.get(2, TimeUnit.SECONDS).contains("\"answers\""));
     }
 
     /** 最小可用的 StreamCallback：实现 6 个抽象方法，其余走接口默认实现。 */

@@ -114,7 +114,7 @@ class HttpCrossTenantAcceptanceTest {
                 apiKeyService, agentService, chatService, chatAttachmentService, projectService,
                 generationRegistry, visionService, contextSummaryService, policyResolver,
                 registry, memoryService, runService,
-                new com.capsule.agentkey.tool.AskUserQuestionTool(),
+                new com.capsule.agentkey.tool.AskUserQuestionTool(0),
                 promptCatalog, Runnable::run);
 
         JwtUtil jwtUtil = new JwtUtil();

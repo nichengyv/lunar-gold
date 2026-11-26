@@ -546,7 +546,7 @@ class RunDisconnectHttpAcceptanceTest {
                 contextSummaryService, policyResolver, approvals,
                 mock(SessionMemoryExtractionService.class),
                 new AgentRunService(runRepo, eventRepo, new ObjectMapper(), new com.capsule.agentkey.agent.run.RunEventStore(runRepo, eventRepo, new ObjectMapper())),
-                new com.capsule.agentkey.tool.AskUserQuestionTool(),
+                new com.capsule.agentkey.tool.AskUserQuestionTool(0),
                 new PromptCatalog(new MockEnvironment()), agentExecutor);
         CONTROLLER.set(controller);
     }

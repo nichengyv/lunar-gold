@@ -137,6 +137,9 @@ agent:
   budget:
     max-tokens-per-run: ${AGENT_BUDGET_MAX_TOKENS_PER_RUN:0}
     max-seconds-per-run: ${AGENT_BUDGET_MAX_SECONDS_PER_RUN:0}
+  # 【P7-06】ask_user_question 等待上限；0 表示不设上限（卡片一直保留，靠停止/取消退出）
+  ask-user-question:
+    max-wait-seconds: ${AGENT_ASK_USER_MAX_WAIT_SECONDS:0}
   # 【P5-13】连续重复调用/失败与无推进轮次的安全停止阈值，0 表示关闭对应检测
   loop:
     no-progress:

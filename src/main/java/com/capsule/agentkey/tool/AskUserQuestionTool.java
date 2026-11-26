@@ -1,6 +1,7 @@
 package com.capsule.agentkey.tool;
 
 import com.capsule.agentkey.service.ReActAgentService.StreamCallback;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -43,20 +44,26 @@ import java.util.function.BooleanSupplier;
  * <p>设计约束（和 DeepSeek Harness 同方向）：</p>
  * <ul>
  *   <li>不支持子 agent 调用——只由 root agent 使用</li>
- *   <li>等待上限 {@value #MAX_WAIT_SECONDS} 秒（超时返回错误让模型自行决策），等待期间按 500ms 分片响应取消</li>
+ *   <li>默认不设等待上限：用户离开时卡片一直保留，只能靠停止/取消退出；等待期间按 500ms 分片响应取消</li>
+ *   <li>如需上限，可用 {@code agent.ask-user-question.max-wait-seconds} 配置（超时返回错误让模型自行决策）</li>
  *   <li>一次只能问一个 question（简化实现）</li>
  * </ul>
  */
 @Component
 public final class AskUserQuestionTool {
 
-    /** 最大等待时长 15 分钟——超过后返回超时错误，让模型自己决定下一步 */
-    private static final long MAX_WAIT_SECONDS = 15 * 60L;
+    /** 等待上限（秒）；0 或负数表示不设上限，只由取消/停止退出 */
+    private final long maxWaitSeconds;
 
     /** 分片等待粒度：每 500ms 检查一次取消标记，保证 /chat/stop 能被及时响应 */
     private static final long WAIT_SLICE_MS = 500L;
 
     private final Map<Long, Pending> pendingByRunId = new ConcurrentHashMap<>();
+
+    public AskUserQuestionTool(
+            @Value("${agent.ask-user-question.max-wait-seconds:0}") long maxWaitSeconds) {
+        this.maxWaitSeconds = maxWaitSeconds;
+    }
 
     /**
      * 给选项补 {@code recommended} 标记：模型在 label/description 里写 Recommended / 推荐 的即为推荐项；
@@ -106,9 +113,12 @@ public final class AskUserQuestionTool {
         callback.onUserQuestion(questionId, question, header, effectiveOptions, multiSelect);
 
         try {
-            // 3. 等待用户回答：分片等待，保证 /chat/stop 置位取消标记后 500ms 内就能退出，
-            //    而不是被阻塞到 15 分钟超时。总上限仍是 MAX_WAIT_SECONDS。
-            long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(MAX_WAIT_SECONDS);
+            // 3. 等待用户回答：分片等待，保证 /chat/stop 置位取消标记后 500ms 内就能退出。
+            //    默认不设总上限；配置了 maxWaitSeconds 时才按 deadline 超时。
+            boolean hasLimit = maxWaitSeconds > 0;
+            long deadlineNanos = hasLimit
+                    ? System.nanoTime() + TimeUnit.SECONDS.toNanos(maxWaitSeconds)
+                    : 0L;
             UserAnswer answer;
             while (true) {
                 if (cancelRequested.getAsBoolean()) {
@@ -116,15 +126,19 @@ public final class AskUserQuestionTool {
                     return "{ \"error\": \"CANCELLED\", "
                             + "\"message\": \"Run 已被用户停止，放弃本次等待\" }";
                 }
-                long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
-                if (remainingMs <= 0) {
-                    pendingByRunId.remove(runId);
-                    return "{ \"error\": \"USER_INPUT_TIMEOUT\", "
-                            + "\"message\": \"等待用户输入超过 " + MAX_WAIT_SECONDS
-                            + " 秒，请改用不需要用户确认的稳妥方案继续\" }";
+                long sliceMs = WAIT_SLICE_MS;
+                if (hasLimit) {
+                    long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+                    if (remainingMs <= 0) {
+                        pendingByRunId.remove(runId);
+                        return "{ \"error\": \"USER_INPUT_TIMEOUT\", "
+                                + "\"message\": \"等待用户输入超过 " + maxWaitSeconds
+                                + " 秒，请改用不需要用户确认的稳妥方案继续\" }";
+                    }
+                    sliceMs = Math.min(WAIT_SLICE_MS, remainingMs);
                 }
                 try {
-                    answer = future.get(Math.min(WAIT_SLICE_MS, remainingMs), TimeUnit.MILLISECONDS);
+                    answer = future.get(sliceMs, TimeUnit.MILLISECONDS);
                     break;
                 } catch (TimeoutException sliceTimeout) {
                     // 继续下一片，检查取消标记与总超时
