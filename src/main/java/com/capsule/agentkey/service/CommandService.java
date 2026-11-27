@@ -255,7 +255,7 @@ public class CommandService {
         // 例外：mvn -f /some/path、git -C /some/path 这类工具自身接受绝对路径
         if (!PROGRAMS_ALLOWING_ABS_PATH.contains(programBase)) {
             for (int i = 1; i < tokens.size(); i++) {
-                checkNoSensitivePath(tokens.get(i), command);
+                checkNoSensitivePath(tokens.get(i), command, root);
             }
         }
         // mvn -f /path、git -C /path 也检查敏感路径（只是允许带绝对路径的格式）
@@ -264,10 +264,10 @@ public class CommandService {
                 String t = tokens.get(i);
                 // -f /path 取下一个 token 做检查
                 if ("-f".equals(t) || "--file".equals(t) || "-C".equals(t) || "--git-dir".equals(t)) {
-                    if (i + 1 < tokens.size()) checkNoSensitivePath(tokens.get(i + 1), command);
+                    if (i + 1 < tokens.size()) checkNoSensitivePath(tokens.get(i + 1), command, root);
                 } else {
                     // git checkout /etc/passwd 这种路径参数也拦住
-                    checkNoSensitivePath(t, command);
+                    checkNoSensitivePath(t, command, root);
                 }
             }
         }
@@ -589,13 +589,24 @@ public class CommandService {
         process.destroyForcibly();
     }
 
-    /** 检查参数是否命中系统敏感路径：盘符 /etc/ /root 等，命中直接拒绝 */
-    private void checkNoSensitivePath(String arg, String command) {
+    /** 检查参数是否命中工作区外路径：盘符、Unix 绝对路径、系统敏感目录，命中直接拒绝 */
+    private void checkNoSensitivePath(String arg, String command, Path workspaceRoot) {
         if (arg == null || arg.isBlank() || arg.startsWith("-")) return;
         // Windows 盘符：C:\、D:\、C:/
         if (arg.length() >= 2 && Character.isLetter(arg.charAt(0)) && arg.charAt(1) == ':'
                 && arg.length() >= 3 && (arg.charAt(2) == '\\' || arg.charAt(2) == '/')) {
-            throw new BusinessException("命令参数包含系统绝对路径（" + arg + "），不允许访问工作区外位置");
+            throw new BusinessException("命令参数包含系统绝对路径（" + arg + "），不允许访问工作区外位置。"
+                    + "请改用工作区内的相对路径，例如 -d build/classes");
+        }
+        // Unix 风格绝对路径：在 Windows 上会被解析成 C:\tmp\...，从而绕出工作区。
+        // 只放行确实落在工作区内的绝对路径（如 git -C <workspace>）。
+        if (arg.startsWith("/") && !arg.startsWith("//")) {
+            Path resolved = Paths.get(arg).normalize();
+            Path root = workspaceRoot.toAbsolutePath().normalize();
+            if (!resolved.toAbsolutePath().normalize().startsWith(root)) {
+                throw new BusinessException("命令参数包含工作区外的绝对路径（" + arg + "），"
+                        + "请改用工作区内的相对路径，例如 -d build/classes");
+            }
         }
         // Unix 系统路径
         String lower = arg.toLowerCase(Locale.ROOT);

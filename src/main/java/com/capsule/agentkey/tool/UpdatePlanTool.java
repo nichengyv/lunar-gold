@@ -233,7 +233,7 @@ public class UpdatePlanTool implements BaseTool {
         List<PlanEvidenceService.Issue> issues =
                 planEvidenceService.checkCompleted(ctx.runContext(), steps);
         if (!issues.isEmpty()) {
-            return ToolResult.fail("计划完成证据不满足：" + describeIssues(issues));
+            return ToolResult.fail("计划完成证据不满足：" + describeIssues(issues) + nextAction(issues, steps));
         }
 
         ctx.setPlan(steps);
@@ -241,6 +241,37 @@ public class UpdatePlanTool implements BaseTool {
         int done = (int) steps.stream().filter(s -> "completed".equals(s.status())).count();
         log.info("任务计划已更新：{} 步，已完成 {} 步", steps.size(), done);
         return ToolResult.ok("计划已更新：共 " + steps.size() + " 步，已完成 " + done + " 步");
+    }
+
+    /**
+     * 拒绝时的可执行指引。
+     *
+     * <p>只给原因不够：模型容易陷入「试错—被拒—再试错」的循环，最后忘记收口。
+     * 实测 L1 r03：verify 步骤被拒后，模型转去折腾编译输出路径，此后再没回到 update_plan，
+     * 计划停在 6/7。所以把「下一步做什么」和「还差哪几步」直接写进返回值里，
+     * 让收口责任落在工具响应上，而不是依赖模型自己记住。
+     */
+    private String nextAction(List<PlanEvidenceService.Issue> issues, List<PlanStep> steps) {
+        boolean needsVerify = issues.stream().anyMatch(i ->
+                PlanEvidenceService.ISSUE_STALE.equals(i.kind()) || i.message().contains("验证"));
+        StringBuilder sb = new StringBuilder("\n下一步：");
+        if (needsVerify) {
+            sb.append("先执行验证（mvn test、javac 等构建命令，或 verify 工具），确认通过后再调用 update_plan；")
+                    .append("若验证后文件又有改动，必须重新验证。");
+        } else {
+            sb.append("先按提示补齐缺失的工件内容，再调用 update_plan 重新提交。");
+        }
+        List<PlanStep> unfinished = steps.stream()
+                .filter(s -> !"completed".equals(s.status()))
+                .toList();
+        if (!unfinished.isEmpty()) {
+            sb.append("\n未完成步骤：");
+            for (PlanStep s : unfinished) {
+                sb.append("\n  - ").append(s.id() == null ? s.title() : s.id() + "：" + s.title());
+            }
+            sb.append("\n完成上述动作后请再次调用 update_plan 收口；已标记 completed 的文件不必重做。");
+        }
+        return sb.toString();
     }
 
     /** 契约步骤的状态迁移与契约不可变性校验；无问题时返回 null */

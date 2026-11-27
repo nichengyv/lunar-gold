@@ -41,6 +41,18 @@ class CommandServiceTest {
         f.set(svc, "npm,npx,node,pnpm,yarn,git,mvn,java,python,python3,go,dotnet,cargo,make,cmake,tsc,vite");
     }
 
+    // ======== 校验 3：工作区外绝对路径 ========
+
+    @Test
+    void 工作区外的Unix绝对路径参数必须拒绝() {
+        // 回归：javac -d /tmp/x 这类参数此前会被放行，在 Windows 上等于写到 C:\tmp
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> svc.run(tempDir.toString(), "npm install --prefix /tmp/outside", null,
+                        null, new AtomicBoolean()));
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("工作区外的绝对路径"),
+                () -> "拒绝信息应指明是工作区外路径且给出相对路径建议，实际：" + ex.getMessage());
+    }
+
     // ======== 校验 1：解释器 eval 参数 ========
 
     @Test
