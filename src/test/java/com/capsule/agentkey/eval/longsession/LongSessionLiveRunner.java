@@ -1,5 +1,6 @@
 package com.capsule.agentkey.eval.longsession;
 
+import com.capsule.agentkey.agent.run.PlanEvidenceService;
 import com.capsule.agentkey.agent.run.RunCheckpoint;
 import com.capsule.agentkey.client.AgentClient;
 import com.capsule.agentkey.client.AgentStreamCallback;
@@ -254,10 +255,26 @@ public class LongSessionLiveRunner {
             when(pendingRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
             tools.register(new WriteFileTool(projectService, fileService, pendingRepo));
             tools.register(new EditFileTool(projectService, fileService, pendingRepo));
-            tools.register(new UpdatePlanTool());
+            // R7c：计划证据核对必须与产品一致——update_plan 提交 completed 时核对真实工件。
+            // 手动 new UpdatePlanTool() 会退化到 withoutWorkspace()，导致每步都报
+            // 「工作区不可用，无法核对工件」，模型重试 3 次后放弃计划更新并提前收口。
+            PlanEvidenceService planEvidenceService = new PlanEvidenceService(projectService);
+            tools.register(new UpdatePlanTool(planEvidenceService));
             // P0-2：与产品环境对齐——AUTO/FULL 下模型可见 run_command，能自行跑验证命令；
             // MANUAL 下保持隐藏（评测没有真人审批，暴露只会让工具卡在 120s 批准等待后自动拒绝）。
             CommandService commandService = new CommandService(fileService, ProcessSandbox.NONE);
+            // 手动 new 绕过了 Spring 的 @Value 注入：enabled 默认 false 会让每条命令都报
+            // 「终端命令执行已被管理员禁用」，allowedRaw 为 null 还会在分词时 NPE。
+            // 这里按 application.yml 的默认值显式补齐，保证评测能真实执行 javac/mvn。
+            ReflectionTestUtils.setField(commandService, "enabled", true);
+            ReflectionTestUtils.setField(commandService, "allowedRaw",
+                    "npm,npx,node,pnpm,yarn,git,mvn,mvnw,java,javac,gradle,gradlew,python,python3,pip,pip3,pytest,go,dotnet,cargo,make,cmake,tsc,vite");
+            ReflectionTestUtils.setField(commandService, "defaultTimeoutSeconds", 60);
+            ReflectionTestUtils.setField(commandService, "maxTimeoutSeconds", 300);
+            ReflectionTestUtils.setField(commandService, "maxOutputBytes", 8192);
+            ReflectionTestUtils.setField(commandService, "javaHomeRaw", "");
+            ReflectionTestUtils.setField(commandService, "mavenHomeRaw", "");
+            ReflectionTestUtils.setField(commandService, "extraPathRaw", "");
             boolean runCommandExposed = spec.permission() != null
                     && !"MANUAL".equalsIgnoreCase(spec.permission());
             if (runCommandExposed) {
@@ -295,6 +312,8 @@ public class LongSessionLiveRunner {
             if (askTool != null) ReflectionTestUtils.setField(agent, "askUserQuestionTool", askTool);
             ReflectionTestUtils.setField(agent, "agentRunService", runs.service());
             ReflectionTestUtils.setField(agent, "runEventStore", runs.store());
+            // R7c：与 UpdatePlanTool 共用同一实例，避免「工具判定」与「收口判定」两处漂移
+            ReflectionTestUtils.setField(agent, "planEvidenceService", planEvidenceService);
 
             AgentPolicy policy = new AgentPolicy(model, AgentPolicy.Reasoning.from(spec.reasoning()),
                     AgentPolicy.Permission.from(spec.permission()));
