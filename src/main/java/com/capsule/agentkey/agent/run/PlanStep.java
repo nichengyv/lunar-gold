@@ -38,6 +38,39 @@ public record PlanStep(String title, String status, String id, Acceptance accept
     }
 
     /**
+     * 状态判定的唯一口径。
+     *
+     * <p>此前这条规则被抄到四个调用点（收口判定、任务态注入、计划收尾、变更归属），
+     * 其中两处漏了 {@code aborted}，导致「计划没收口却报 COMPLETED」这类不一致。
+     * 现在统一由本类提供，调用方不得再自行拼 {@code equals("pending")}。
+     */
+    public static boolean isActiveStatus(String status) {
+        return "pending".equals(status) || "in_progress".equals(status);
+    }
+
+    /**
+     * 是否算「欠账」：pending / in_progress / aborted 都不算完成。
+     *
+     * <p>{@code aborted} 包含两种情况——收尾时系统把没做完的步骤降级，以及模型主动放弃某步。
+     * 两者都不能被当成已完成，否则收口结论与计划实况矛盾。
+     */
+    public static boolean isUnfinishedStatus(String status) {
+        return isActiveStatus(status) || "aborted".equals(status);
+    }
+
+    /** 是否正在推进中（决定收尾时要不要降级、变更归属哪一步） */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isActive() {
+        return isActiveStatus(status);
+    }
+
+    /** 是否仍未完成（收口判定与任务态注入用） */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isUnfinished() {
+        return isUnfinishedStatus(status);
+    }
+
+    /**
      * 确定性验收契约：只描述可机器核对的事实，不涉及自然语言语义。
      *
      * <p>每一步至少包含一个工件断言或 {@code requireVerify=true}；校验发生在

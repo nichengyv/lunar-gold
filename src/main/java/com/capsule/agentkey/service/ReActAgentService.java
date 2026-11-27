@@ -1165,7 +1165,7 @@ public class ReActAgentService {
         if (taskState != null) {
             // 任务态是否真的进入 prompt，直接影响「模型是否还需要重读任务书」，需要可观测
             long unfinished = taskState.steps().stream()
-                    .filter(s -> TaskState.isUnfinished(s.status()) || "aborted".equals(s.status()))
+                    .filter(s -> com.capsule.agentkey.agent.run.PlanStep.isUnfinishedStatus(s.status()))
                     .count();
             log.info("task-state inject={} worth={} status={} steps={} unfinished={}",
                     true, taskState.isWorthInjecting(), taskState.status(),

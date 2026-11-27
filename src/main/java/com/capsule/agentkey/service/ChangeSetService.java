@@ -481,7 +481,7 @@ public class ChangeSetService {
             List<String> result = new ArrayList<>();
             for (JsonNode step : steps) {
                 String stepStatus = step.path("status").asText("");
-                if (!"pending".equals(stepStatus) && !"in_progress".equals(stepStatus)) {
+                if (!com.capsule.agentkey.agent.run.PlanStep.isActiveStatus(stepStatus)) {
                     continue;
                 }
                 String title = step.path("title").asText("");

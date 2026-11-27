@@ -129,9 +129,7 @@ class RunTermination {
      */
     boolean hasUnfinishedPlan() {
         WorkspaceContext ctx = WorkspaceContext.get();
-        return ctx != null && ctx.plan().stream()
-                .anyMatch(s -> "pending".equals(s.status()) || "in_progress".equals(s.status())
-                        || "aborted".equals(s.status()));
+        return ctx != null && ctx.plan().stream().anyMatch(PlanStep::isUnfinished);
     }
 
     /**
@@ -212,8 +210,7 @@ class RunTermination {
                     failedEvidenceIds.add(issue.stepId());
                 }
             }
-            boolean hasRemaining = plan.stream()
-                    .anyMatch(s -> "pending".equals(s.status()) || "in_progress".equals(s.status()));
+            boolean hasRemaining = plan.stream().anyMatch(PlanStep::isActive);
             if (!hasRemaining && failedEvidenceIds.isEmpty()) return;
 
             var finalized = plan.stream()

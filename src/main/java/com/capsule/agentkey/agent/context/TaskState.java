@@ -47,10 +47,9 @@ public record TaskState(String objective,
      * 标成 aborted，若只看 pending/in_progress 就永远看不到这部分欠账，跨轮会整段漏做。
      */
     public boolean isWorthInjecting() {
-        boolean hasActiveStep = steps.stream()
-                .anyMatch(step -> "pending".equals(step.status()) || "in_progress".equals(step.status()));
-        boolean hasAbortedStep = steps.stream().anyMatch(step -> "aborted".equals(step.status()));
-        return hasActiveStep || hasAbortedStep || isUnfinished(status);
+        boolean hasUnfinishedStep = steps.stream()
+                .anyMatch(step -> com.capsule.agentkey.agent.run.PlanStep.isUnfinishedStatus(step.status()));
+        return hasUnfinishedStep || isUnfinished(status);
     }
 
     /** 状态是否是「任务未完成」的终态 */
