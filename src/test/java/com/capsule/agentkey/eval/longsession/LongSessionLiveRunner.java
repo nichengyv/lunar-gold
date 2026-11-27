@@ -909,6 +909,14 @@ public class LongSessionLiveRunner {
         int maxSummaryChars;
         int checkpointSummaries;
         int fileChanges;
+        /**
+         * 由 run_command 产生的文件（典型是 javac 的 .class 构建产物）。
+         *
+         * <p>它们不属于交付工件，混入 {@link #fileChanges} 会让「改对了几个源文件」失真。
+         * 注意：{@code fileChanges} 与工具调用数仍可能不一致（实测 12 次 edit_file 有时记 12、有时记 24），
+         * 该指标只作趋势参考，不作为判定依据。
+         */
+        int buildArtifacts;
         int noProgress;
         int maxRounds;
         int incompleteTurns;
@@ -988,6 +996,7 @@ public class LongSessionLiveRunner {
             node.put("memoryProbePassed", memoryProbePassed);
             node.put("askUserQuestions", askUserQuestions);
             node.put("fileChanges", fileChanges);
+            node.put("buildArtifacts", buildArtifacts);
             node.put("resumeInjected", resumeInjected);
             if (resumeInjected) {
                 node.put("resumeTurn", resumeTurn);
@@ -1070,7 +1079,12 @@ public class LongSessionLiveRunner {
             payload.put("error", result.getError());
             runs.appendEvent(runId, AgentRunEvent.EventType.TOOL_RESULT, payload);
         }
-        @Override public void onFileChange(FileChange change) { metrics.fileChanges++; }
+        @Override public void onFileChange(FileChange change) {
+            if (change == null) return;
+            // 构建产物与交付工件分开计数，避免 javac 输出把「改对几个源文件」这个数字污染掉。
+            if ("run_command".equals(change.source())) metrics.buildArtifacts++;
+            else metrics.fileChanges++;
+        }
         @Override public void onPlan(List<com.capsule.agentkey.agent.run.PlanStep> steps) { metrics.recordPlan(steps); }
         @Override public void onUsage(long prompt, long completionTokens) {
             metrics.usageCalls++;
