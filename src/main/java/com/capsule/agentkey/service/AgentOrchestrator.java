@@ -167,17 +167,7 @@ public class AgentOrchestrator {
         // P4-07：本 run 的 token 累计；超预算判定由 StreamPublisher 统一处理
         AtomicLong promptTokensTotal = new AtomicLong(0);
         AtomicLong completionTokensTotal = new AtomicLong(0);
-        // 开跑前丢弃上一个 run 的残留文件变更：若上一轮在 drain 之前结束（例如构建命令
-        // 稍后才落盘），残留会留在 ThreadLocal 里被本 run 误当成自己的改动推送。
-        // 实测依据：批量跑 L1 时 r04 记录 24 次文件变更，单独跑同一 case 只有 12 次。
-        java.util.List<com.capsule.agentkey.tool.FileChange> staleFileChanges =
-                WorkspaceContext.drainFileChanges();
-        if (!staleFileChanges.isEmpty()) {
-            // 打印来源与路径，便于定论残留是编辑事件还是构建产物
-            log.info("discard stale file changes={} sample={}", staleFileChanges.size(),
-                    staleFileChanges.stream().limit(10)
-                            .map(c -> c.source() + "|" + c.action() + "|" + c.path()).toList());
-        }        //开始 ReAct 循环（轮次上限由推理档位决定：快速 10 / 标准 30 / 深度 60）
+        //开始 ReAct 循环（轮次上限由推理档位决定：快速 10 / 标准 30 / 深度 60）
         boolean budgetHintSent = false;
         boolean workspaceChanged = false;
         boolean unresolvedWriteFailure = false;

@@ -138,6 +138,12 @@ public class LongSessionLiveRunner {
      * 也就没法按数据集分片跑——而同一数据集的 10 个副本内容完全相同，跑 10 次只是在测抖动。
      */
     static final String DATASET_IDS_ENV = "P7_02_DATASET_IDS";
+    /**
+     * 逗号分隔的精确 case id（如 {@code repo-l1-billing-rounding#r04}）。
+     *
+     * <p>用于隔离验证：只跑某一个副本，排除跨用例状态残留的干扰。
+     */
+    static final String CASE_IDS_ENV = "P7_02_CASE_IDS";
 
     private static final ObjectMapper MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
@@ -174,6 +180,10 @@ public class LongSessionLiveRunner {
         Set<String> datasetIds = parseIds(envOr(DATASET_IDS_ENV, ""));
         if (!datasetIds.isEmpty()) {
             specs.removeIf(spec -> !datasetIds.contains(LongSessionDataset.baseId(spec.id())));
+        }
+        Set<String> caseIds = parseIds(envOr(CASE_IDS_ENV, ""));
+        if (!caseIds.isEmpty()) {
+            specs.removeIf(spec -> !caseIds.contains(spec.id()));
         }
         if (maxCasesPerLevel > 0) {
             Map<String, Integer> taken = new HashMap<>();
@@ -917,6 +927,8 @@ public class LongSessionLiveRunner {
          * 该指标只作趋势参考，不作为判定依据。
          */
         int buildArtifacts;
+        /** onFileChange 的逐条明细（source|action|path），用于定性 fileChanges 波动来源 */
+        final List<String> changeDetails = new ArrayList<>();
         int noProgress;
         int maxRounds;
         int incompleteTurns;
@@ -997,6 +1009,7 @@ public class LongSessionLiveRunner {
             node.put("askUserQuestions", askUserQuestions);
             node.put("fileChanges", fileChanges);
             node.put("buildArtifacts", buildArtifacts);
+            node.set("changeDetails", MAPPER.valueToTree(changeDetails));
             node.put("resumeInjected", resumeInjected);
             if (resumeInjected) {
                 node.put("resumeTurn", resumeTurn);
@@ -1084,6 +1097,10 @@ public class LongSessionLiveRunner {
             // 构建产物与交付工件分开计数，避免 javac 输出把「改对几个源文件」这个数字污染掉。
             if ("run_command".equals(change.source())) metrics.buildArtifacts++;
             else metrics.fileChanges++;
+            // 逐条留证：同一个 case 时而是 12、时而是 24，需要按 source/action/path 定性
+            if (metrics.changeDetails.size() < 60) {
+                metrics.changeDetails.add(change.source() + "|" + change.action() + "|" + change.path());
+            }
         }
         @Override public void onPlan(List<com.capsule.agentkey.agent.run.PlanStep> steps) { metrics.recordPlan(steps); }
         @Override public void onUsage(long prompt, long completionTokens) {
