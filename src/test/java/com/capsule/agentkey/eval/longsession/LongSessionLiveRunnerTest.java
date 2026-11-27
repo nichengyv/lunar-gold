@@ -1,17 +1,40 @@
 package com.capsule.agentkey.eval.longsession;
 
+import com.capsule.agentkey.agent.run.PlanEvidenceService;
+import com.capsule.agentkey.agent.run.PlanStep;
+import com.capsule.agentkey.agent.run.RunContext;
+import com.capsule.agentkey.client.AgentClient;
+import com.capsule.agentkey.entity.Project;
+import com.capsule.agentkey.repository.AgentRuleRepository;
+import com.capsule.agentkey.service.CapabilityService;
+import com.capsule.agentkey.service.ProjectService;
+import com.capsule.agentkey.service.ReActAgentService;
+import com.capsule.agentkey.service.ToolApprovalRegistry;
+import com.capsule.agentkey.service.WorkspaceFileService;
+import com.capsule.agentkey.tool.ToolRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.ApplicationContext;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /** P7-02 报告与归因的离线测试；不构造模型客户端，不触发外部调用。 */
 class LongSessionLiveRunnerTest {
@@ -218,6 +241,126 @@ class LongSessionLiveRunnerTest {
         int len = summary.length();
         assertTrue(len >= 150, "摘要应至少 150 字符，实际 " + len);
         assertTrue(len <= 600, "摘要应不超过 600 字符（上限 500 + 少量换行），实际 " + len);
+    }
+
+    /**
+     * P0-2 护栏：评测 harness 的装配必须与产品一致。
+     *
+     * <p>历史上有三次同类事故，都是手动 new 绕过 Spring 注入、靠跑 50 分钟真模型才暴露：
+     * run_command 未暴露、VerifyService 用 mock、计划证据退化成 withoutWorkspace()、
+     * CommandService 未启用。这条测试把它们锁成「离线可验证」，防止第四次。
+     */
+    @Test
+    void 评测装配必须与产品一致() throws Exception {
+        Path workspace = Files.createTempDirectory("harness-guard-");
+        try {
+            Path goal = workspace.resolve("src/goal/Goal01.java");
+            Files.createDirectories(goal.getParent());
+            Files.writeString(goal, "public final class Goal01 {\n"
+                    + "    public int value() {\n        return 1;\n    }\n}\n");
+
+            WorkspaceFileService fileService = LongSessionLiveRunner.workspaceFileService();
+            Project project = new Project();
+            project.setId(1L);
+            project.setUserId(2L);
+            project.setWorkspacePath(workspace.toString());
+            ProjectService projectService = mock(ProjectService.class);
+            when(projectService.resolveProjectId(2L, 1L)).thenReturn(1L);
+            when(projectService.getOwned(2L, 1L)).thenReturn(project);
+
+            CapabilityService capabilities = mock(CapabilityService.class);
+            when(capabilities.has(any())).thenReturn(true);
+            ToolRegistry tools = new ToolRegistry(mock(ApplicationContext.class),
+                    new SimpleMeterRegistry(), capabilities);
+
+            LongSessionDataset.Spec spec = spec("L3");
+            LongSessionLiveRunner.WorkspaceWiring wiring =
+                    LongSessionLiveRunner.wireWorkspace(projectService, fileService, tools, spec);
+
+            // 1) 命令执行器必须真的启用：否则模型每条命令都收到「已被管理员禁用」
+            assertEquals(Boolean.TRUE, ReflectionTestUtils.getField(wiring.commandService(), "enabled"),
+                    "评测里 CommandService.enabled 必须为 true，否则验证命令全部被拒");
+            String allowed = (String) ReflectionTestUtils.getField(wiring.commandService(), "allowedRaw");
+            assertNotNull(allowed, "allowedRaw 为 null 会在分词时 NPE");
+            assertTrue(allowed.contains("javac") && allowed.contains("mvn"),
+                    "白名单必须包含验证要用的 javac/mvn，实际：" + allowed);
+
+            // 2) AUTO 下 update_plan 与 run_command 都必须对模型可见
+            assertTrue(wiring.runCommandExposed(), "L3 数据集为 AUTO，run_command 必须暴露");
+            assertTrue(tools.hasTool("update_plan"), "update_plan 必须注册");
+            assertTrue(tools.hasTool("run_command"), "AUTO 下 run_command 必须注册");
+
+            // 3) 计划证据服务必须能核对真实工作区，而不是退化成 withoutWorkspace()
+            RunContext ctx = RunContext.create(1L, 2L, 1L, 3L, "t", new AtomicBoolean(),
+                    List.of(), null);
+            List<PlanStep> steps = List.of(new PlanStep("修复 Goal01", "completed", "goal01",
+                    new PlanStep.Acceptance(List.of(
+                            new PlanStep.Artifact("src/goal/Goal01.java", List.of("return 1;"))), false)));
+            assertTrue(wiring.planEvidenceService().checkCompleted(ctx, steps).isEmpty(),
+                    "工件真实存在且内容匹配时，计划证据核对必须通过");
+            // 反证：换成 withoutWorkspace() 必须失败，否则上面那条没有区分力
+            assertFalse(PlanEvidenceService.withoutWorkspace().checkCompleted(ctx, steps).isEmpty(),
+                    "withoutWorkspace 必须判证据不满足，否则护栏无效");
+
+            // 4) agent 上的计划证据服务必须与工具是同一实例，否则「工具判定」与「收口判定」漂移
+            ReActAgentService agent = LongSessionLiveRunner.newEvalAgent(
+                    mock(AgentClient.class), projectService, fileService,
+                    mock(AgentRuleRepository.class), tools, new ToolApprovalRegistry(),
+                    wiring.commandService());
+            LongSessionLiveRunner.applyRunCollaborators(agent, new LongSessionLiveRunner.RunHarness(),
+                    wiring.planEvidenceService());
+            assertSame(wiring.planEvidenceService(),
+                    ReflectionTestUtils.getField(agent, "planEvidenceService"),
+                    "agent 必须注入与 UpdatePlanTool 相同的证据服务实例");
+            assertNotNull(ReflectionTestUtils.getField(agent, "agentRunService"),
+                    "agentRunService 未注入时任务态投影读不到历史计划");
+        } finally {
+            LongSessionDataset.deleteRecursively(workspace);
+        }
+    }
+
+    @Test
+    void 计划完成率按累积账本计算而不是只看末轮快照() {
+        LongSessionLiveRunner.Metrics metrics = new LongSessionLiveRunner.Metrics();
+        metrics.recordPlan(List.of(
+                new PlanStep("修复 Goal01", "completed", "goal01", null),
+                new PlanStep("修复 Goal02", "completed", "goal02", null)));
+        // 末轮计划被拒或未完成：旧口径会把整轮完成率直接归零
+        metrics.recordPlan(List.of(new PlanStep("修复 Goal03", "in_progress", "goal03", null)));
+
+        assertEquals(2.0 / 3.0, metrics.planCompletionRate(), 1e-9,
+                "跨轮计划应按累积账本统计，而不是被末轮快照拖成 0");
+    }
+
+    @Test
+    void 漏改工件优先归因步骤遗漏而不是记忆缺失() throws IOException {
+        LongSessionDataset.Spec l3 = spec("L3");
+        ObjectNode data = baseMetrics();
+        data.put("repeatedCalls", 0);
+        data.put("memoryProbePassed", false);
+        data.putArray("missingArtifacts").add("src/goal/Goal02.java");
+
+        assertEquals("STEP_OMISSION", LongSessionLiveRunner.attribution(l3, data),
+                "漏改文件是步骤遗漏，不能被『末轮没复述锚点』掩盖成 MEMORY_MISSING");
+    }
+
+    @Test
+    void 工件齐全但记忆缺失时仍归因记忆() throws IOException {
+        LongSessionDataset.Spec l3 = spec("L3");
+        ObjectNode data = baseMetrics();
+        data.put("memoryProbePassed", false);
+
+        assertEquals("MEMORY_MISSING", LongSessionLiveRunner.attribution(l3, data));
+    }
+
+    @Test
+    void 重复调用叠加漏改时归因历史重复() throws IOException {
+        LongSessionDataset.Spec l3 = spec("L3");
+        ObjectNode data = baseMetrics();
+        data.put("repeatedCalls", 3);
+        data.putArray("missingArtifacts").add("src/goal/Goal02.java");
+
+        assertEquals("HISTORY_REPETITION", LongSessionLiveRunner.attribution(l3, data));
     }
 
     private static LongSessionDataset.Spec spec(String level) throws IOException {

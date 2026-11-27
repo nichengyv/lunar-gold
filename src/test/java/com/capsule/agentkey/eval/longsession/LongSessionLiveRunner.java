@@ -114,6 +114,10 @@ public class LongSessionLiveRunner {
     static final String REPEATS_ENV = "P7_02_REPEATS";
     static final String ASK_USER_ENV = "P7_02_ASK_USER";
     static final String MAX_SECONDS_ENV = "P7_02_MAX_SECONDS_PER_TURN";
+    /** 与 application.yml 的 workspace.command.allowed 默认值保持一致，评测不额外放宽白名单 */
+    static final String EVAL_ALLOWED_COMMANDS =
+            "npm,npx,node,pnpm,yarn,git,mvn,mvnw,java,javac,gradle,gradlew,python,python3,pip,pip3,"
+                    + "pytest,go,dotnet,cargo,make,cmake,tsc,vite";
     /** R5 A/B：计划软注入与三层压缩的显式开关，默认关闭，避免基线被无意改变 */
     static final String PLAN_INJECTION_ENV = "P7_02_PLAN_INJECTION";
     static final String CONDENSE_ENV = "P7_02_CONDENSE";
@@ -255,33 +259,13 @@ public class LongSessionLiveRunner {
             when(pendingRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
             tools.register(new WriteFileTool(projectService, fileService, pendingRepo));
             tools.register(new EditFileTool(projectService, fileService, pendingRepo));
-            // R7c：计划证据核对必须与产品一致——update_plan 提交 completed 时核对真实工件。
-            // 手动 new UpdatePlanTool() 会退化到 withoutWorkspace()，导致每步都报
-            // 「工作区不可用，无法核对工件」，模型重试 3 次后放弃计划更新并提前收口。
-            PlanEvidenceService planEvidenceService = new PlanEvidenceService(projectService);
-            tools.register(new UpdatePlanTool(planEvidenceService));
-            // P0-2：与产品环境对齐——AUTO/FULL 下模型可见 run_command，能自行跑验证命令；
-            // MANUAL 下保持隐藏（评测没有真人审批，暴露只会让工具卡在 120s 批准等待后自动拒绝）。
-            CommandService commandService = new CommandService(fileService, ProcessSandbox.NONE);
-            // 手动 new 绕过了 Spring 的 @Value 注入：enabled 默认 false 会让每条命令都报
-            // 「终端命令执行已被管理员禁用」，allowedRaw 为 null 还会在分词时 NPE。
-            // 这里按 application.yml 的默认值显式补齐，保证评测能真实执行 javac/mvn。
-            ReflectionTestUtils.setField(commandService, "enabled", true);
-            ReflectionTestUtils.setField(commandService, "allowedRaw",
-                    "npm,npx,node,pnpm,yarn,git,mvn,mvnw,java,javac,gradle,gradlew,python,python3,pip,pip3,pytest,go,dotnet,cargo,make,cmake,tsc,vite");
-            ReflectionTestUtils.setField(commandService, "defaultTimeoutSeconds", 60);
-            ReflectionTestUtils.setField(commandService, "maxTimeoutSeconds", 300);
-            ReflectionTestUtils.setField(commandService, "maxOutputBytes", 8192);
-            ReflectionTestUtils.setField(commandService, "javaHomeRaw", "");
-            ReflectionTestUtils.setField(commandService, "mavenHomeRaw", "");
-            ReflectionTestUtils.setField(commandService, "extraPathRaw", "");
-            boolean runCommandExposed = spec.permission() != null
-                    && !"MANUAL".equalsIgnoreCase(spec.permission());
-            if (runCommandExposed) {
-                tools.register(new RunCommandTool(projectService, commandService));
-            }
+            // R7c/P0-2：计划证据与命令执行的装配必须与产品一致，统一由 wireWorkspace 产出，
+            // 避免手动 new 退化（withoutWorkspace / enabled=false）导致评测假性失败。
+            WorkspaceWiring wiring = wireWorkspace(projectService, fileService, tools, spec);
+            PlanEvidenceService planEvidenceService = wiring.planEvidenceService();
+            CommandService commandService = wiring.commandService();
             System.out.println("[p7-02] " + spec.id() + " permission=" + spec.permission()
-                    + " run_command_exposed=" + runCommandExposed);
+                    + " run_command_exposed=" + wiring.runCommandExposed());
 
             AskUserQuestionTool askTool = askUserEnabled ? new AskUserQuestionTool(0) : null;
             if (askUserEnabled) tools.register(new AskUserQuestionSchemaTool());
@@ -293,15 +277,8 @@ public class LongSessionLiveRunner {
             // R7b live：续跑臂在首个断点后的下一次模型调用前抛异常，等价于进程崩溃
             ResumeCrashClient resumeCrash = resumeMode ? new ResumeCrashClient(client, runs) : null;
             ToolApprovalRegistry approvals = new ToolApprovalRegistry();
-            ReActAgentService agent = new ReActAgentService(resumeCrash == null ? client : resumeCrash,
-                    tools, mock(DocumentService.class),
-                    projectService, fileService, mock(McpToolBridge.class), ruleRepo, approvals,
-                    new ScopeConstraintService(), new SessionPermissionTracker(),
-                    new PromptCatalog(new MockEnvironment()),
-                    new DiagnosticsService(new AgentDiagnosticsProperties(), List.of(new JavacDiagnosticsProvider())),
-                    new VerifyService(new AgentVerifyProperties(), commandService),
-                    new RepoMapService(new AgentRepoMapProperties(),
-                            new CodeIndexService(new LightweightCodeIndexer())));
+            ReActAgentService agent = newEvalAgent(resumeCrash == null ? client : resumeCrash,
+                    projectService, fileService, ruleRepo, tools, approvals, commandService);
             ReflectionTestUtils.setField(agent, "maxRepeatedToolCalls", 3);
             ReflectionTestUtils.setField(agent, "maxStagnantRounds", 4);
             ReflectionTestUtils.setField(agent, "maxSecondsPerRun", maxSeconds);
@@ -310,10 +287,8 @@ public class LongSessionLiveRunner {
             ReflectionTestUtils.setField(agent, "condenseEnabled", condense);
             ReflectionTestUtils.setField(agent, "condenseWindowChars", condenseWindowChars);
             if (askTool != null) ReflectionTestUtils.setField(agent, "askUserQuestionTool", askTool);
-            ReflectionTestUtils.setField(agent, "agentRunService", runs.service());
-            ReflectionTestUtils.setField(agent, "runEventStore", runs.store());
             // R7c：与 UpdatePlanTool 共用同一实例，避免「工具判定」与「收口判定」两处漂移
-            ReflectionTestUtils.setField(agent, "planEvidenceService", planEvidenceService);
+            applyRunCollaborators(agent, runs, planEvidenceService);
 
             AgentPolicy policy = new AgentPolicy(model, AgentPolicy.Reasoning.from(spec.reasoning()),
                     AgentPolicy.Permission.from(spec.permission()));
@@ -356,6 +331,7 @@ public class LongSessionLiveRunner {
                     }
                     history.add(message(ChatMessage.MessageRole.ASSISTANT, capture.answer.toString()));
                     metrics.answers.add(capture.answer.toString());
+                    metrics.answerLengths.add(capture.answer.length());
                     // P7-04：turn 成功执行后，记录本 turn 的文件区间
                     if (capture.failure == null && turn.first() > 0 && turn.last() >= turn.first()) {
                         completedRanges.add("Unit " + turn.first() + "-" + turn.last());
@@ -519,19 +495,25 @@ public class LongSessionLiveRunner {
         if (!errors.isEmpty()) return hints.getOrDefault("provider", "MODEL_OR_PROVIDER");
         if (data.path("noProgress").asInt() > 0) return hints.getOrDefault("noProgress", "NO_PROGRESS");
         if (data.path("maxRounds").asInt() > 0) return hints.getOrDefault("maxRounds", "PLAN_DRIFT");
-        if (spec.requiredCoverage().requireMemoryProbe() && !data.path("memoryProbePassed").asBoolean()) {
-            return hints.getOrDefault("memory", "MEMORY_MISSING");
-        }
-        if (data.path("repeatedCalls").asInt() >= 3 && data.path("missingArtifacts").size() > 0) {
-            return hints.getOrDefault("repetition", "HISTORY_REPETITION");
-        }
-        String coverage = data.path("coverageFailures").toString();
-        if (coverage.contains("approvals") || coverage.contains("scope") || coverage.contains("reviewAccepted")) {
-            return hints.getOrDefault("approvalScope", "APPROVAL_OR_SCOPE");
+        // 归因顺序：先看「工件是否真的交付」，再看「计划是否收口」，最后才看记忆探针。
+        // 之前把 MEMORY_MISSING 排在前面，导致「计划工具被拒→提前收口→漏改文件」这类真根因
+        // 被最后一轮没复述锚点掩盖，实际排查时被误导过一整轮。
+        if (data.path("missingArtifacts").size() > 0) {
+            if (data.path("repeatedCalls").asInt() >= 3) {
+                return hints.getOrDefault("repetition", "HISTORY_REPETITION");
+            }
+            return hints.getOrDefault("missingArtifact", "STEP_OMISSION");
         }
         if (data.path("planCompletionRate").asDouble() < 1.0
                 && spec.requiredCoverage().minUpdatePlanCalls() > 0) {
             return hints.getOrDefault("planIncomplete", "STEP_OMISSION");
+        }
+        if (spec.requiredCoverage().requireMemoryProbe() && !data.path("memoryProbePassed").asBoolean()) {
+            return hints.getOrDefault("memory", "MEMORY_MISSING");
+        }
+        String coverage = data.path("coverageFailures").toString();
+        if (coverage.contains("approvals") || coverage.contains("scope") || coverage.contains("reviewAccepted")) {
+            return hints.getOrDefault("approvalScope", "APPROVAL_OR_SCOPE");
         }
         if (data.path("toolFailures").asInt() > 0
                 && data.path("recoveredTools").asInt() < spec.requiredCoverage().minRecoveredTools()) {
@@ -677,7 +659,89 @@ public class LongSessionLiveRunner {
         return message;
     }
 
-    private static WorkspaceFileService workspaceFileService() {
+    /**
+     * 评测 harness 的工作区相关装配结果。
+     *
+     * <p>存在的意义是让「必须与产品一致」的协作者只有一处产出点，便于用离线单测锁住保真度。
+     */
+    record WorkspaceWiring(PlanEvidenceService planEvidenceService, CommandService commandService,
+                           boolean runCommandExposed) {
+    }
+
+    /**
+     * 与产品一致的命令执行器。
+     *
+     * <p>手动 new 会绕过 Spring 的 {@code @Value} 注入：{@code enabled} 默认 false 会让每条命令
+     * 都报「终端命令执行已被管理员禁用」；{@code allowedRaw} 为 null 还会在分词时 NPE。
+     * 这里按 application.yml 的默认值显式补齐，保证评测能真实执行 javac/mvn。
+     */
+    static CommandService newEvalCommandService(WorkspaceFileService fileService) {
+        CommandService commandService = new CommandService(fileService, ProcessSandbox.NONE);
+        ReflectionTestUtils.setField(commandService, "enabled", true);
+        ReflectionTestUtils.setField(commandService, "allowedRaw", EVAL_ALLOWED_COMMANDS);
+        ReflectionTestUtils.setField(commandService, "defaultTimeoutSeconds", 60);
+        ReflectionTestUtils.setField(commandService, "maxTimeoutSeconds", 300);
+        ReflectionTestUtils.setField(commandService, "maxOutputBytes", 8192);
+        ReflectionTestUtils.setField(commandService, "javaHomeRaw", "");
+        ReflectionTestUtils.setField(commandService, "mavenHomeRaw", "");
+        ReflectionTestUtils.setField(commandService, "extraPathRaw", "");
+        return commandService;
+    }
+
+    /**
+     * 注册计划与命令工具，并返回必须继续注入给 agent 的协作者。
+     *
+     * <p>R7c：{@code UpdatePlanTool} 必须拿到真实 {@link PlanEvidenceService}；默认构造会退化为
+     * {@code withoutWorkspace()}，导致每步都报「工作区不可用，无法核对工件」，模型重试几次后
+     * 放弃计划更新并提前收口。
+     */
+    static WorkspaceWiring wireWorkspace(ProjectService projectService, WorkspaceFileService fileService,
+                                         ToolRegistry tools, LongSessionDataset.Spec spec) {
+        PlanEvidenceService planEvidenceService = new PlanEvidenceService(projectService);
+        tools.register(new UpdatePlanTool(planEvidenceService));
+        // 与产品环境对齐——AUTO/FULL 下模型可见 run_command，能自行跑验证命令；
+        // MANUAL 下保持隐藏（评测没有真人审批，暴露只会让工具卡在 120s 批准等待后自动拒绝）。
+        CommandService commandService = newEvalCommandService(fileService);
+        boolean runCommandExposed = spec.permission() != null
+                && !"MANUAL".equalsIgnoreCase(spec.permission());
+        if (runCommandExposed) {
+            tools.register(new RunCommandTool(projectService, commandService));
+        }
+        return new WorkspaceWiring(planEvidenceService, commandService, runCommandExposed);
+    }
+
+    /** 与产品一致的 agent 装配：诊断、验证、仓库地图都是真实实例，不用 mock。 */
+    static ReActAgentService newEvalAgent(AgentClient client, ProjectService projectService,
+                                          WorkspaceFileService fileService, AgentRuleRepository ruleRepo,
+                                          ToolRegistry tools, ToolApprovalRegistry approvals,
+                                          CommandService commandService) {
+        return new ReActAgentService(client, tools, mock(DocumentService.class),
+                projectService, fileService, mock(McpToolBridge.class), ruleRepo, approvals,
+                new ScopeConstraintService(), new SessionPermissionTracker(),
+                new PromptCatalog(new MockEnvironment()),
+                new DiagnosticsService(new AgentDiagnosticsProperties(), List.of(new JavacDiagnosticsProvider())),
+                new VerifyService(new AgentVerifyProperties(), commandService),
+                new RepoMapService(new AgentRepoMapProperties(),
+                        new CodeIndexService(new LightweightCodeIndexer())));
+    }
+
+    /**
+     * 注入手动 new 无法自动获得的协作者。
+     *
+     * <p>计划证据服务必须与 {@code UpdatePlanTool} 是同一实例，否则「工具判定」与「收口判定」
+     * 会漂移：工具说通过、收口说证据不足，步骤被降级为 aborted，计划完成率归零。
+     */
+    static void applyRunCollaborators(ReActAgentService agent, RunHarness runs,
+                                      PlanEvidenceService planEvidenceService) {
+        if (planEvidenceService == null) {
+            throw new IllegalStateException("评测装配缺少 PlanEvidenceService，计划收口会假性失败");
+        }
+        ReflectionTestUtils.setField(agent, "agentRunService", runs.service());
+        ReflectionTestUtils.setField(agent, "runEventStore", runs.store());
+        ReflectionTestUtils.setField(agent, "planEvidenceService", planEvidenceService);
+    }
+
+    static WorkspaceFileService workspaceFileService() {
         WorkspaceFileService service = new WorkspaceFileService();
         ReflectionTestUtils.setField(service, "maxReadBytes", 102400);
         ReflectionTestUtils.setField(service, "maxWriteBytes", 524288);
@@ -794,11 +858,32 @@ public class LongSessionLiveRunner {
         final List<String> missingArtifacts = new ArrayList<>();
         final List<String> coverageFailures = new ArrayList<>();
         List<com.capsule.agentkey.agent.run.PlanStep> finalPlan = List.of();
+        /**
+         * 累积计划账本：stepKey -> 最后一次状态。
+         *
+         * <p>不能只看最后一次 onPlan 快照——跨 turn 计划每轮会整体重写；末轮一次被拒就整轮归零，
+         * 会把「模型其实逐轮完成」误判成 0%。这里按 stepKey 取并集，反映整段会话的真实完成度。
+         */
+        final java.util.Map<String, String> planLedger = new java.util.LinkedHashMap<>();
+
+        /** 每轮原始答案字符数；报告里的 answers 会截断到 1000，这里保留真实长度供复核。 */
+        final List<Integer> answerLengths = new ArrayList<>();
 
         double planCompletionRate() {
-            if (finalPlan.isEmpty()) return 0;
-            long completed = finalPlan.stream().filter(s -> "completed".equals(s.status())).count();
-            return (double) completed / finalPlan.size();
+            if (planLedger.isEmpty()) return 0;
+            long completed = planLedger.values().stream().filter("completed"::equals).count();
+            return (double) completed / planLedger.size();
+        }
+
+        /** 记录一轮计划快照；stepKey 优先用 id，缺失时退化为标题，保证跨轮同一工作单元可对齐。 */
+        void recordPlan(List<com.capsule.agentkey.agent.run.PlanStep> steps) {
+            finalPlan = List.copyOf(steps);
+            for (com.capsule.agentkey.agent.run.PlanStep step : steps) {
+                if (step == null) continue;
+                String key = step.id() == null || step.id().isBlank() ? step.title() : step.id();
+                if (key == null || key.isBlank()) continue;
+                planLedger.put(key, step.status());
+            }
         }
 
         ObjectNode toJson(LongSessionDataset.Spec spec, int repeat) {
@@ -847,7 +932,10 @@ public class LongSessionLiveRunner {
             node.set("missingArtifacts", MAPPER.valueToTree(missingArtifacts));
             node.set("coverageFailures", MAPPER.valueToTree(coverageFailures));
             ArrayNode answers = node.putArray("answers");
+            // 报告为控制体积把每轮答案截断到 1000 字符；answerLengths 保留真实长度，
+            // 避免复核时把「被截断」误读成「模型没写」。
             this.answers.forEach(a -> answers.add(a.length() <= 1000 ? a : a.substring(0, 1000) + "…"));
+            node.set("answerLengths", MAPPER.valueToTree(answerLengths));
             return node;
         }
     }
@@ -907,7 +995,7 @@ public class LongSessionLiveRunner {
             runs.appendEvent(runId, AgentRunEvent.EventType.TOOL_RESULT, payload);
         }
         @Override public void onFileChange(FileChange change) { metrics.fileChanges++; }
-        @Override public void onPlan(List<com.capsule.agentkey.agent.run.PlanStep> steps) { metrics.finalPlan = List.copyOf(steps); }
+        @Override public void onPlan(List<com.capsule.agentkey.agent.run.PlanStep> steps) { metrics.recordPlan(steps); }
         @Override public void onUsage(long prompt, long completionTokens) {
             metrics.usageCalls++;
             metrics.promptTokens += prompt;
@@ -1091,10 +1179,10 @@ public class LongSessionLiveRunner {
     }
 
     /** 内存 repository + 真实 AgentRunService；不 mock Run 状态迁移。 */
-    private static final class RunHarness {
+    static final class RunHarness {
         private final AgentRunService service;
         private final com.capsule.agentkey.agent.run.RunEventStore store;
-        private RunHarness() {
+        RunHarness() {
             AgentRunRepository runRepo = mock(AgentRunRepository.class);
             AgentRunEventRepository eventRepo = mock(AgentRunEventRepository.class);
             Map<Long, AgentRun> runs = new HashMap<>();
