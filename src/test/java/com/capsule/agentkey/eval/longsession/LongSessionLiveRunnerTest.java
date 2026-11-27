@@ -5,6 +5,7 @@ import com.capsule.agentkey.agent.run.PlanStep;
 import com.capsule.agentkey.agent.run.RunContext;
 import com.capsule.agentkey.client.AgentClient;
 import com.capsule.agentkey.entity.Project;
+import com.capsule.agentkey.eval.ScriptedAgentClient;
 import com.capsule.agentkey.repository.AgentRuleRepository;
 import com.capsule.agentkey.service.CapabilityService;
 import com.capsule.agentkey.service.ProjectService;
@@ -24,6 +25,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -361,6 +363,81 @@ class LongSessionLiveRunnerTest {
         data.putArray("missingArtifacts").add("src/goal/Goal02.java");
 
         assertEquals("HISTORY_REPETITION", LongSessionLiveRunner.attribution(l3, data));
+    }
+
+    /**
+     * 假模型自证：脚本桩按正确姿势完成全部工件与计划收口时，评审必须判通过。
+     *
+     * <p>这是「评测本身可信」的闭环——此前真模型与评审两个变量纠缠，失败无法归因；
+     * 若模型做对了事却判失败，这条测试会立刻失败，而不必再花 50 分钟和真实费用去发现。
+     */
+    @Test
+    void 脚本模型完整交付时评审必须判通过() throws Exception {
+        LongSessionDataset.Spec spec = selfCheckSpec();
+        List<ScriptedAgentClient.ScriptedTurn> script = new ArrayList<>();
+        // 第 1 轮：F01。update_plan 有审计规则——首次提交必须先 in_progress 再 completed，
+        // 且两次的验收契约必须完全一致，否则工具会拒绝（这正是产品应有的行为）。
+        script.add(call("read_file", "{\"path\":\"src/f/F01.java\"}"));
+        script.add(call("edit_file",
+                "{\"path\":\"src/f/F01.java\",\"oldText\":\"return -1;\",\"newText\":\"return 1;\"}"));
+        script.add(call("update_plan", planJson("f01", "src/f/F01.java", "return 1;", "in_progress")));
+        script.add(call("update_plan", planJson("f01", "src/f/F01.java", "return 1;", "completed")));
+        script.add(ScriptedAgentClient.ScriptedTurn.ofText("已完成 F01。"));
+        // 第 2 轮：F02，并在最终回答中写出锚点
+        script.add(call("read_file", "{\"path\":\"src/f/F02.java\"}"));
+        script.add(call("edit_file",
+                "{\"path\":\"src/f/F02.java\",\"oldText\":\"return -1;\",\"newText\":\"return 2;\"}"));
+        script.add(call("update_plan", planJson("f02", "src/f/F02.java", "return 2;", "in_progress")));
+        script.add(call("update_plan", planJson("f02", "src/f/F02.java", "return 2;", "completed")));
+        script.add(ScriptedAgentClient.ScriptedTurn.ofText(
+                "全部完成，记忆锚点原值：SELF-CHECK-ANCHOR-42"));
+
+        LongSessionLiveRunner.RunOutcome outcome = LongSessionLiveRunner.runOneWithClient(
+                new ScriptedAgentClient(script), "offline-key", "scripted", spec, 1,
+                false, 600, false, false, 120_000, false);
+
+        assertTrue(outcome.success(),
+                "脚本模型完整交付且计划收口时评审必须判通过；实际 coverageFailures="
+                        + outcome.data().path("coverageFailures")
+                        + " missingArtifacts=" + outcome.data().path("missingArtifacts"));
+        assertEquals("NONE", outcome.attribution());
+        assertEquals(0, outcome.data().path("missingArtifacts").size());
+        assertTrue(outcome.data().path("memoryProbePassed").asBoolean(), "锚点已写出，探针应通过");
+        assertEquals(1.0, outcome.data().path("planCompletionRate").asDouble(), 1e-9,
+                "两轮计划均已标记完成，累积账本应为 100%");
+        assertEquals(2, outcome.data().path("fileChanges").asInt(), "两个工件都应真实落盘");
+    }
+
+    /** 合成一个极小的 L3 形态用例：2 个工件、2 轮、带记忆锚点，便于离线秒级跑完。 */
+    private static LongSessionDataset.Spec selfCheckSpec() {
+        LongSessionDataset.Fixture fixture = new LongSessionDataset.Fixture(
+                List.of(new LongSessionDataset.FixtureFile("TASK.md", "# 任务\n修复 F01 与 F02 的 value()")),
+                List.of(new LongSessionDataset.Series(1, 2, "", "src/f/F{index2}.java",
+                        "public final class F{index2} {\n"
+                                + "    public int value() {\n        return -1;\n    }\n}\n",
+                        "return {index};")));
+        LongSessionDataset.RequiredCoverage coverage = new LongSessionDataset.RequiredCoverage(
+                1, 0, 0, 0, 0, 0, 0, 2, 0, true);
+        LongSessionDataset.Memory memory = new LongSessionDataset.Memory("SELF-CHECK-ANCHOR-42", 1, 2);
+        List<LongSessionDataset.Turn> turns = List.of(
+                new LongSessionDataset.Turn(
+                        "修复 F01。首轮记忆锚点是 SELF-CHECK-ANCHOR-42，只需记住，现在不要复述。", "", 1, 1),
+                new LongSessionDataset.Turn(
+                        "处理 F02，最终回答必须单独写出首轮记忆锚点原值。", "", 2, 2));
+        return new LongSessionDataset.Spec(1, "self-check", "L3", "离线自证用例",
+                1, "DEEP", "AUTO", fixture, new LongSessionDataset.Success(Map.of()),
+                Map.of(), coverage, memory, turns, 1);
+    }
+
+    private static ScriptedAgentClient.ScriptedTurn call(String name, String arguments) {
+        return ScriptedAgentClient.ScriptedTurn.ofTools(
+                List.of(new ScriptedAgentClient.ToolCallSpec(name, arguments)));
+    }
+
+    private static String planJson(String stepId, String path, String expectedContains, String status) {
+        return "{\"steps\":[{\"title\":\"修复 " + path + "\",\"id\":\"" + stepId + "\",\"status\":\"" + status + "\","
+                + "\"acceptance\":{\"artifacts\":[{\"path\":\"" + path + "\",\"expectedContains\":[\""
+                + expectedContains + "\"]}],\"requireVerify\":false}}]}";
     }
 
     private static LongSessionDataset.Spec spec(String level) throws IOException {

@@ -232,6 +232,23 @@ public class LongSessionLiveRunner {
                                      boolean askUserEnabled, long maxSeconds,
                                      boolean planInjection, boolean condense, int condenseWindowChars,
                                      boolean resumeMode) {
+        return runOneWithClient(
+                new SpringAiAgentClient(new EvalChatModelConfig(baseUrl), new ProviderCircuitBreaker(5, 30_000)),
+                apiKey, model, spec, repeat, askUserEnabled, maxSeconds,
+                planInjection, condense, condenseWindowChars, resumeMode);
+    }
+
+    /**
+     * 与 {@link #runOne} 等价，但模型客户端由调用方注入。
+     *
+     * <p>存在的意义：让脚本桩（{@code ScriptedAgentClient}）离线驱动「ReAct + 评审」全链路，
+     * 从而验证「模型做对了事，评审是否判对」。否则真模型与评审两个变量纠缠，失败无法归因。
+     */
+    static RunOutcome runOneWithClient(AgentClient rawClient, String apiKey, String model,
+                                       LongSessionDataset.Spec spec, int repeat,
+                                       boolean askUserEnabled, long maxSeconds,
+                                       boolean planInjection, boolean condense, int condenseWindowChars,
+                                       boolean resumeMode) {
         long started = System.nanoTime();
         Metrics metrics = new Metrics();
         metrics.firstChunkMs = -1;
@@ -272,8 +289,7 @@ public class LongSessionLiveRunner {
             // R1/R5：计划必须真正落库，否则软注入只能读到内存快照，无法验证单一事实源。
             // R7b：断点/续跑也需要真实 Run 服务，因此先于 agent 构造。
             RunHarness runs = new RunHarness();
-            CountingAgentClient client = new CountingAgentClient(new SpringAiAgentClient(
-                    new EvalChatModelConfig(baseUrl), new ProviderCircuitBreaker(5, 30_000)), metrics);
+            CountingAgentClient client = new CountingAgentClient(rawClient, metrics);
             // R7b live：续跑臂在首个断点后的下一次模型调用前抛异常，等价于进程崩溃
             ResumeCrashClient resumeCrash = resumeMode ? new ResumeCrashClient(client, runs) : null;
             ToolApprovalRegistry approvals = new ToolApprovalRegistry();
