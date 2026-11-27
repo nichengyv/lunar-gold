@@ -322,16 +322,19 @@ class LongSessionLiveRunnerTest {
     }
 
     @Test
-    void 计划完成率按累积账本计算而不是只看末轮快照() {
+    void 计划完成率只看末轮收口快照而不是跨轮并集() {
         LongSessionLiveRunner.Metrics metrics = new LongSessionLiveRunner.Metrics();
+        // 中间轮遗留一个未被后续快照覆盖的 in_progress 步骤（模型改写过步骤标识）
         metrics.recordPlan(List.of(
-                new PlanStep("修复 Goal01", "completed", "goal01", null),
-                new PlanStep("修复 Goal02", "completed", "goal02", null)));
-        // 末轮计划被拒或未完成：旧口径会把整轮完成率直接归零
-        metrics.recordPlan(List.of(new PlanStep("修复 Goal03", "in_progress", "goal03", null)));
+                new PlanStep("修复 Rule1", "in_progress", "rule1", null),
+                new PlanStep("修复 Rule2", "completed", "rule2", null)));
+        // 末轮收口：计划已全部完成（COMPLETED 的前提就是无 pending/in_progress）
+        metrics.recordPlan(List.of(
+                new PlanStep("修复 Rule11", "completed", "rule11", null),
+                new PlanStep("修复 Rule12", "completed", "rule12", null)));
 
-        assertEquals(2.0 / 3.0, metrics.planCompletionRate(), 1e-9,
-                "跨轮计划应按累积账本统计，而不是被末轮快照拖成 0");
+        assertEquals(1.0, metrics.planCompletionRate(), 1e-9,
+                "跨轮并集会把中间轮的残留 in_progress 算进来，误判已收口的会话为未完成");
     }
 
     @Test

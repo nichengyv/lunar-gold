@@ -905,32 +905,26 @@ public class LongSessionLiveRunner {
         final List<String> missingArtifacts = new ArrayList<>();
         final List<String> coverageFailures = new ArrayList<>();
         List<com.capsule.agentkey.agent.run.PlanStep> finalPlan = List.of();
-        /**
-         * 累积计划账本：stepKey -> 最后一次状态。
-         *
-         * <p>不能只看最后一次 onPlan 快照——跨 turn 计划每轮会整体重写；末轮一次被拒就整轮归零，
-         * 会把「模型其实逐轮完成」误判成 0%。这里按 stepKey 取并集，反映整段会话的真实完成度。
-         */
-        final java.util.Map<String, String> planLedger = new java.util.LinkedHashMap<>();
 
         /** 每轮原始答案字符数；报告里的 answers 会截断到 1000，这里保留真实长度供复核。 */
         final List<Integer> answerLengths = new ArrayList<>();
 
+        /**
+         * 计划完成率只看「末轮收口时的计划快照」。
+         *
+         * <p>不能用跨轮并集：计划允许跨 turn，同一轮内模型还可能改写步骤标识，
+         * 旧标识的 in_progress 会永久残留在并集里，把已完成的会话误判成未收口
+         * （实测 12 轮全部 COMPLETED，并集口径却算出 97%）。
+         */
         double planCompletionRate() {
-            if (planLedger.isEmpty()) return 0;
-            long completed = planLedger.values().stream().filter("completed"::equals).count();
-            return (double) completed / planLedger.size();
+            if (finalPlan.isEmpty()) return 0;
+            long completed = finalPlan.stream().filter(s -> "completed".equals(s.status())).count();
+            return (double) completed / finalPlan.size();
         }
 
-        /** 记录一轮计划快照；stepKey 优先用 id，缺失时退化为标题，保证跨轮同一工作单元可对齐。 */
+        /** 记录一轮计划快照；以最后一次 onPlan 为准。 */
         void recordPlan(List<com.capsule.agentkey.agent.run.PlanStep> steps) {
             finalPlan = List.copyOf(steps);
-            for (com.capsule.agentkey.agent.run.PlanStep step : steps) {
-                if (step == null) continue;
-                String key = step.id() == null || step.id().isBlank() ? step.title() : step.id();
-                if (key == null || key.isBlank()) continue;
-                planLedger.put(key, step.status());
-            }
         }
 
         ObjectNode toJson(LongSessionDataset.Spec spec, int repeat) {
