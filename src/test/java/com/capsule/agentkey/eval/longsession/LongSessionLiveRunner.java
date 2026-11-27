@@ -131,6 +131,13 @@ public class LongSessionLiveRunner {
     static final String RESUME_ENV = "P7_02_RESUME";
     /** 冒烟用：每层最多执行多少个 case（0=不限）；不改变预注册阈值，只用于付费前验证链路 */
     static final String MAX_CASES_ENV = "P7_02_MAX_CASES";
+    /**
+     * 逗号分隔的数据集 baseId（如 {@code l3-cumulative-memory,repo-l3-payment-adapters}）。
+     *
+     * <p>没有它就只能靠 {@code P7_02_MAX_CASES} 按加载顺序取前 N 个，无法跳到后面某个数据集，
+     * 也就没法按数据集分片跑——而同一数据集的 10 个副本内容完全相同，跑 10 次只是在测抖动。
+     */
+    static final String DATASET_IDS_ENV = "P7_02_DATASET_IDS";
 
     private static final ObjectMapper MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
@@ -164,6 +171,10 @@ public class LongSessionLiveRunner {
         List<String> validation = LongSessionDataset.validate(specs);
         if (!validation.isEmpty()) throw new IllegalStateException("数据集校验失败: " + validation);
         specs.removeIf(spec -> !levels.contains(spec.level()));
+        Set<String> datasetIds = parseIds(envOr(DATASET_IDS_ENV, ""));
+        if (!datasetIds.isEmpty()) {
+            specs.removeIf(spec -> !datasetIds.contains(LongSessionDataset.baseId(spec.id())));
+        }
         if (maxCasesPerLevel > 0) {
             Map<String, Integer> taken = new HashMap<>();
             specs.removeIf(spec -> taken.merge(spec.level(), 1, Integer::sum) > maxCasesPerLevel);
@@ -817,6 +828,16 @@ public class LongSessionLiveRunner {
             if (!level.isEmpty()) result.add(level);
         }
         if (!Set.of("L1", "L2", "L3").containsAll(result)) throw new IllegalArgumentException("非法 levels=" + result);
+        return result;
+    }
+
+    /** 解析逗号分隔的数据集 baseId 列表；空值表示不筛选。 */
+    private static Set<String> parseIds(String raw) {
+        Set<String> result = new java.util.LinkedHashSet<>();
+        for (String value : raw.split(",")) {
+            String id = value.trim();
+            if (!id.isEmpty()) result.add(id);
+        }
         return result;
     }
 
