@@ -53,6 +53,16 @@ class CommandServiceTest {
                 () -> "拒绝信息应指明是工作区外路径且给出相对路径建议，实际：" + ex.getMessage());
     }
 
+    @Test
+    void 上跳路径参数必须拒绝() {
+        // 与 /tmp 同类的逃逸：-d ../../outside 相对当前工作目录上跳，最终落在工作区外
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> svc.run(tempDir.toString(), "npm install --prefix ../../outside", null,
+                        null, new AtomicBoolean()));
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("上跳路径"),
+                () -> "拒绝信息应指明是上跳路径，实际：" + ex.getMessage());
+    }
+
     // ======== 校验 1：解释器 eval 参数 ========
 
     @Test

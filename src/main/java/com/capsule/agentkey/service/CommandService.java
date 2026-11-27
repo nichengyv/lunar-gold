@@ -608,6 +608,15 @@ public class CommandService {
                         + "请改用工作区内的相对路径，例如 -d build/classes");
             }
         }
+        // 相对路径上跳：-d ../../tmp 这类写法同样能逃出工作区，黑名单式校验拦不住。
+        if (arg.indexOf("..") >= 0) {
+            for (String segment : arg.split("[/\\\\]")) {
+                if ("..".equals(segment)) {
+                    throw new BusinessException("命令参数包含上跳路径（" + arg + "），"
+                            + "不允许访问工作区外位置，请改用工作区内的相对路径");
+                }
+            }
+        }
         // Unix 系统路径
         String lower = arg.toLowerCase(Locale.ROOT);
         for (String prefix : SENSITIVE_PATH_PREFIXES) {
