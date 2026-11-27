@@ -180,6 +180,8 @@ public class AgentOrchestrator {
         long lastVerifyCostMs = 0L;
         boolean lastVerifyFailed = false;
         boolean verifyThrottleNotified = false;
+        // 验证失败不再立即终止运行：只提示一次，之后由轮次预算与无进展检测兜底
+        boolean verifyBudgetNotified = false;
         // R7b：从断点续跑时恢复轮次、预算与停滞状态；消息列表由调用方从快照装配
         RunCheckpoint resume = invocation.resumeFrom();
         if (resume != null) {
@@ -646,10 +648,12 @@ public class AgentOrchestrator {
                                 termination.toNoProgress(verifySignal));
                         return;
                     }
-                    if (verify.attempt() >= verify.maxAttempts()) {
-                        termination.stopWithCompletion(callback, workspaceChanged, "VERIFY_RETRY_EXHAUSTED",
-                                "验证连续失败 " + verify.attempt() + " 次，已达到重试上限，任务尚未完成。");
-                        return;
+                    if (verify.attempt() >= verify.maxAttempts() && !verifyBudgetNotified) {
+                        verifyBudgetNotified = true;
+                        log.info("verify-failure attempts={} exceeded soft cap={}，改为继续修复由轮次预算兜底",
+                                verify.attempt(), verify.maxAttempts());
+                        addUserMessage(messages, "【验证仍未通过】已连续验证失败 " + verify.attempt()
+                                + " 次。请先修复验证输出中的错误再继续后续步骤；若判定无法修复，请说明原因。");
                     }
                     addUserMessage(messages, verify.formatForPrompt());
                     if (verifySignal.isNudge()) {

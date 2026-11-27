@@ -31,11 +31,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -80,11 +82,13 @@ class ReActVerifyIntegrationTest {
     }
 
     @Test
-    void retryExhaustionStopsWithoutInfiniteLoop() throws Exception {
+    void verifyFailureKeepsLoopingInsteadOfStoppingEarly() throws Exception {
         writeVerifyConfig();
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
         CommandService commandService = mock(CommandService.class);
+        // 每次报错内容都不同 => 有进展，不应触发无进展停机
         when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
-                .thenReturn(failure("build still broken"));
+                .thenAnswer(inv -> failure("build still broken #" + seq.incrementAndGet()));
 
         RunResult run = run(commandService, 10, List.of(
                 writeTurn("public class Ok {} // 1"),
@@ -93,8 +97,9 @@ class ReActVerifyIntegrationTest {
                 ScriptedTurn.ofText("done")));
 
         assertEquals(ReActAgentService.CompletionStatus.INCOMPLETE, run.completion().status());
-        assertEquals("VERIFY_RETRY_EXHAUSTED", run.completion().reason());
-        verify(commandService, times(3)).run(anyString(), anyString(), anyString(), any(), any());
+        // 超过软上限后不再以 VERIFY_RETRY_EXHAUSTED 中止，改由轮次/无进展兜底
+        assertNotEquals("VERIFY_RETRY_EXHAUSTED", run.completion().reason());
+        verify(commandService, atLeast(3)).run(anyString(), anyString(), anyString(), any(), any());
     }
 
     @Test

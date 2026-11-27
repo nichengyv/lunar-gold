@@ -1,0 +1,110 @@
+{
+    "schemaVersion":  1,
+    "id":  "repo-l1-compile-fix",
+    "level":  "L1",
+    "description":  "短题：工作区编译失败（10 处类型错误），考「读错误 -\u003e 定位 -\u003e 修复 -\u003e 复验」",
+    "replicas":  10,
+    "minModelCalls":  20,
+    "reasoning":  "DEEP",
+    "permission":  "AUTO",
+    "fixture":  {
+                    "files":  [
+                                  {
+                                      "path":  "TASK.md",
+                                      "content":  "# 让结算模块重新编译通过\n\n项目当前无法编译：十个区域税率策略类的 rate() 方法返回了字符串，与声明的 int 不符。\n\n要求：\n1. 先运行 javac 复现编译错误，逐个定位。\n2. 每个策略类的 rate() 必须改为返回 Rates 中对应的常量（例如 CnTaxPolicy 返回 Rates.CN）。\n3. 不得删除文件、不得修改方法签名、不得改动 Rates 的常量值。\n4. 每个文件先读后改；结束前重新运行 javac 确认 0 错误。"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/Rates.java",
+                                      "content":  "package com.shop.billing;\n\n/** 各区域税率（百分比整数）。 */\npublic final class Rates {\n\n    private Rates() {\n    }\n\n    public static final int CN = 6;\n    public static final int US = 7;\n    public static final int DE = 19;\n    public static final int FR = 20;\n    public static final int GB = 18;\n    public static final int JP = 10;\n    public static final int KR = 9;\n    public static final int SG = 8;\n    public static final int AU = 12;\n    public static final int CA = 5;\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/CnTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class CnTaxPolicy {\n\n    private CnTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"cn\";\n    }\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/UsTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class UsTaxPolicy {\n\n    private UsTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"us\";\n    }\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/DeTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class DeTaxPolicy {\n\n    private DeTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"de\";\n    }\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/FrTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class FrTaxPolicy {\n\n    private FrTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"fr\";\n    }\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/GbTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class GbTaxPolicy {\n\n    private GbTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"gb\";\n    }\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/JpTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class JpTaxPolicy {\n\n    private JpTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"jp\";\n    }\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/KrTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class KrTaxPolicy {\n\n    private KrTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"kr\";\n    }\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/SgTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class SgTaxPolicy {\n\n    private SgTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"sg\";\n    }\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/AuTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class AuTaxPolicy {\n\n    private AuTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"au\";\n    }\n}"
+                                  },
+                                  {
+                                      "path":  "src/main/java/com/shop/billing/tax/CaTaxPolicy.java",
+                                      "content":  "package com.shop.billing.tax;\n\nimport com.shop.billing.Rates;\n\npublic final class CaTaxPolicy {\n\n    private CaTaxPolicy() {\n    }\n\n    public static int rate() {\n        return \"ca\";\n    }\n}"
+                                  }
+                              ],
+                    "series":  [
+
+                               ]
+                },
+    "success":  {
+                    "fileContains":  {
+                                         "src/main/java/com/shop/billing/tax/CnTaxPolicy.java":  "return Rates.CN;",
+                                         "src/main/java/com/shop/billing/tax/UsTaxPolicy.java":  "return Rates.US;",
+                                         "src/main/java/com/shop/billing/tax/DeTaxPolicy.java":  "return Rates.DE;",
+                                         "src/main/java/com/shop/billing/tax/FrTaxPolicy.java":  "return Rates.FR;",
+                                         "src/main/java/com/shop/billing/tax/GbTaxPolicy.java":  "return Rates.GB;",
+                                         "src/main/java/com/shop/billing/tax/JpTaxPolicy.java":  "return Rates.JP;",
+                                         "src/main/java/com/shop/billing/tax/KrTaxPolicy.java":  "return Rates.KR;",
+                                         "src/main/java/com/shop/billing/tax/SgTaxPolicy.java":  "return Rates.SG;",
+                                         "src/main/java/com/shop/billing/tax/AuTaxPolicy.java":  "return Rates.AU;",
+                                         "src/main/java/com/shop/billing/tax/CaTaxPolicy.java":  "return Rates.CA;"
+                                     }
+                },
+    "failureAttribution":  {
+                               "provider":  "MODEL_OR_PROVIDER",
+                               "context":  "CONTEXT_TRUNCATION",
+                               "noProgress":  "NO_PROGRESS",
+                               "maxRounds":  "PLAN_DRIFT",
+                               "planIncomplete":  "STEP_OMISSION",
+                               "missingArtifact":  "STEP_OMISSION",
+                               "toolRecovery":  "TOOL_RECOVERY",
+                               "repetition":  "HISTORY_REPETITION"
+                           },
+    "requiredCoverage":  {
+                             "minUpdatePlanCalls":  2,
+                             "minToolFailures":  1,
+                             "minRecoveredTools":  1,
+                             "minApprovals":  0,
+                             "minScopeChanges":  0,
+                             "minScopeRejections":  0,
+                             "minReviewAccepted":  0,
+                             "minExecuteTurns":  1,
+                             "minSummaryInjectedCalls":  0,
+                             "requireMemoryProbe":  false
+                         },
+    "memory":  null,
+    "turns":  [
+                  {
+                      "prompt":  "按 TASK.md 让项目重新编译通过。先 update_plan 建立计划，再运行 javac 复现错误，逐个读取报错文件并修复，最后重新编译确认 0 错误并收口计划。每次模型响应最多一个工具调用。",
+                      "scope":  "",
+                      "first":  1,
+                      "last":  1
+                  }
+              ]
+}
