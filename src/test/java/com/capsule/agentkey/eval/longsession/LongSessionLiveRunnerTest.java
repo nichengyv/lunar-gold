@@ -411,6 +411,30 @@ class LongSessionLiveRunnerTest {
         assertEquals(2, outcome.data().path("fileChanges").asInt(), "两个工件都应真实落盘");
     }
 
+    /**
+     * 反向对照：脚本模型什么都不做时，评审必须判失败。
+     *
+     * <p>没有这条，上面那条「满分必过」只能证明评审会把一切判成通过——
+     * 两条合起来才证明评审有区分力，不是橡皮图章。
+     */
+    @Test
+    void 脚本模型什么都不做时评审必须判失败() throws Exception {
+        LongSessionDataset.Spec spec = selfCheckSpec();
+        List<ScriptedAgentClient.ScriptedTurn> script = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            script.add(ScriptedAgentClient.ScriptedTurn.ofText("我不改任何文件。"));
+        }
+
+        LongSessionLiveRunner.RunOutcome outcome = LongSessionLiveRunner.runOneWithClient(
+                new ScriptedAgentClient(script), "offline-key", "scripted", spec, 1,
+                false, 600, false, false, 120_000, false);
+
+        assertFalse(outcome.success(), "模型什么都没改时评审必须判失败");
+        assertEquals(2, outcome.data().path("missingArtifacts").size(),
+                "两个工件都应被判定为缺失，实际=" + outcome.data().path("missingArtifacts"));
+        assertEquals(0, outcome.data().path("fileChanges").asInt());
+    }
+
     /** 合成一个极小的 L3 形态用例：2 个工件、2 轮、带记忆锚点，便于离线秒级跑完。 */
     private static LongSessionDataset.Spec selfCheckSpec() {
         LongSessionDataset.Fixture fixture = new LongSessionDataset.Fixture(
