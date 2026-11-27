@@ -1091,6 +1091,21 @@ public class LongSessionLiveRunner {
                 return run;
             });
             when(runRepo.findById(anyLong())).thenAnswer(inv -> Optional.ofNullable(runs.get(inv.getArgument(0))));
+            // P0-2c：任务态投影依赖会话 Run 列表。不 stub 时 Mockito 默认返回空列表，
+            // latestSessionTask 永远查不到上一轮计划，任务态注入在评测里形同虚设（steps=0）。
+            when(runRepo.findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(anyLong(), anyLong()))
+                    .thenAnswer(inv -> {
+                        Long sessionId = inv.getArgument(1);
+                        return runs.values().stream()
+                                .filter(r -> sessionId.equals(r.getSessionId()))
+                                .filter(r -> r.getParentRunId() == null)
+                                .sorted(java.util.Comparator
+                                        .comparing(AgentRun::getCreateTime,
+                                                java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder()))
+                                        .thenComparing(AgentRun::getId)
+                                        .reversed())
+                                .toList();
+                    });
             // R1：事件追加前先锁 Run 行
             when(runRepo.lockForEventAppend(anyLong())).thenAnswer(inv -> Optional.ofNullable(runs.get(inv.getArgument(0))));
             // R5：计划快照落库。未 mock 时 updatePlanJson 返回 0，savePlan 抛错后只保留内存快照，

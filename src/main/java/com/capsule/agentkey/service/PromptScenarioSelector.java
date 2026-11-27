@@ -35,7 +35,11 @@ public final class PromptScenarioSelector {
             "编译", "构建", "测试", "运行", "命令", "终端", "报错", "异常", "日志", "依赖",
             "修复", "重构", "实现", "新增", "删除", "修改", "编辑", "读取", "搜索", "排查",
             "配置", "脚本", "部署", "数据库", "接口文档",
-            "git", "bug", "api", "sql", "json", "yaml", "docker"
+            // P0-2c：续做类指令与代码工件引用。此前「继续最初任务，只处理 Goal61 至 Goal65」
+            // 一个词表词都不含，被判成 qa，连带关闭了任务态注入，跨轮欠账被静默丢弃。
+            "继续", "接着", "续做",
+            "git", "bug", "api", "sql", "json", "yaml", "docker",
+            "goal", "task.md", "update_plan", ".java", ".md", ".ts", ".py"
     );
 
     private final boolean enabled;

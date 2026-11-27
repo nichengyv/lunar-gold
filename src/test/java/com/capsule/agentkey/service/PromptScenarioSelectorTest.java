@@ -30,6 +30,16 @@ class PromptScenarioSelectorTest {
     }
 
     @Test
+    void continuationAndArtifactReferencesUseCoding() {
+        assertEquals(PromptScenarioSelector.CODING,
+                selector.select("继续最初任务，只处理 Goal61 至 Goal65", WORKSPACE));
+        assertEquals(PromptScenarioSelector.CODING,
+                selector.select("接着上一轮的进度往下做", WORKSPACE));
+        assertEquals(PromptScenarioSelector.CODING,
+                selector.select("帮我看看 README.md 里写了什么", WORKSPACE));
+    }
+
+    @Test
     void noWorkspaceAlwaysUsesQa() {
         assertEquals(PromptScenarioSelector.QA, selector.select("修改项目里的配置文件", null));
         assertEquals(PromptScenarioSelector.QA, selector.select("修改项目里的配置文件", "  "));

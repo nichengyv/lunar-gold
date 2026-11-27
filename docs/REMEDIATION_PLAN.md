@@ -94,6 +94,12 @@
   - **根因定位（决定性）**：两轮日志里 `task-state` 注入次数为 **0**。`TaskState.isWorthInjecting()` 只在「有 pending/in_progress 步骤」或「Run 为 CANCELLED/FAILED」时注入；而每轮收尾时系统会把没做完的步骤标成 **aborted**，Run 状态仍是 SUCCEEDED → 任务态永远判为「不必注入」→ 下一轮模型完全不知道上轮欠账，只能重读任务书，然后按新提示词推进，欠账区间被永久跳过。
   - **已修（P0-2c）**：`aborted` 步骤视为未完成，触发任务态注入；新增 `task-state inject=/worth=/steps=/unfinished=` 结构化日志（含 scenario 未注入分支），使下一轮可直接判定注入是否发生。
   - **未验证**：该修复能否让 L3 通过，需要再跑一次真实 case（约 90 分钟、约 $0.5）。在拿到结果前，不能声称 R8 达标。
+  - **第三轮（起跑 7 分钟后主动中止）**：新增的 `task-state` 日志证明注入仍不发生，且暴露出两个叠加缺陷：
+    - (a) **场景分类器误路由**（产品级）：`PromptScenarioSelector` 靠关键词表匹配，而「继续最初任务，只处理 Goal61 至 Goal65」不含任何词表词 → 判 `qa` → 直接关闭任务态注入。影响所有"继续/接着做"类指令。
+    - (b) **评测替身保真缺陷**：`RunHarness` 未 stub `findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc`，Mockito 默认返回空列表 → `latestSessionTask` 查不到历史 Run → coding 轮也 `steps=0`。
+    - 因确认该轮不可能注入任务态，提前中止以节省 token。
+  - **已修（P0-2c 第二批）**：词表补充续做类指令与代码工件引用（继续/接着/续做/goal/task.md/update_plan/.java/.md/.ts/.py）；`RunHarness` 补 stub 会话 Run 查询（按 createTime+id 倒序）。新增续做场景单测，相关 4 个测试类全绿。
+  - **第四轮**：验证两处修复后任务态是否真正注入（`worth=true`、`steps>0`），以及 `missingArtifacts` 是否清空。
 
 ---
 
@@ -111,6 +117,10 @@
 - **验收**：CI 的 `frontend-e2e` job 稳定绿；本地 `npx playwright test e2e/approval.spec.ts e2e/chat-stream.spec.ts e2e/changeset-delivery.spec.ts` 连续 3 次通过。
 - **风险**：低～中。修 E2E 常常暴露真实 bug，发现的产品问题单独提交。
 - **规模**：M。
+- **排查进展（2026-11-27，P0-2 复跑等待期）**：
+  - 静态比对：`chat-stream`/`stop`/`reconnect` 依赖的选择器与文案（`.btn-send`/`.btn-stop`/`.stopped-hint`、placeholder `输入消息`、`已恢复：内容已从断点续上`）在当前前端代码里**全部存在**，不是 C3 前端改动导致的漂移。
+  - 本地实跑 `chat-stream` 失败原因是 **Playwright 浏览器未安装**（`chromium-1255/chrome-win64/chrome.exe` 缺失），属环境前置，非代码回归。已执行 `npx playwright install chromium`。
+  - 结论：「只有 3 条通过」的历史结论不能等同为「10 条代码损坏」；装好浏览器后需实跑一遍再分类（真失败 vs 环境）。完整套件留待 L3 复跑结束后执行，避免 CPU 争用影响计时。
 
 ---
 
