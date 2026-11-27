@@ -38,33 +38,36 @@ public record PlanStep(String title, String status, String id, Acceptance accept
     }
 
     /**
-     * 状态判定的唯一口径。
+     * 是否「正在推进」：pending（待做）/ in_progress（在做）。
      *
-     * <p>此前这条规则被抄到四个调用点（收口判定、任务态注入、计划收尾、变更归属），
-     * 其中两处漏了 {@code aborted}，导致「计划没收口却报 COMPLETED」这类不一致。
-     * 现在统一由本类提供，调用方不得再自行拼 {@code equals("pending")}。
+     * <p>用在「还要不要继续处理这一步」的场景：收尾时决定是否降级并重新推送计划、
+     * 文件变更归属到哪一步。aborted 是终态，不该再被推进，所以不在此列。
      */
     public static boolean isActiveStatus(String status) {
         return "pending".equals(status) || "in_progress".equals(status);
     }
 
     /**
-     * 是否算「欠账」：pending / in_progress / aborted 都不算完成。
+     * 是否「还没完成」（欠账）：pending / in_progress / aborted。
      *
-     * <p>{@code aborted} 包含两种情况——收尾时系统把没做完的步骤降级，以及模型主动放弃某步。
-     * 两者都不能被当成已完成，否则收口结论与计划实况矛盾。
+     * <p>用在「能不能宣称做完」的场景：Run 收口判定、任务态注入、欠账计数。
+     * aborted 虽然不再推进，但确实没做完——若不算欠账，就会出现
+     * 「计划 4/5 却报 COMPLETED」的自相矛盾。
+     *
+     * <p>与 {@link #isActiveStatus} 是两个问题，不要合并：
+     * aborted 的回答是「没做完、但也不在做了」，一个布尔值表达不了。
      */
     public static boolean isUnfinishedStatus(String status) {
         return isActiveStatus(status) || "aborted".equals(status);
     }
 
-    /** 是否正在推进中（决定收尾时要不要降级、变更归属哪一步） */
+    /** 实例版 {@link #isActiveStatus}：收尾时是否还要处理这一步 */
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isActive() {
         return isActiveStatus(status);
     }
 
-    /** 是否仍未完成（收口判定与任务态注入用） */
+    /** 实例版 {@link #isUnfinishedStatus}：是否仍算欠账 */
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isUnfinished() {
         return isUnfinishedStatus(status);
