@@ -169,7 +169,7 @@
 | 前端 Vitest | ✅ | 121 用例通过 |
 | 前端 E2E | ⏸ | chromium 已装，完整套件待跑通 |
 | L1 `l1-single-module-refactor` r01–r05 | ✅ 5/5 | 13/13 工件，计划 100%，约 3 分钟/例 |
-| L1 `repo-l1-billing-rounding` r01–r05 | ⚠️ 3/5 | r01 未踩坑（结果分过、过程分未达标）；r05 计划 80% 未收口（结果分未达标）；r02/r03/r04 通过 |
+| L1 `repo-l1-billing-rounding` r01–r05 | ⚠️ 3/5（连续两批一致） | 5 例均 12/12 工件、计划 100%；失败 3 例全部只是未踩「先读不存在文件」的坑（结果分通过、过程分未达标）|
 | L2 真实模型 | ⏸ | 未跑 |
 | L3 `l3-30turn-goal-keeping#r01` | ✅ | 150/150 工件，计划 100%，记忆探针通过，57.5 分钟 / 491 万 token |
 | L3 `l3-cumulative-history-memory#r01` | ✅ | 60/60 工件，12 轮全 `COMPLETED:VERIFY_PASSED`，19.6 分钟 / 109 万 token |
