@@ -424,16 +424,7 @@ public class LongSessionLiveRunner {
 
     private static RunOutcome evaluate(LongSessionDataset.Spec spec, int repeat,
                                        Path workspace, Metrics metrics) throws IOException {
-        List<String> missing = new ArrayList<>();
-        for (Map.Entry<String, String> artifact : LongSessionDataset.expectedArtifacts(spec).entrySet()) {
-            Path path = workspace.resolve(artifact.getKey()).normalize();
-            if (!Files.exists(path)) {
-                missing.add(artifact.getKey() + " (missing)");
-                continue;
-            }
-            String content = Files.readString(path, StandardCharsets.UTF_8);
-            if (!content.contains(artifact.getValue())) missing.add(artifact.getKey());
-        }
+        List<String> missing = collectMissingArtifacts(spec, workspace);
         metrics.missingArtifacts.addAll(missing);
         // 评测用户在工件核对后接受统一变更；未交付完整时不接受，不用工具审批冒充审查接受。
         metrics.reviewAccepted = missing.isEmpty() ? metrics.fileChanges : 0;
@@ -478,6 +469,25 @@ public class LongSessionLiveRunner {
         data.put("success", success);
         data.put("failureAttribution", success ? "NONE" : attribution(spec, data));
         return new RunOutcome(data, success, data.path("failureAttribution").asText());
+    }
+
+    /**
+     * 核对工件：文件存在且内容包含期望片段。
+     *
+     * <p>抽成独立方法供离线体检复用，保证「评测判定」与「数据集体检」用的是同一套规则，不会漂移。
+     */
+    static List<String> collectMissingArtifacts(LongSessionDataset.Spec spec, Path workspace) throws IOException {
+        List<String> missing = new ArrayList<>();
+        for (Map.Entry<String, String> artifact : LongSessionDataset.expectedArtifacts(spec).entrySet()) {
+            Path path = workspace.resolve(artifact.getKey()).normalize();
+            if (!Files.exists(path)) {
+                missing.add(artifact.getKey() + " (missing)");
+                continue;
+            }
+            String content = Files.readString(path, StandardCharsets.UTF_8);
+            if (!content.contains(artifact.getValue())) missing.add(artifact.getKey());
+        }
+        return missing;
     }
 
     /**

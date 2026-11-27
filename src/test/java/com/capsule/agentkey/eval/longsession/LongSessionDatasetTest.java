@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -295,6 +296,56 @@ class LongSessionDatasetTest {
 
         LongSessionDataset.deleteRecursively(workspace);
         assertFalse(Files.exists(workspace), "deleteRecursively 应完全删除目录");
+    }
+
+    /**
+     * 金标准体检：每个真实数据集在「模型完全做对」的前提下必须能判通过。
+     *
+     * <p>花钱跑 11 小时之前先确认题目本身没有缺陷：
+     * <ul>
+     *   <li>预期工件在初始 fixture 里必须存在；</li>
+     *   <li>初始内容不得已包含期望片段——否则是空题，什么都不做也能过；</li>
+     *   <li>写入期望内容后，评测的工件核对必须判为齐全。</li>
+     * </ul>
+     * 这里直接复用 {@link LongSessionLiveRunner#collectMissingArtifacts}，
+     * 保证体检与正式判定是同一套规则，不会各说各话。
+     */
+    @Test
+    void 每个数据集在满分作答下都必须能判通过() throws IOException {
+        List<String> problems = new ArrayList<>();
+        for (LongSessionDataset.Spec spec : LongSessionDataset.loadAll()) {
+            // 副本之间内容完全一致，每个数据集只体检 r01
+            if (!spec.id().endsWith("#r01")) continue;
+
+            Path workspace = tempDir.resolve("preflight-" + LongSessionDataset.baseId(spec.id()));
+            LongSessionDataset.materialize(spec, workspace);
+            LongSessionLiveRunner.assertNoPlaceholders(List.of(spec));
+
+            Map<String, String> expected = LongSessionDataset.expectedArtifacts(spec);
+            if (expected.isEmpty()) {
+                problems.add(spec.id() + ": 没有任何预期工件，任务不可判定");
+                continue;
+            }
+            for (Map.Entry<String, String> artifact : expected.entrySet()) {
+                Path file = workspace.resolve(artifact.getKey()).normalize();
+                if (!Files.exists(file)) {
+                    problems.add(spec.id() + ": fixture 缺少预期工件 " + artifact.getKey());
+                    continue;
+                }
+                String before = Files.readString(file);
+                if (before.contains(artifact.getValue())) {
+                    problems.add(spec.id() + ": " + artifact.getKey() + " 初始内容已满足期望『"
+                            + artifact.getValue() + "』，属于空题");
+                }
+                // 模拟「模型做对」：追加期望片段（评审只校验包含关系）
+                Files.writeString(file, before + "\n// " + artifact.getValue() + "\n");
+            }
+            List<String> stillMissing = LongSessionLiveRunner.collectMissingArtifacts(spec, workspace);
+            if (!stillMissing.isEmpty()) {
+                problems.add(spec.id() + ": 满分作答后仍判缺失 " + stillMissing);
+            }
+        }
+        assertTrue(problems.isEmpty(), () -> "数据集体检未通过：\n  - " + String.join("\n  - ", problems));
     }
 
     // —— helper ——
