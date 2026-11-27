@@ -119,10 +119,19 @@ class RunTermination {
                 "本轮执行已结束，无需文件验证。", false);
     }
 
+    /**
+     * 计划里是否还有「没完成」的步骤。
+     *
+     * <p>{@code aborted} 必须算未完成：模型可以通过 update_plan 主动把某步标成 aborted，
+     * 收口时 pending/in_progress 也会被降级成 aborted。若这里只认 pending/in_progress，
+     * 模型放弃某步后仍会以 COMPLETED 收口——实测 L1 r05：verify 步被标 aborted，
+     * 计划完成率 0.8，运行却报 COMPLETED:VERIFY_PASSED。
+     */
     boolean hasUnfinishedPlan() {
         WorkspaceContext ctx = WorkspaceContext.get();
         return ctx != null && ctx.plan().stream()
-                .anyMatch(s -> "pending".equals(s.status()) || "in_progress".equals(s.status()));
+                .anyMatch(s -> "pending".equals(s.status()) || "in_progress".equals(s.status())
+                        || "aborted".equals(s.status()));
     }
 
     /**

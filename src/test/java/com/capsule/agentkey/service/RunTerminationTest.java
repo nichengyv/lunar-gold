@@ -66,6 +66,19 @@ class RunTerminationTest {
     }
 
     @Test
+    void 被标记aborted的步骤不得当作已完成收口() {
+        // 实测 L1 r05：verify 步被标 aborted，计划 4/5，运行却报 COMPLETED:VERIFY_PASSED
+        WorkspaceContext.get().setPlan(List.of(
+                new PlanStep("定位", "completed", "locate", null),
+                new PlanStep("验证", "aborted", "verify", null)));
+
+        var completion = termination.candidateCompletion(true, false, false);
+
+        assertEquals(CompletionStatus.INCOMPLETE, completion.status());
+        assertEquals("PLAN_INCOMPLETE", completion.reason());
+    }
+
+    @Test
     void 工件缺失时候选完成返回证据缺失() {
         WorkspaceContext.get().setPlan(List.of(
                 contractStep("s1", "completed", "a.txt", "done")));
