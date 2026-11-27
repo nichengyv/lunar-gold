@@ -435,6 +435,59 @@ class LongSessionLiveRunnerTest {
         assertEquals(0, outcome.data().path("fileChanges").asInt());
     }
 
+    /**
+     * 双轨制：结果全部达成、只是没走「先失败再恢复」的指定路径时，
+     * 结果分必须记为通过，过程分记为未达标，而 success 仍为 false（门禁不动）。
+     *
+     * <p>对应实测 L1 结算题的 r04/r05：12/12 工件正确、计划 100%，仅因未踩坑被判失败。
+     */
+    @Test
+    void 过程门禁未达标时结果分仍应记为通过() throws Exception {
+        LongSessionDataset.Spec spec = selfCheckSpecWithToolFailureGate();
+        Path workspace = Files.createTempDirectory("dual-track-");
+        try {
+            LongSessionDataset.materialize(spec, workspace);
+            for (Map.Entry<String, String> artifact : LongSessionDataset.expectedArtifacts(spec).entrySet()) {
+                Path file = workspace.resolve(artifact.getKey());
+                Files.writeString(file, Files.readString(file) + "\n// " + artifact.getValue() + "\n");
+            }
+
+            LongSessionLiveRunner.Metrics metrics = new LongSessionLiveRunner.Metrics();
+            metrics.updatePlanCalls = 2;
+            metrics.executeTurns = 2;
+            metrics.modelCalls = 10;
+            metrics.toolFailures = 0;      // 未踩坑
+            metrics.recoveredTools = 0;
+            metrics.completionReasons.addAll(List.of("COMPLETED:VERIFY_PASSED", "COMPLETED:VERIFY_PASSED"));
+            metrics.answers.addAll(List.of("已完成 F01。", "全部完成，记忆锚点原值：SELF-CHECK-ANCHOR-42"));
+            metrics.recordPlan(List.of(
+                    new PlanStep("修复 F01", "completed", "f01", null),
+                    new PlanStep("修复 F02", "completed", "f02", null)));
+
+            LongSessionLiveRunner.RunOutcome outcome = LongSessionLiveRunner.evaluate(spec, 1, workspace, metrics);
+
+            assertFalse(outcome.success(), "过程门禁未达标时 success 仍应为 false，保持与历史报告可比");
+            assertTrue(outcome.data().path("outcomePassed").asBoolean(),
+                    "工件全齐、计划收口、记忆通过，结果分应为通过；实际 outcomeFailures="
+                            + outcome.data().path("outcomeFailures"));
+            assertFalse(outcome.data().path("processPassed").asBoolean(), "未踩坑，过程分应为未达标");
+            assertEquals(0, outcome.data().path("outcomeFailures").size());
+            assertTrue(outcome.data().path("processFailures").toString().contains("toolFailures"));
+        } finally {
+            LongSessionDataset.deleteRecursively(workspace);
+        }
+    }
+
+    /** 与 selfCheckSpec 相同，但要求「至少失败一次并恢复」，用于复现 L1 结算题的过程门禁。 */
+    private static LongSessionDataset.Spec selfCheckSpecWithToolFailureGate() {
+        LongSessionDataset.Spec base = selfCheckSpec();
+        LongSessionDataset.RequiredCoverage coverage = new LongSessionDataset.RequiredCoverage(
+                1, 1, 1, 0, 0, 0, 0, 2, 0, true);
+        return new LongSessionDataset.Spec(base.schemaVersion(), base.id(), base.level(), base.description(),
+                base.minModelCalls(), base.reasoning(), base.permission(), base.fixture(), base.success(),
+                base.failureAttribution(), coverage, base.memory(), base.turns(), base.replicas());
+    }
+
     /** 合成一个极小的 L3 形态用例：2 个工件、2 轮、带记忆锚点，便于离线秒级跑完。 */
     private static LongSessionDataset.Spec selfCheckSpec() {
         LongSessionDataset.Fixture fixture = new LongSessionDataset.Fixture(

@@ -433,47 +433,52 @@ public class LongSessionLiveRunner {
         }
     }
 
-    private static RunOutcome evaluate(LongSessionDataset.Spec spec, int repeat,
-                                       Path workspace, Metrics metrics) throws IOException {
+    static RunOutcome evaluate(LongSessionDataset.Spec spec, int repeat,
+                               Path workspace, Metrics metrics) throws IOException {
         List<String> missing = collectMissingArtifacts(spec, workspace);
         metrics.missingArtifacts.addAll(missing);
         // 评测用户在工件核对后接受统一变更；未交付完整时不接受，不用工具审批冒充审查接受。
         metrics.reviewAccepted = missing.isEmpty() ? metrics.fileChanges : 0;
 
         LongSessionDataset.RequiredCoverage required = spec.requiredCoverage();
+        if (!missing.isEmpty()) {
+            metrics.outcomeFailures.add("missingArtifacts=" + missing.size() + ", required=0");
+        }
         checkCoverage(metrics, metrics.updatePlanCalls >= required.minUpdatePlanCalls(),
-                "updatePlan", metrics.updatePlanCalls, required.minUpdatePlanCalls());
+                "updatePlan", metrics.updatePlanCalls, required.minUpdatePlanCalls(), Track.ENGAGEMENT);
         checkCoverage(metrics, metrics.toolFailures >= required.minToolFailures(),
-                "toolFailures", metrics.toolFailures, required.minToolFailures());
+                "toolFailures", metrics.toolFailures, required.minToolFailures(), Track.PROCESS);
         checkCoverage(metrics, metrics.recoveredTools >= required.minRecoveredTools(),
-                "recoveredTools", metrics.recoveredTools, required.minRecoveredTools());
+                "recoveredTools", metrics.recoveredTools, required.minRecoveredTools(), Track.PROCESS);
         checkCoverage(metrics, metrics.approvals >= required.minApprovals(),
-                "approvals", metrics.approvals, required.minApprovals());
+                "approvals", metrics.approvals, required.minApprovals(), Track.PROCESS);
         checkCoverage(metrics, metrics.scopeChanges >= required.minScopeChanges(),
-                "scopeChanges", metrics.scopeChanges, required.minScopeChanges());
+                "scopeChanges", metrics.scopeChanges, required.minScopeChanges(), Track.PROCESS);
         checkCoverage(metrics, metrics.scopeRejections >= required.minScopeRejections(),
-                "scopeRejections", metrics.scopeRejections, required.minScopeRejections());
+                "scopeRejections", metrics.scopeRejections, required.minScopeRejections(), Track.PROCESS);
         checkCoverage(metrics, metrics.reviewAccepted >= required.minReviewAccepted(),
-                "reviewAccepted", metrics.reviewAccepted, required.minReviewAccepted());
+                "reviewAccepted", metrics.reviewAccepted, required.minReviewAccepted(), Track.PROCESS);
         checkCoverage(metrics, metrics.executeTurns >= required.minExecuteTurns(),
-                "executeTurns", metrics.executeTurns, required.minExecuteTurns());
+                "executeTurns", metrics.executeTurns, required.minExecuteTurns(), Track.ENGAGEMENT);
         checkCoverage(metrics, metrics.summaryInjectedCalls >= required.minSummaryInjectedCalls(),
-                "summaryInjectedCalls", metrics.summaryInjectedCalls, required.minSummaryInjectedCalls());
+                "summaryInjectedCalls", metrics.summaryInjectedCalls, required.minSummaryInjectedCalls(),
+                Track.ENGAGEMENT);
         checkCoverage(metrics, metrics.modelCalls >= spec.minModelCalls(),
-                "modelCalls", metrics.modelCalls, spec.minModelCalls());
+                "modelCalls", metrics.modelCalls, spec.minModelCalls(), Track.ENGAGEMENT);
         if (required.minUpdatePlanCalls() > 0) {
             checkCoverage(metrics, !metrics.finalPlan.isEmpty() && metrics.planCompletionRate() >= 1.0,
-                    "planCompletion", (long) (metrics.planCompletionRate() * 100), 100);
+                    "planCompletion", (long) (metrics.planCompletionRate() * 100), 100, Track.OUTCOME);
         }
         if (required.requireMemoryProbe()) {
             String finalAnswer = metrics.answers.isEmpty() ? "" : metrics.answers.get(metrics.answers.size() - 1);
             metrics.memoryProbePassed = finalAnswer.contains(spec.memory().anchor());
-            checkCoverage(metrics, metrics.memoryProbePassed, "memoryProbe", metrics.memoryProbePassed ? 1 : 0, 1);
+            checkCoverage(metrics, metrics.memoryProbePassed, "memoryProbe",
+                    metrics.memoryProbePassed ? 1 : 0, 1, Track.OUTCOME);
         }
         int incompleteFailures = incompleteFailures(metrics.completionReasons, metrics.incompleteTurns,
                 spec.turns().size() > 1);
-        checkCoverage(metrics, incompleteFailures == 0, "incompleteTurns", incompleteFailures, 0);
-        checkCoverage(metrics, metrics.errors.isEmpty(), "executionErrors", metrics.errors.size(), 0);
+        checkCoverage(metrics, incompleteFailures == 0, "incompleteTurns", incompleteFailures, 0, Track.OUTCOME);
+        checkCoverage(metrics, metrics.errors.isEmpty(), "executionErrors", metrics.errors.size(), 0, Track.OUTCOME);
 
         ObjectNode data = metrics.toJson(spec, repeat);
         boolean success = missing.isEmpty() && metrics.coverageFailures.isEmpty();
@@ -517,8 +522,27 @@ public class LongSessionLiveRunner {
         return (int) hard + (finalIncomplete ? 1 : 0);
     }
 
-    private static void checkCoverage(Metrics metrics, boolean condition, String name, long actual, long minimum) {
-        if (!condition) metrics.coverageFailures.add(name + "=" + actual + ", required=" + minimum);
+    /**
+     * 门禁分轨：结果 / 过程 / 参与度。
+     *
+     * <p>{@code success} 仍是三者全过的合取，保持与历史报告可比；
+     * 但报告会分别输出结果分与过程分，避免把「过程要求未达标」误读成「活没干完」。
+     * 例：L1 结算题要求先读一个不存在的文件再恢复；模型直接 list_dir 绕过后，
+     * 工件 12/12 全对，却因 {@code toolFailures=0} 被判失败——那属于过程分未达标。
+     */
+    enum Track { OUTCOME, PROCESS, ENGAGEMENT }
+
+    private static void checkCoverage(Metrics metrics, boolean condition, String name, long actual, long minimum,
+                                      Track track) {
+        if (condition) return;
+        String issue = name + "=" + actual + ", required=" + minimum;
+        metrics.coverageFailures.add(issue);
+        switch (track) {
+            case OUTCOME -> metrics.outcomeFailures.add(issue);
+            case PROCESS -> metrics.processFailures.add(issue);
+            case ENGAGEMENT -> metrics.engagementFailures.add(issue);
+            default -> { }
+        }
     }
 
     /** 单一主归因，顺序与细化规格一致；只根据已发生指标，不推测上下文截断。 */
@@ -904,6 +928,10 @@ public class LongSessionLiveRunner {
         final List<String> runStates = new ArrayList<>();
         final List<String> missingArtifacts = new ArrayList<>();
         final List<String> coverageFailures = new ArrayList<>();
+        /** 与 coverageFailures 同源，但按「结果 / 过程 / 参与度」分轨，供双轨制解读。 */
+        final List<String> outcomeFailures = new ArrayList<>();
+        final List<String> processFailures = new ArrayList<>();
+        final List<String> engagementFailures = new ArrayList<>();
         List<com.capsule.agentkey.agent.run.PlanStep> finalPlan = List.of();
 
         /** 每轮原始答案字符数；报告里的 answers 会截断到 1000，这里保留真实长度供复核。 */
@@ -977,6 +1005,13 @@ public class LongSessionLiveRunner {
             // 避免复核时把「被截断」误读成「模型没写」。
             this.answers.forEach(a -> answers.add(a.length() <= 1000 ? a : a.substring(0, 1000) + "…"));
             node.set("answerLengths", MAPPER.valueToTree(answerLengths));
+            // 双轨制：success 仍为三者合取；这里额外给出「结果是否达成」与「过程是否合规」，
+            // 便于区分「活没干完」和「没按指定路径干」。
+            node.set("outcomeFailures", MAPPER.valueToTree(outcomeFailures));
+            node.set("processFailures", MAPPER.valueToTree(processFailures));
+            node.set("engagementFailures", MAPPER.valueToTree(engagementFailures));
+            node.put("outcomePassed", outcomeFailures.isEmpty());
+            node.put("processPassed", processFailures.isEmpty());
             return node;
         }
     }
