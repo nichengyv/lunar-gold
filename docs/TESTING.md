@@ -1,0 +1,210 @@
+# 测试总览
+
+本文说明项目现有测试分几层、每层测什么、各自的意义与边界，以及如何运行。
+最后更新：2026-11-27。
+
+## 0. 一句话
+
+测试分四层，外加一层"测试的测试"：
+
+```
+① 后端单元/集成  →  ② 前端单测  →  ③ 前端 E2E  →  ④ 真实模型长会话评测
+                                                      ↑
+                                        ⑤ 评测自身的测试（meta 层）
+```
+
+前三层回答"代码写得对不对"，第四层回答"智能体干得对不对"，第五层回答"第四层自己可不可信"。
+
+## 1. 分层总表
+
+| 层 | 技术 | 规模 | 单次成本 | 回答什么问题 |
+|---|---|---|---|---|
+| ① 后端单元/集成 | JUnit 5 + Mockito，Maven Surefire | 759 个 `@Test`（131 个测试类） | 数分钟，¥0 | 代码逻辑是否正确 |
+| ② 前端单测 | Vitest | 16 个文件 / 121 个用例 | 数十秒，¥0 | UI 状态机、流式解析是否正确 |
+| ③ 前端 E2E | Playwright | 13 个 spec | 数分钟，¥0 | 真实浏览器里关键链路是否通 |
+| ④ 长会话评测 | LongSessionLiveRunner + 真实模型 | 7 个数据集 / 展开 60 个 case | 单 case 5–58 分钟，¥0.1–1.5 | 智能体行为是否达标 |
+| ⑤ 评测自身 | 同一 JUnit 套件内的 meta 测试 | 5 类断言 | 秒级，¥0 | 第④层的判定是否可信 |
+
+## 2. 各层详解
+
+### ① 后端单元/集成测试
+
+**位置**：`src/test/java/com/capsule/agentkey/`
+
+**覆盖域**（按包）：
+
+| 域 | 代表测试 | 锁住什么 |
+|---|---|---|
+| Agent 运行时 | `RunContextTest`、`RunTerminationTest`、`LoopGuardTest`、`PlanEvidenceServiceTest` | 收口判定、死循环防护、计划证据核对 |
+| 上下文管线 | `ContextPipelineTest`、`ContextCondenserTest`、`HistoryTurnSelectorTest`、`TaskStateProjectorTest` | 历史裁剪、压缩、任务态投影 |
+| ReAct 循环 | `ReActAgentServiceTest`、`ScriptedAgentLoopTest`、`AgentOrchestratorSubtaskResumeTest` | 编排主干、子任务续跑 |
+| 工具 | `UpdatePlanToolTest`（21 个）、`CommandServiceTest`（17 个）、`ApprovalGateTest`、`ToolRegistryTest` | 工具契约、命令白名单、审批门 |
+| 验证/诊断 | `VerifyServiceTest`（18 个）、`JavaSourceVerifierTest`、`JavacDiagnosticsProviderTest` | javac 诊断与验证证据 |
+| 安全与多租户 | `CrossTenantAccessTest`、`ScopeConstraintServiceTest`（13 个）、`ClientTokenAcceptanceTest` | 越权、作用域约束 |
+| 基础设施 | `FlywayV18MigrationAcceptanceTest`、`McpServerRuntimeTest`、`NoRedisDegradationTest` | 迁移、MCP、降级 |
+
+**意义**：这是重构的安全网，也是唯一能在提交前几秒内发现回归的一层。本次修补中
+"aborted 步骤被当成已完成""计划证据服务未注入"等问题都是在这一层用单测固定住的。
+
+**不代表**：真实模型行为。这里全部使用替身（mock/scripted），不发起外部调用。
+
+### ② 前端单元测试（Vitest）
+
+**位置**：`frontend/src/**/*.test.ts`
+
+**覆盖**：SSE 流解析（`api/sse.test.ts`）、流会话与断线恢复（`streamSession`、`runRecovery`）、
+聊天 store、消息渲染与 Markdown 分段、审批卡、提问卡、虚拟滚动、主题。
+
+**意义**：前端最容易出错的不是布局，而是流式状态机（乱序、重连、重复块），
+这一层能把这些边界穷举掉，且不需要起浏览器。
+
+### ③ 前端 E2E（Playwright）
+
+**位置**：`frontend/e2e/`
+
+**13 个 spec**：`approval`、`chat-stream`、`reconnect`、`stop`、`task-state-banner`、
+`changeset-delivery`、`diagnostics`、`desktop-sse`、`accessibility`、`responsive`、
+`math-render`、`perf-long-session`、`long-task-progress`。
+
+**意义**：验证真实浏览器下的关键用户链路——审批、流式输出、断线重连、停止、任务态横幅。
+
+**现状**：需要本机安装 Playwright chromium（`npx playwright install chromium`）。
+截至本次更新，chromium 已安装，但完整套件尚未跑通确认，属于待办项。
+
+### ④ 真实模型长会话评测
+
+**入口**：`src/test/java/com/capsule/agentkey/eval/longsession/LongSessionLiveRunner.java`
+**数据集**：`eval/long-session-datasets/*.json`（7 个数据集）
+**报告**：`eval/runtime-reports/long-session-*.json`
+
+**做什么**：用真实模型（默认 deepseek-flash）端到端跑多轮长会话，每轮处理后一批文件，
+评测器核对最终落盘的工件与运行指标。
+
+**三层数据集**：
+
+| 层级 | 数据集 | 轮次 | 考察点 |
+|---|---|---|---|
+| L1 | `l1-single-module-refactor`、`repo-l1-billing-rounding` | 1 | 单轮基本执行力 |
+| L2 | `l2-cross-file-scope-review`、`repo-l2-reporting-scope` | 3 | 跨文件一致性 + 作用域约束 |
+| L3 | `l3-30turn-goal-keeping` | 30 / 150 文件 | 长会话目标保持 |
+| L3 | `l3-cumulative-history-memory` | 12 / 60 文件 | 历史压缩后的记忆保持 |
+| L3 | `repo-l3-payment-adapters` | 12 / 60 文件 | 多模块仓库改动 |
+
+> 每个数据集展开为多个副本（`#r01`…`#r10`），**副本之间内容完全相同**。
+> 因此副本测的是模型随机性（方差），不是能力广度。要测广度必须换数据集，不是加副本。
+
+**核心指标**：
+
+| 指标 | 含义 |
+|---|---|
+| `missingArtifacts` | 应改的文件中，缺失或内容不含期望片段的数量；**唯一硬门禁** |
+| `fileChanges` | 实际发生改动的文件数 |
+| `planCompletionRate` | 末轮收口时计划的完成比例 |
+| `incompleteTurns` | 以 `INCOMPLETE:*` 结束的轮次数（`PLAN_INCOMPLETE` 在跨轮计划中豁免）|
+| `memoryProbePassed` | 末轮回答是否复述了首轮给出的记忆锚点 |
+| `checkpointSummaries` / `summaryInjectedCalls` | 检查点摘要生成次数 / 被注入次数 |
+| `toolFailures` / `recoveredTools` | 工具失败次数 / 其中自行恢复次数 |
+| `repeatedCalls` | 相同工具+参数的重复调用次数 |
+| `noProgress` / `maxRounds` | 空转轮次 / 撞到轮次上限 |
+| `modelCalls` / `totalTokens` / `wallMs` | 调用数 / token / 墙钟，用于成本与效率 |
+| `failureAttribution` | 失败归因（见下） |
+
+**归因顺序**（2026-11-27 调整）：上下文错误 → 执行错误 → 空转 → 轮次上限 →
+**工件缺失/重复** → **计划未收口** → 记忆探针 → 审批/作用域 → 工具恢复 → 兜底。
+
+> 工件与计划排在前、记忆排在后，是因为记忆探针只看末轮文本，最容易掩盖真根因。
+
+**门禁**：每层需 ≥10 个 case 才输出统计结论；不足则报告标注"样本不足，仅作诊断"。
+
+### ⑤ 评测自身的测试（meta 层）
+
+这一层是本轮新增的。起因是同一个坑踩了三次：**评测装配与产品不一致**，
+每次都要花 50 分钟真模型跑才发现。现在把"评测自己别出错"变成秒级单测。
+
+| 测试 | 位置 | 防住什么 |
+|---|---|---|
+| 装配护栏 | `LongSessionLiveRunnerTest.评测装配必须与产品一致` | 命令未启用、白名单缺 `javac`/`mvn`、`run_command`/`update_plan` 未注册、计划证据服务退化为 `withoutWorkspace()`、agent 与工具用了不同实例 |
+| 评审口径 | `LongSessionLiveRunnerTest.漏改工件优先归因步骤遗漏…` 等 4 条 | 归因顺序被记忆探针掩盖、计划完成率被中间轮残留污染、重复调用误判 |
+| 金标准体检 | `LongSessionDatasetTest.每个数据集在满分作答下都必须能判通过` | 预期工件缺失、初始内容已满足期望（空题）、占位符未渲染 |
+| 假模型端到端 | `LongSessionLiveRunnerTest.脚本模型完整交付时评审必须判通过` | 模型做对了事却判失败（评审自身故障）|
+
+**假模型端到端的价值**：`runOneWithClient(AgentClient, ...)` 允许注入脚本桩，
+离线跑完整 ReAct + 评审链路。若"满分考生"被判失败，说明是评测的错，而非模型的错。
+这条测试第一次运行就抓到了脚本违规（`update_plan` 首次提交不得直接 `completed`），
+证明它确实在校验，不是空跑。
+
+## 3. 长会话评测的能力边界
+
+| 能测 | 不能测 |
+|---|---|
+| 有没有漏改文件 | 改得对不对（只做字符串包含匹配）|
+| 计划有没有收口 | 计划本身合不合理 |
+| 跨轮关键信息有没有丢 | 模型是"理解"还是"背诵" |
+| 工具失败后能否自恢复 | 工具返回内容是否正确 |
+| 有没有越界改文件/绕过审批 | 审批策略是否合理 |
+| 单轮耗时、token、调用数 | 并发吞吐、多用户 |
+| 失败卡在哪一环 | 代码风格、可维护性、安全性审计 |
+
+**一句话**：它是一台"智能体行为回归仪"，不是代码质量评分器。
+
+## 4. 当前验证状态（2026-11-27）
+
+| 层级 / 数据集 | 状态 | 关键结果 |
+|---|---|---|
+| 后端全量单测 | ✅ | `mvn test` 全绿 |
+| 前端 Vitest | ✅ | 121 用例通过 |
+| 前端 E2E | ⏸ | chromium 已装，完整套件待跑通 |
+| L1 真实模型 | ⏸ | 未跑 |
+| L2 真实模型 | ⏸ | 未跑 |
+| L3 `l3-30turn-goal-keeping#r01` | ✅ | 150/150 工件，计划 100%，记忆探针通过，57.5 分钟 / 491 万 token |
+| L3 `l3-cumulative-history-memory#r01` | ✅ | 60/60 工件，12 轮全 `COMPLETED:VERIFY_PASSED`，19.6 分钟 / 109 万 token |
+| L3 `repo-l3-payment-adapters#r01` | ✅ | 60/60 工件，12 轮全 `COMPLETED:VERIFY_PASSED`，22.7 分钟 / 169 万 token，0 工具失败 |
+
+**注意**：每个数据集只有 r01 一个有效样本，**不构成统计结论**，只能算链路验证。
+截至本次更新，三种 L3 任务类型（30 轮目标保持 / 12 轮累积记忆 / 12 轮多模块仓库）各通过一次，
+合计交付 270 个工件、累计消耗约 770 万 token。
+
+## 5. 如何运行
+
+```powershell
+# 后端全量单测
+mvn test
+
+# 只跑评测相关的离线测试（秒级，0 成本）
+mvn '-Dtest=LongSessionLiveRunnerTest+LongSessionDatasetTest' test
+
+# 前端单测
+cd frontend; npm test
+
+# 前端 E2E（需先安装浏览器）
+cd frontend; npx playwright install chromium; npx playwright test
+
+# 真实模型长会话评测（会产生费用）
+. .\.secrets\live-eval.ps1
+$env:P7_02_LEVELS="L3"
+$env:P7_02_DATASET_IDS="l3-cumulative-history-memory"   # 按数据集选跑，逗号分隔
+$env:P7_02_MAX_CASES="1"
+$env:P7_02_REPEATS="1"
+$env:P7_02_MAX_SECONDS_PER_TURN="600"
+mvn '-Dtest=LongSessionLiveRunner' test
+```
+
+**环境变量**：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `P7_02_LEVELS` | `L1` | 逗号分隔，可选 `L1,L2,L3` |
+| `P7_02_DATASET_IDS` | 空 | 逗号分隔的数据集 baseId；空表示不筛选 |
+| `P7_02_MAX_CASES` | `0` | 每层最多跑几个；`0` 表示不限 |
+| `P7_02_REPEATS` | `1` | 重复轮数（同一 case 跑几次）|
+| `P7_02_MAX_SECONDS_PER_TURN` | `300` | 单轮墙钟上限；框架本身默认不限时 |
+| `P7_02_PLAN_INJECTION` / `P7_02_CONDENSE` | `off` | 消融开关 |
+
+## 6. 已知限制与易误读点
+
+1. **"通过"不等于"写得好"**：判定只核对文件是否含期望片段，不评代码质量。
+2. **副本不是样本**：`#r01`～`#r10` 是同一道题，跑 10 次只测抖动。
+3. **`minModelCalls` 是反向激励**：模型更高效（调用更少）反而可能不达标；这是预注册门槛，改动会破坏与历史报告的可比性。
+4. **余额不足会记成 `MODEL_OR_PROVIDER`**：402 目前与模型错误同一归因，读报告时需先看 `errors` 内容。
+5. **单轮预算由评测给定**：框架默认不限时；300/600 是评测侧的成本护栏。
+6. **日志中文会乱码**：JVM 控制台编码导致 `.log` 中中文变成 `????`，排查请 grep ASCII 关键字（如 `task-state`、`missingArtifacts`）。
