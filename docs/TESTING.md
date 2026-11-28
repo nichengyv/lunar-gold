@@ -85,7 +85,8 @@
 | 层级 | 数据集 | 轮次 | 考察点 |
 |---|---|---|---|
 | L1 | `l1-single-module-refactor` | 1 | 单模块确定性重构 + 过期路径失败恢复 |
-| L1 | `repo-l1-billing-rounding`（v1 对照 / v2 预置编译错误） | 1 | 多文件统一改动 + 舍入修复；v2 强制先踩坑再恢复 |
+| L1 | `repo-l1-billing-rounding-v2` | 1 | 多文件统一改动 + 舍入修复；**预置编译错误，强制先踩坑再恢复**（常规跑）|
+| L1 | `repo-l1-billing-rounding` | 1 | 与 v2 同题但不预置错误；**仅作历史对照，不进常规刷新** |
 | L1 | `repo-l1-compile-fix` | 1 | 编译错误修复 + 验证失败自恢复（错误恢复探针）|
 | L2 | `l2-cross-file-scope-review`、`repo-l2-reporting-scope` | 3 | 跨文件一致性 + 作用域约束 |
 | L3 | `l3-30turn-goal-keeping` | 30 / 150 文件 | 长会话目标保持 |
@@ -94,6 +95,8 @@
 
 > 每个数据集展开为多个副本（`#r01`…`#r10`），**副本之间内容完全相同**。
 > 因此副本测的是模型随机性（方差），不是能力广度。要测广度必须换数据集，不是加副本。
+>
+> `repo-l1-billing-rounding`（v1）只用于和历史报告对照；常规刷新只跑 v2，两者不要混在一起统计。
 
 **核心指标**：
 
@@ -170,15 +173,26 @@
 
 ### 4.1 当前在跑：L1
 
+> 下表「11-28 批量」三行均跑在**同一版代码 `05d8030`**（含 `ed017aa` 验证软上限不再杀 run、
+> `493d95d` 评测器崩溃口径修复、`86a516e` aborted 语义），模型 `deepseek-flash`，单轮上限 600s，
+> 各 5 例。可直接横向对比，不混代码版本。
+
 | 项 | 状态 | 关键结果 |
 |---|---|---|
 | 后端全量单测 | ✅ | `mvn test` 全绿 |
 | 前端 Vitest | ✅ | 121 用例通过 |
 | 前端 E2E | ⏸ | chromium 已装，完整套件仍未跑通 |
-| L1 `l1-single-module-refactor` r01–r05 | ✅ 5/5（11-27 18:30） | 13/13 工件，计划 100%，约 3 分钟/例 |
-| L1 `repo-l1-billing-rounding` r01–r05 | ⚠️ 2~3/5（三批分别 2 / 3 / 2） | 工件均 12/12、计划 100%；失败全部来自 process 门禁 `minToolFailures=0`——模型跳过「先读不存在文件」直接 `list_dir`，结果分通过、过程分未达标 |
-| L1 `repo-l1-compile-fix` r01–r03 | ✅ 3/3（`ed017aa` 修复后，11-27 22:59） | **修复前** 5/5 全部 `INCOMPLETE:VERIFY_RETRY_EXHAUSTED`、工件未修完（被验证软上限杀死，假失败）；**修复后** 3/3 全部 `COMPLETED:VERIFY_PASSED`，10/10 工件修完，`toolFailures` 1–2 且均 `recovered`，约 9.7 分钟/例 / 24.7 万 token |
+| **L1 `repo-l1-compile-fix` r01–r05（11-28 批量）** | ✅ 5/5 | 全部 `COMPLETED:VERIFY_PASSED`，10/10 工件；`toolFailures` 1–3、`recovered` 1–2；中位数 3.4 min/例 / 22.3 万 token。对照修复前 5/5 全部 `INCOMPLETE:VERIFY_RETRY_EXHAUSTED`（`221358`），`ed017aa` 修复在 n=5 下复现成立 |
+| **L1 `repo-l1-billing-rounding-v2` r01–r05（11-28 批量）** | ⚠️ 4/5 | 5/5 工件全对（`outcomePassed` 全 true）；唯一失败 r02 是 process 门禁 `minToolFailures=0`——模型绕过「先读不存在文件」直接定位，与 v1 对照组同一已知机制，非产品 bug。中位数 4.5 min/例 / 28.2 万 token |
+| **L1 `l1-single-module-refactor` r01–r05（11-28 批量）** | ⚠️ 3/5 | 13/13 工件在 5/5 都修完；2 例失败：r01 同 v1/v2 的 `minToolFailures=0` 绕过；r05 是模型给 `fix-catalog` 步骤写了错误验收断言（要求 Catalog 含 `"Policy01"` 文本，TASK 只要求改常量），计划工具不允许改已提交契约 → `planCompletion=80%` / `INCOMPLETE:PLAN_INCOMPLETE`。属模型行为 × 计划不可变约束，非产品 bug。中位数 4.3 min/例 / 24.3 万 token |
+| **L1 三集合计（11-28，同代码）** | 12/15（80%） | 工件正确 14/15（93%，仅 r05 因计划断言挂 `outcome`）；process 失败 2/15 全为已知 `minToolFailures=0` 绕过；**15/15 `noProgress=0`、`maxRounds=0`，无空转**，未见 `ed017aa` 移除终止路径导致的成本/轮次回归 |
 | L2 | ⏸ | 从未用真实模型跑过 |
+
+**更早的单跑（代码版本不一，仅作历史对照，不与 11-28 批量混统计）**：
+
+- `l1-single-module-refactor` r01–r05（11-27 18:30，`ed017aa` 之前）：5/5，13/13 工件、计划 100%，约 3 min/例。
+- `repo-l1-compile-fix` r01–r03（11-27 22:59，`ed017aa` 之后首个复验）：3/3，10/10 工件，约 9.7 min/例 / 24.7 万 token。
+- `repo-l1-billing-rounding`（v1）三批（`ed017aa` 之前）：分别 2 / 3 / 2 例通过；**对照组，常规不跑**；工件均 12/12、计划 100%，失败全部来自 process 门禁 `minToolFailures=0`——模型跳过「先读不存在文件」直接 `list_dir`，结果分通过、过程分未达标。
 
 ### 4.2 历史记录：L3（`ed017aa` 之前，未在当前代码复验）
 
@@ -191,9 +205,10 @@
 **注意**：
 
 1. 每层样本量都远小于统计门禁要求的 10，一律只作链路验证，**不构成统计结论**。
-2. `ed017aa` 移除了 `VERIFY_RETRY_EXHAUSTED` 终止路径，属**全局行为改动**。此后只复验过
-   `repo-l1-compile-fix` 一个数据集，其余基线均在其之前；不能排除该改动在其他任务上
-   引入空转或成本回归。
+2. `ed017aa` 移除了 `VERIFY_RETRY_EXHAUSTED` 终止路径，属**全局行为改动**。11-28 已在
+   `repo-l1-compile-fix`、`repo-l1-billing-rounding-v2`、`l1-single-module-refactor`
+   三个数据集（共 15 case）复验：全部 `noProgress=0` / `maxRounds=0`，无空转或成本膨胀迹象；
+   L3 仍未在当前代码复验。
 
 ## 5. 如何运行
 
