@@ -31,7 +31,7 @@ public class WorkspaceFileService {
     @Value("${workspace.max-search-results:50}")
     private int maxSearchResults;
 
-    @Value("${workspace.max-list-depth:3}")
+    @Value("${workspace.max-list-depth:8}")
     private int maxListDepth;
 
     /** 允许 Agent 读取的文本扩展名；二进制文件直接拒绝，避免乱码和上下文污染 */
@@ -367,6 +367,9 @@ public class WorkspaceFileService {
             while (it.hasNext() && hits.size() < maxSearchResults) {
                 Path p = it.next();
                 if (Files.isDirectory(p)) continue;
+                // 与 @ 引用选择器口径一致：依赖/构建产物目录里的内容不算「工作区源码」，
+                // 而且放开遍历深度后不跳过会把 node_modules 之类的噪音全搜出来
+                if (isUnderSkippedDir(root, p)) continue;
                 if (matcher != null && !matcher.matches(p.getFileName())) continue;
                 try {
                     // grep 会跟随文件软链接读取内容，必须在打开文件前做 realpath 边界校验。
@@ -394,6 +397,11 @@ public class WorkspaceFileService {
             throw new BusinessException("搜索失败：" + e.getMessage());
         }
         return hits;
+    }
+
+    /** 单次遍历的目录深度上限；调用方据此解释「没有结果」，避免把深度截断误读成「不存在」 */
+    public int listDepthLimit() {
+        return maxListDepth;
     }
 
     /** 简单判断是否为文本文件（按扩展名 + 前 512 字节是否含 NUL） */

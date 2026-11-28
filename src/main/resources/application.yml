@@ -310,8 +310,10 @@ workspace:
   max-write-bytes: ${WORKSPACE_MAX_WRITE_BYTES:524288}
   # 搜索结果最大返回条数，避免 grep 整库把上下文撑爆。
   max-search-results: ${WORKSPACE_MAX_SEARCH_RESULTS:50}
-  # Agent 单次操作目录的最大深度（list_dir 递归时防止扫全盘）
-  max-list-depth: ${WORKSPACE_MAX_LIST_DEPTH:3}
+  # Agent 单次遍历目录的最大深度（防扫全盘）。默认 8：Java/Maven 常见的
+  # src/main/java/com/<org>/<module>/<pkg>/X.java 已是 7 层，3 层会让 search_files
+  # 对深层源码静默漏检（L2 评测实测：搜明确存在的内容也返回「没有找到」）。
+  max-list-depth: ${WORKSPACE_MAX_LIST_DEPTH:8}
   # 终端命令执行（run_command）的沙箱参数
   command:
     # 总开关：部署到不受信任环境时置 false，Agent 只能读写文件、不能执行命令

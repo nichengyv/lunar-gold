@@ -821,7 +821,7 @@ public class LongSessionLiveRunner {
         ReflectionTestUtils.setField(service, "maxReadBytes", 102400);
         ReflectionTestUtils.setField(service, "maxWriteBytes", 524288);
         ReflectionTestUtils.setField(service, "maxSearchResults", 50);
-        ReflectionTestUtils.setField(service, "maxListDepth", 4);
+        ReflectionTestUtils.setField(service, "maxListDepth", 8);
         return service;
     }
 

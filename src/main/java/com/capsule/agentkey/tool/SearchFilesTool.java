@@ -76,7 +76,9 @@ public class SearchFilesTool implements BaseTool {
             List<WorkspaceFileService.SearchHit> hits =
                     workspaceFileService.searchInFiles(p.getWorkspacePath(), pattern, glob);
             if (hits.isEmpty()) {
-                return ToolResult.ok("没有找到包含 '" + pattern + "' 的内容");
+                return ToolResult.ok("没有找到包含 '" + pattern + "' 的内容"
+                        + "（最多遍历 " + workspaceFileService.listDepthLimit() + " 层目录，"
+                        + "更深路径不会被检索；可用 read_file 直接确认）");
             }
             StringBuilder sb = new StringBuilder();
             sb.append("找到 ").append(hits.size()).append(" 处匹配：\n");
