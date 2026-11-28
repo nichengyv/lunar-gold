@@ -392,11 +392,15 @@ public class LongSessionLiveRunner {
         } catch (Exception e) {
             metrics.wallMs = (System.nanoTime() - started) / 1_000_000;
             metrics.errors.add(String.valueOf(e.getMessage()));
+            // 崩溃路径跳过了 evaluate()，但 errors 门禁口径必须与正常路径一致：
+            // 出错即结果分不通过，并在 outcome/coverage 失败明细里留痕，
+            // 否则会出现「success=false 但 outcomePassed=true」的自相矛盾。
+            checkCoverage(metrics, metrics.errors.isEmpty(), "executionErrors", metrics.errors.size(), 0, Track.OUTCOME);
             ObjectNode data = metrics.toJson(spec, repeat);
             data.put("success", false);
             data.put("failureAttribution", attribution(spec, data));
-            data.putArray("missingArtifacts");
-            data.putArray("coverageFailures");
+            // missingArtifacts / coverageFailures 已由 toJson 从 metrics 序列化，
+            // 不再用空数组覆盖——否则会抹掉上面写入的 executionErrors 明细。
             return new RunOutcome(data, false, data.path("failureAttribution").asText());
         } finally {
             if (workspace != null) {
@@ -1032,7 +1036,9 @@ public class LongSessionLiveRunner {
             node.set("outcomeFailures", MAPPER.valueToTree(outcomeFailures));
             node.set("processFailures", MAPPER.valueToTree(processFailures));
             node.set("engagementFailures", MAPPER.valueToTree(engagementFailures));
-            node.put("outcomePassed", outcomeFailures.isEmpty());
+            // 单一事实源：errors 非空即结果分不通过。正常路径下 errors 已被 checkCoverage
+            // 写入 outcomeFailures，这里是兜底——崩溃路径等跳过 evaluate() 的场景也不会误判通过。
+            node.put("outcomePassed", outcomeFailures.isEmpty() && errors.isEmpty());
             node.put("processPassed", processFailures.isEmpty());
             return node;
         }

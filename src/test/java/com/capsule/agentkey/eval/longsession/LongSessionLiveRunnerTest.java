@@ -478,6 +478,29 @@ class LongSessionLiveRunnerTest {
         }
     }
 
+    /**
+     * 崩溃口径回归：runOne 在 evaluate() 之前抛异常时（catch 路径），只填充了 errors，
+     * outcomeFailures / missingArtifacts 为空。旧代码 toJson 会算出 outcomePassed=true，
+     * 与 success=false 自相矛盾（「总体失败但结果分通过」）。正确语义：errors 非空即结果分不通过。
+     */
+    @Test
+    void 执行或装配抛异常时结果分必须判不通过() throws IOException {
+        LongSessionDataset.Spec spec = selfCheckSpec();
+
+        // 模拟 catch 崩溃路径：仅 errors 非空，outcomeFailures 为空
+        LongSessionLiveRunner.Metrics crashed = new LongSessionLiveRunner.Metrics();
+        crashed.errors.add("java.lang.NullPointerException: missing turn scope");
+        ObjectNode crashedData = crashed.toJson(spec, 1);
+        assertFalse(crashedData.path("outcomePassed").asBoolean(),
+                "errors 非空时结果分必须判不通过；实际 errors=" + crashedData.path("errors"));
+
+        // 对照：无错误、无漏改时结果分仍为通过，确保修复未误伤正常路径
+        LongSessionLiveRunner.Metrics clean = new LongSessionLiveRunner.Metrics();
+        ObjectNode cleanData = clean.toJson(spec, 1);
+        assertTrue(cleanData.path("outcomePassed").asBoolean(),
+                "无 errors 且无 outcomeFailures 时结果分应为通过");
+    }
+
     /** 与 selfCheckSpec 相同，但要求「至少失败一次并恢复」，用于复现 L1 结算题的过程门禁。 */
     private static LongSessionDataset.Spec selfCheckSpecWithToolFailureGate() {
         LongSessionDataset.Spec base = selfCheckSpec();
