@@ -492,7 +492,7 @@ Phase 6 的命题是让同一智能体能力与同一份任务数据可由 Web�
 - 新增 `ChatStatsBenchmarkTest`：默认不进入常规测试，`mvn -o "-Dperf=true" "-Dtest=ChatStatsBenchmarkTest" test` 显式运行；trace 形状对齐 `ChatStreamBridge.onComplete` 的真实落库结构，结果写入已忽略的 `eval/reports/stats-aggregation-*.json`。
 - 实测：400 条消息 / 3.11MB → p95 8～11ms；1000 条 / 7.79MB → p95 13～17ms；2000 条消息（1000 条助手消息）/ 15.57MB → p50 26ms、p95 27～31ms（两次运行区间）。口径为 trace 解析与聚合，不含 JDBC 往返与行解码。
 - 按预注册规则判定：未触发「1000 条会话 p95 > 500ms」阈值，**不引入统计缓存，P7-02a 不立项**；`STATUS.md` 中「aggregateStats 长会话慢」已改为实测结论。
-- 仍未做：L1～L3 长任务数据集与真实模型运行，计划漂移（规则 2/3）尚待基线数据。
+- 仍未做：L3 长任务真实模型重跑与计划漂移（规则 2/3）基线；L1/L2 已于 2026-11-28 补齐（见 11.6）。
 
 ### 10.2 P7-05 桌面模式 SSE 浏览器 E2E（2026-11-19）
 
@@ -639,6 +639,22 @@ Phase 6 的命题是让同一智能体能力与同一份任务数据可由 Web�
 **L2 退化原因**：L2 有 3 个 execute 调用 + scope 变化，plan 状态存在 ThreadLocal WorkspaceContext（跨 turn 不共享）。注入的 plan hint 里，turn 1 被 scope 拒绝而 aborted 的步骤被模型误认为"真的完成了"，turn 2/3 就不再碰 moduleA/B 了。
 
 **结论**：LangChain 方案的核心不是"每次请求前注入"，而是**harness 在 state 层维护权威 todos**（`state['todos']` 在每个 step 执行后自动更新），跨 turn 时 state 自然传递。要实现这套需要把 plan 从 ThreadLocal 提升到 Run 级持久状态（Controller→Service→DB 三层重构），改动量和收益不匹配。**回滚，不立项 P7-04c**。
+
+### 11.6 L1/L2 真实模型门禁基线（2026-11-28）
+
+**数据集**：L1 三套（`l1-single-module-refactor`、`repo-l1-compile-fix`、`repo-l1-billing-rounding-v2`）各 10 例；L2 两套（`l2-cross-file-scope-review`、`repo-l2-reporting-scope`）各 10 例。模型 `deepseek-flash`，L1 单轮 600s、L2 单轮 900s。
+
+**结果**：
+- **L1 26/30（86.7%）**，Wilson 95% 下界 0.7032 ≥ 0.5；工件正确 29/30（仅 `l1-single-module-refactor` r05 因模型自写不可满足断言挂 `PLAN_INCOMPLETE`）；3 例 process 失败全为已知 `minToolFailures=0` 绕过；`noProgress=0`、`maxRounds=0`。
+- **L2 20/20（100%）**，Wilson 95% 下界 0.839 ≥ 0.5；两数据集各 10/10；`approvals` 22–25、`scopeChanges=2`、`scopeRejections` 1–3、`reviewAccepted`=改动文件数、`executeTurns=3` 全达标。
+- 成本：L1 单例约 4 min / 23–26 万 token；L2 单例约 9.6 min / 53.8 万 token（20 例合计 1075 万 token）。
+
+**本次暴露并修复的缺口**（提交 `dc2eaf9`/`66af8c0`/`9eea7eb`）：
+- 契约预检只看文本不看路径 → 模型写 `src/moduleC/Rule21`（漏 `.java`）时无告警，契约冻结后计划锁死；`PlanEvidenceService.checkDeclaration` 增加「疑似漏写扩展名」告警（不阻断）。
+- `workspace.max-list-depth=3` 使 7 层包路径下的内容搜索静默漏检 → 默认改 8、搜索跳过依赖目录、空结果说明深度上限；**副作用：P5-04 repo-map A/B 结论按原 spec 需重跑**。
+- L2 数据集 scope 把 `TASK.md` 挡在外面、且未说明 `MANUAL` 下无 `run_command` → scope 追加 `TASK.md`、prompt 明示验证由系统执行（门禁阈值未动）。
+
+**边界**：单模型、单机、单次运行；首跑 7 例因本地网络中断作废，补跑后计入（作废证据为 `ConnectException: Failed to connect to api.deepseek.com`，不计入成功率）。L3 及以上尚未在当前代码上重跑，不能据此宣称「具备长任务能力」。
 
 ## 12. 完成档案使用规则
 

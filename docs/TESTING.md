@@ -168,10 +168,10 @@
 
 ## 4. 当前验证状态（2026-11-28）
 
-> **L1 是当前正在推进的验证线**；L2 未跑；L3 的数字来自 `ed017aa`（11-27 22:29）之前的代码，
+> **L1（n=30）与 L2（n=20）均已完成并达预注册门禁**；L3 的数字来自 `ed017aa`（11-27 22:29）之前的代码，
 > 不能代表当前代码，单独列在 4.2。
 
-### 4.1 当前在跑：L1
+### 4.1 已跑层级：L1（n=30）与 L2（n=20）
 
 > 30 例全部跑在**同一版产品代码**上：`05d8030`（r01–r05）与 `8f76d3e`（r06–r10）之间只差
 > 离线测试与文档，运行时无差异，故可合并统计。模型 `deepseek-flash`，单轮上限 600s，
@@ -179,14 +179,16 @@
 
 | 项 | 状态 | 关键结果 |
 |---|---|---|
-| 后端全量单测 | ✅ | 122 个测试类 / 778 个测试实例（实跑 760，18 个 `@Disabled`），全绿 |
+| 后端全量单测 | ✅ | 122 个测试类 / 765 个测试实例（实跑 747，18 个 `@Disabled`），全绿（2026-11-28 `mvn clean test`） |
 | 前端 Vitest | ✅ | 121 用例通过 |
 | 前端 E2E | ⏸ | chromium 已装，完整套件仍未跑通 |
 | **L1 `repo-l1-compile-fix` r01–r10** | ✅ 10/10 | 全部 `COMPLETED:VERIFY_PASSED`，10/10 工件；`toolFailures` 1–3、`recovered` 1–2；中位数 3.4 min/例 / 22.8 万 token。对照 `ed017aa` 修复前 5/5 全部 `INCOMPLETE:VERIFY_RETRY_EXHAUSTED`（`221358`），修复在 n=10 下成立 |
 | **L1 `repo-l1-billing-rounding-v2` r01–r10** | ⚠️ 8/10 | 10/10 工件全对（`outcomePassed` 全 true）；2 例（r02、r09）挂 process 门禁 `minToolFailures=0`——模型绕过「先读不存在文件」直接定位，与 v1 对照组同一已知机制，非产品 bug。中位数 4.6 min/例 / 26.3 万 token。**注意 r01 是 `UNVERIFIED:VERIFY_UNAVAILABLE`**：该例模型在工作区根目录写了 `cleanup_tmp.py`（Python），裸源码验证因「工作区混有非 Java 源码」判 `UNAVAILABLE`（`VerifyService.verifyJavaSources`，且该早退路径不打 status 日志）；随后模型用 `run_command`（`java Cleanup ...`）删除临时文件，但 shell 副作用不计入变更版本，收尾补验证未触发，留下过期 UNAVAILABLE。工件 13/13 仍全对，故 success=true，但这一例的「已验证」不成立。该缺口已按 A 方案修复（收尾无条件重验，见 §6 第 10 条），修复后尚未用真实模型复验 |
 | **L1 `l1-single-module-refactor` r01–r10** | ⚠️ 8/10 | 10/10 工件在 9 例修完；2 例失败：r01 是 `minToolFailures=0` 绕过；r05 是模型给 `fix-catalog` 步骤写了错误验收断言（要求 Catalog 含 `"Policy01"` 文本，TASK 只要求改常量），计划工具不允许改已提交契约 → `planCompletion=80%` / `INCOMPLETE:PLAN_INCOMPLETE` / `outcomePassed=false`。属模型行为 × 计划不可变约束，非产品 bug。中位数 4.3 min/例 / 23.5 万 token |
 | **L1 三集合计 30 例** | **26/30（86.7%）** | 工件正确 29/30（97%，仅 single r05 因计划断言挂 `outcome`）；process 失败 3/30 全为已知 `minToolFailures=0` 绕过；**30/30 `noProgress=0`、`maxRounds=0`，无 `VERIFY_RETRY_EXHAUSTED`**，无空转/成本膨胀。按同一 Wilson 公式（z=1.96）合并 6 份分片报告：成功率 86.7%，**95% 下界 0.7032 ≥ 0.5，达到 L1 预注册统计门禁** |
-| L2 | 🟡 | 11-28 起冒烟 3 轮（每轮 2 例，`#r01`）：前两轮 1/2、0/2，暴露数据集与产品各一处缺口；修复后 **2/2 通过**（6 门过程门禁全达标）。**全量 20 例尚未跑**，不能出统计结论 |
+| **L2 `l2-cross-file-scope-review` r01–r10** | ✅ 10/10 | 全部 `COMPLETED:VERIFY_PASSED`×3 轮；`approvals` 25、`scopeChanges` 2、`scopeRejections` 1–2、`reviewAccepted` 25、计划 100%；约 10.2 min/例、48.8 万 token。跨 scope 三轮（moduleA→moduleB→src）与越界读拦截均生效 |
+| **L2 `repo-l2-reporting-scope` r01–r10** | ✅ 10/10 | 同上，`approvals` 22、`reviewAccepted` 22、`scopeRejections` 1–3；约 9.0 min/例、58.8 万 token。r04–r10 为首跑网络中断作废后的补跑（7/7 通过） |
+| **L2 合计 20 例** | **20/20（100%）** | 首跑 11-28 20:33–21:06 + 补跑 22:24–23:30，按 case id 合并去重；**95% 下界 0.839 ≥ 0.5，达到 L2 预注册统计门禁**；`noProgress=0`、`maxRounds=0`、`toolFailures` 均值 1.55（均恢复）；20 例合计 1075 万 token |
 
 > **合并口径说明**：runner 每份报告看到的是单个数据集的 5 例，无法满足「每层 ≥10」，故各报告自带
 > `eligible=false`。上表的 L1 数字是用 `LongSessionStatsGate` 同一 `wilsonLowerBound(successes, trials)`
@@ -272,4 +274,12 @@ mvn '-Dtest=LongSessionLiveRunner' test
     - **契约预检只查文本、不查路径**：模型把工件路径写成 `src/moduleC/Rule21`（漏 `.java`），声明期无任何告警，契约冻结后该步永远无法 `completed`，整份计划锁死 50%。产品改动：`PlanEvidenceService.checkDeclaration` 在「声明路径不存在、但同目录下有同名带扩展名的文件」时追加笔误告警（仍不阻断，纯新增文件不受影响）。测试：`UpdatePlanToolTest.工件路径疑似漏写扩展名时给出告警但不阻断`。
     - 修复后复验（11-28 17:57–18:12）：两例 `COMPLETED:VERIFY_PASSED`×3、`plan=100%`、`incompleteTurns=0`、`approvals` 25/22、`scopeChanges=2`、`scopeRejections=1`、`reviewAccepted` 25/22；代价是 token 从 31–33 万涨到 46–65 万（读到任务书、深搜生效），墙钟仍约 10.5 分钟/例。
 13. **L2 全量的口径要先算清例数**：两个数据集 `replicas` 均为 10，`P7_02_MAX_CASES=0` 且指定两个 `DATASET_IDS` 时实际是 **20 例**，不是「两例」。按冒烟实测约 10.5 分钟/例、46–65 万 token/例外推，20 例约 3.5 小时、650–1300 万 token。`P7_02_MAX_CASES` 是**每层总量**、按加载顺序取，想每数据集各跑 5 例必须用 `P7_02_CASE_IDS` 精确点名。
+14. **L2 全量（11-28，n=20）**：**20/20 通过（100%）**，Wilson 95% 下界 **0.839 ≥ 0.5**，达成预注册统计门禁。报告：首跑 `long-session-20261128-203354-095.json`（20 例中 13 例有效）、补跑 `long-session-20261128-222406-188.json`（补 `repo-l2-reporting-scope` r04–r10，7/7 通过），按 case id 合并去重后统计。
+    - 分数据集：`l2-cross-file-scope-review` **10/10**、`repo-l2-reporting-scope` **10/10**。
+    - 首跑 7 例作废是**本地网络中断**，不计入成功率：`OpenAIIoException` 下挂 `java.net.ConnectException: Failed to connect to api.deepseek.com/1.56.100.60:443`；r04 在 turn 3 断连（缺 4 个工件），r05–r10 各 `modelCalls=1`、`totalTokens=0`、约 1.7 s。补跑同 7 例在恢复网络后全部通过，确认与模型行为无关。
+    - 20 例汇总：`planCompletion=100%`；`approvals` 22–25、`scopeChanges=2`、`scopeRejections` 1–3、`reviewAccepted`=改动文件数（22–25）、`executeTurns=3`；`noProgress=0`、`maxRounds=0`；`toolFailures` 均值 1.55 且 `recoveredTools` 与之一致；`repeatedCalls` 均值 3.4；`incompleteTurns` ≤1（均为 turn 2 的跨轮豁免）。
+    - 成本：单例 490–678 s（均值 574 s）、46–92 万 token（均值 53.8 万）；20 例合计 **1075 万 token**、约 3.2 小时墙钟（含作废的 7 例则 4.7 小时）。
+    - 与修复前的差别：同一批数据集在冒烟阶段为 1/2、0/2，失败全部来自计划收口（不可满足断言、漏扩展名笔误）与工具可达性（scope 挡住任务书、深路径搜索漏检），修复后不再出现。
+15. **待决：LLM 调用没有重试**。r05–r10 六例都是首个流式请求遇到一次 `ConnectException` 就把整个 run 判 `FAILED`（无任何退避重试），真实使用中同样是「网络抖 2 秒，整轮白跑」。是否加重试（指数退避 + 只对 IO/5xx 生效）需产品决策，未改动。
+
 

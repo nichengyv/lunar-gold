@@ -1,23 +1,23 @@
 # Lunar Gold（金月）· 项目状态速查
 
 > 进入项目先读这一页；细节按「文档导航」跳转，本文只保留当前状态与产品边界。
-> 更新日期：2026-11-26；基线提交 `d29fde9`（master）。0.1.4 于 2026-11-24 发布（tag `v0.1.4`，GitHub Release 已公开）：插件中心/插件管理器、安装包内置 Node 运行时、橙色主题、拖拽上传、R8a 任务边界与停止原因等。发版后工作区又积累 R8b～R8e、联网搜索产品化与 P8-01 收口改动，**尚未提交**，详见 [handover-20261126.md](handover-20261126.md)。
-> 后端 **738 tests / 1 failure / 18 skipped**（`target/surefire-reports` 汇总，最近一次运行 2026-11-26 17:57）；唯一失败为 `JavacDiagnosticsProviderTest.validJavaHasNoErrors`（本机进程内 javac 15s 超时，与改动无关）。前端 `vue-tsc` 通过、Vitest 117 例、Playwright 3 条通过。未运行真实模型门禁（L1～L8 真实模型 A/B 仍需单独执行）。
+> 更新日期：2026-11-28；基线提交 `9eea7eb`（master）。0.1.4 于 2026-11-24 发布（tag `v0.1.4`，GitHub Release 已公开）：插件中心/插件管理器、安装包内置 Node 运行时、橙色主题、拖拽上传、R8a 任务边界与停止原因等。R8b～R8e、联网搜索产品化、P8-01 收口已提交；11-28 又提交了 L2 冒烟暴露的两项产品修复（搜索深度、契约路径预检）与 L2 数据集调整，详见 [handover-20261126.md](handover-20261126.md)。
+> 后端 **765 tests / 0 failure / 18 skipped**（`mvn clean test`，2026-11-28）；前端 `vue-tsc` 通过、Vitest 117 例、Playwright 3 条通过。真实模型门禁：**L1 26/30（95% 下界 0.7032）、L2 20/20（下界 0.839）均达标**；L3 需在当前代码上重跑（L4～L8 未跑）。
 
 ## 一句话定位
 
-Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面端是首个完整客户端。Phase 0～7 已收口，Phase 8 并入 R7；当前在 R8「会话状态与上下文治理」批次收尾，R7 长任务能力进入收尾。
+Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面端是首个完整客户端。Phase 0～7 已收口，Phase 8 并入 R7；R8「会话状态与上下文治理」代码已收尾并提交（剩真实模型 A/B），当前主线是 R7 长任务能力的真实模型门禁验证（L1/L2 已达标，L3 待重跑）。
 
 ## 当前主线：R8 会话状态与上下文治理（代码完成，真实模型 A/B 待凭据）
 
 | 子项 | 状态 | 已完成内容 | 剩余 |
 |---|---|---|---|
 | R8a 任务边界 | 已完成（已提交） | `agent_run.stop_reason`（V27）+ 中断标记 + 上一轮停止的 system 段 | — |
-| R8b 结构化任务态 | 代码完成（未提交） | `TaskState` 只读投影、system 后注入、按 turn 整组裁剪、历史工具轨迹压缩 | 真实模型 A/B |
-| R8c 统一上下文管线 | 代码完成（未提交） | `ContextPipeline` 单一入口、`TokenEstimator`、四字段摘要、`CONTEXT_REPORT` 每轮回放 | 真实模型 A/B；token 收益 |
-| R8d 注入收敛与裁剪调优 | 代码完成（未提交） | 任务态按需注入、objective 取本轮、目标可清除（V29 + 两接口）、窗口比例裁剪（默认关）、工具结果头尾剪枝 | 窗口裁剪 A/B 后再定默认值 |
-| R8e 提示词场景拆分 | 代码完成（未提交） | `qa`/`coding` 分场景、`PromptScenarioSelector` 自动判定、qa 不注入旧任务态、`promptScenario` 可观测 | 真实会话误判率抽样 |
-| 联网搜索产品化 | 已实现并验证（未提交） | Tavily BYOK、开关默认关闭、按 ready 暴露工具、系统提示分联网/未联网、设置页与聊天页入口 | 回答来源 URL 稳定性 |
+| R8b 结构化任务态 | 已完成（已提交） | `TaskState` 只读投影、system 后注入、按 turn 整组裁剪、历史工具轨迹压缩 | 真实模型 A/B |
+| R8c 统一上下文管线 | 已完成（已提交） | `ContextPipeline` 单一入口、`TokenEstimator`、四字段摘要、`CONTEXT_REPORT` 每轮回放 | 真实模型 A/B；token 收益 |
+| R8d 注入收敛与裁剪调优 | 已完成（已提交） | 任务态按需注入、objective 取本轮、目标可清除（V29 + 两接口）、窗口比例裁剪（默认关）、工具结果头尾剪枝 | 窗口裁剪 A/B 后再定默认值 |
+| R8e 提示词场景拆分 | 已完成（已提交） | `qa`/`coding` 分场景、`PromptScenarioSelector` 自动判定、qa 不注入旧任务态、`promptScenario` 可观测 | 真实会话误判率抽样 |
+| 联网搜索产品化 | 已实现并验证（已提交） | Tavily BYOK、开关默认关闭、按 ready 暴露工具、系统提示分联网/未联网、设置页与聊天页入口 | 回答来源 URL 稳定性 |
 
 > 逐条实现与测试结论见 [UPDATE_PLAN 14.12.7](UPDATE_PLAN.md)；本轮交接见 [handover-20261126.md](handover-20261126.md)。
 
@@ -25,14 +25,14 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 
 | 子项 | 状态 | 已完成内容 | 剩余 |
 |---|---|---|---|
-| R7a 评测扩容 | 已完成 | 每层 n≥10（L1/L2/L3 各 20）；`LongSessionStatsGate` 预注册阈值（Wilson 95% 下限、memoryProbe、provider 失败率、基线退化） | 真实模型 n≥10 正式基线待跑 |
+| R7a 评测扩容 | 已完成 | 每层 n≥10（L1/L2/L3 各 20）；`LongSessionStatsGate` 预注册阈值（Wilson 95% 下限、memoryProbe、provider 失败率、基线退化） | L1/L2 正式基线已出；L3 待在当前代码上重跑 |
 | R7b Run 级断点续跑 | 已完成 | 轮末写 `agent_run.checkpoint_json` + `CHECKPOINT` 事件；重启后 `FAILED/PROCESS_RESTARTED` 并保留断点；`POST /api/agent/runs/{runId}/resume` + 前端「继续执行」；真实 `taskkill`→重启→resume E2E 通过 | 审批中/等待用户输入仍终止；仅支持手动触发 |
 | R7b-live 续跑完成率 | 部分完成 | `P7_02_RESUME=on` A/B runner + `LongSessionResumeGate` 已落地；Key 冒烟 n=1 通过（直接执行与续跑均 success，`resumeInjected=true`） | L1 全量 20 对（约 3-4h）、L2/L3（10h+）待确认后执行；尚无完成率结论 |
-| L1～L4 门禁验证 | 部分完成 | L3/L4 真实模型 n=1：L3 12 turn 全部 SUCCEEDED、60/60 工件、memoryProbe 通过，期间真实工具失败 1 次并自行恢复（`success=true`，口径修正后复验）；L4 prompt 峰值 7,949 tokens 达标，不跑 condense A/B；L1 已补 30 turn / 150 工件数据集（10 replicas，离线通过） | L3 各 turn 均 `UNVERIFIED:VERIFY_NOT_CONFIGURED`，完成仍靠模型自报（→ R7c L5）；L1 真实模型未运行；L2/L3 层完成率待批准 |
+| L1～L4 门禁验证 | 部分完成（L1/L2 达标） | **L1 n=30：26/30（86.7%），95% 下界 0.7032 ≥ 0.5**，工件正确 29/30，process 失败 3 例全为已知 `minToolFailures=0` 绕过；**L2 n=20：20/20（100%），下界 0.839 ≥ 0.5**，两数据集各 10/10，审批/scope/审查/多轮计划门禁全达标（首跑 7 例因本地断网作废，已补跑）。L3/L4 的历史 n=1 数字来自 `ed017aa` 之前，不可引用 | L3 在当前代码上重跑（记忆保持 + 检查点摘要）；L4 复验；L5 完成强校验真实模型验收 |
 | R7c 长任务剩余项 | 代码完成，真实模型待验收 | L5 完成强校验：无 `verify.json` 时按 pom.xml / build.gradle / package.json / go.mod / Cargo.toml / tsconfig.json 自动探测，同仓库多个构建文件按固定顺序全部执行（最多 3 条、相同命令去重）；连构建文件都没有的**纯 Java** 工作区退回有界全量源码编译（深度 12 / 2000 文件 / 10 MiB，混合语言与超限降级 UNAVAILABLE）；计划步骤支持工件/验证证据契约，完成与收口都重新核对；压缩后对被省略历史做本地检索型记忆（默认关闭）；串行子智能体：根 Run 可委派最多 4 个子任务，深度 1、独立 Run/事件/验收，父 Run 全部子任务 SUCCEEDED 才允许完成（默认关闭）；子任务续跑、审批/询问不暂停父 Run、检索记忆不破坏 tool 配对均有离线用例 | 真实模型 A/B 用户已确认暂缓，待 key 就绪后执行（子智能体、检索记忆、续跑完成率）；深度 1 与手动续跑范围不变；无构建文件的混合语言目录仍需显式配置（同仓库多构建文件已按序全部验证）；检索记忆需先开启 condense 才有省略候选 |
 | P3-08 干净机器验收 | 未开始 | — | Windows 干净机器完整任务 + 所有者确认 |
 
-判定规则：**L1～L8 全部达标才能宣称「具备长任务能力」**；当前只可表述为「中等长度任务稳定」。
+判定规则：**L1～L8 全部达标才能宣称「具备长任务能力」**；当前 L1（单轮闭环）与 L2（多轮协作/审批/scope）已达预注册统计门禁，L3 及以上的长会话能力尚未在当前代码上验证，仍只可表述为「中等长度任务稳定」。
 
 ## 当前能力边界（用户可见）
 
