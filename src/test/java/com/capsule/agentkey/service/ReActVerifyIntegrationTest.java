@@ -102,6 +102,43 @@ class ReActVerifyIntegrationTest {
         verify(commandService, atLeast(3)).run(anyString(), anyString(), anyString(), any(), any());
     }
 
+    /**
+     * ed017aa 删除 VERIFY_RETRY_EXHAUSTED 终止路径后的反向安全网：
+     * 验证持续以不同错误失败（fingerprint 每次变 → REPEATED_VERIFY_FAILURE 不触发），
+     * 且模型每轮都改文件不放弃（roundProgress=true → 停滞计数清零 → STAGNANT_ROUNDS 不触发），
+     * 此时 LoopGuard 各计数都不停止运行，唯一兜底必须是 maxToolRounds 轮次预算——
+     * 不能无限循环烧钱，也不能退回已删除的 VERIFY_RETRY_EXHAUSTED。
+     */
+    @Test
+    void 持续不同验证失败且模型不放弃时由轮次预算收住() throws Exception {
+        writeVerifyConfig();
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+        CommandService commandService = mock(CommandService.class);
+        when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
+                .thenAnswer(inv -> failure("build still broken #" + seq.incrementAndGet()));
+
+        // FAST 档 maxToolRounds=10：前 10 轮每轮改文件触发验证（每次不同错误），第 11 次为收尾文本
+        List<ScriptedTurn> turns = new ArrayList<>();
+        for (int i = 1; i <= 10; i++) {
+            turns.add(writeTurn("public class Ok {} // attempt " + i));
+        }
+        turns.add(ScriptedTurn.ofText("已耗尽轮次"));
+        turns.add(ScriptedTurn.ofText("兜底多余文本"));
+
+        RunResult run = run(commandService, 3, turns);
+
+        // 运行必须终止，且由轮次预算收住：既不是已删除的 VERIFY_RETRY_EXHAUSTED，也不是 LoopGuard 无进展
+        assertEquals(ReActAgentService.CompletionStatus.INCOMPLETE, run.completion().status());
+        assertEquals("MAX_TOOL_ROUNDS", run.completion().reason());
+        assertNotEquals("VERIFY_RETRY_EXHAUSTED", run.completion().reason());
+        // 模型每轮都改了文件（有进展），所以不是无进展检测停的
+        assertEquals(null, run.noProgress());
+        // 验证跑满了多轮且每次都失败，证明没有提前退出、也没有无限循环
+        long failedRounds = run.verifyEvents().stream().filter(VerifyResult::failed).count();
+        assertTrue(failedRounds >= 10, "应至少跑满 10 轮验证，实际 " + failedRounds);
+        verify(commandService, atLeast(10)).run(anyString(), anyString(), anyString(), any(), any());
+    }
+
     @Test
     void notConfiguredStaysUnverifiedWithoutRunningCommands() throws Exception {
         CommandService commandService = mock(CommandService.class);

@@ -113,6 +113,19 @@ class LoopGuardTest {
     }
 
     @Test
+    void 不同验证失败指纹不会触发停止_持续修复尝试应被允许() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        // ed017aa 之后：验证失败不再立即终止运行。fingerprint 每次变化代表模型在尝试不同修复、
+        // 错误在移动，属于有进展，LoopGuard 不应误停——终止权交给轮次预算与停滞检测。
+        for (int i = 1; i <= 6; i++) {
+            LoopGuard.Signal signal = guard.onVerifyFailure("vf-err-" + i, "Err.java:" + i);
+            assertEquals(LoopGuard.Kind.NONE, signal.kind(),
+                    "第 " + i + " 次不同指纹的验证失败不应触发停止");
+            assertFalse(signal.isStop());
+        }
+    }
+
+    @Test
     void 停滞轮次在阈值前提示_进展会清零() {
         LoopGuard guard = new LoopGuard(3, 4);
 
