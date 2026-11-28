@@ -183,7 +183,7 @@
 | 前端 Vitest | ✅ | 121 用例通过 |
 | 前端 E2E | ⏸ | chromium 已装，完整套件仍未跑通 |
 | **L1 `repo-l1-compile-fix` r01–r10** | ✅ 10/10 | 全部 `COMPLETED:VERIFY_PASSED`，10/10 工件；`toolFailures` 1–3、`recovered` 1–2；中位数 3.4 min/例 / 22.8 万 token。对照 `ed017aa` 修复前 5/5 全部 `INCOMPLETE:VERIFY_RETRY_EXHAUSTED`（`221358`），修复在 n=10 下成立 |
-| **L1 `repo-l1-billing-rounding-v2` r01–r10** | ⚠️ 8/10 | 10/10 工件全对（`outcomePassed` 全 true）；2 例（r02、r09）挂 process 门禁 `minToolFailures=0`——模型绕过「先读不存在文件」直接定位，与 v1 对照组同一已知机制，非产品 bug。中位数 4.6 min/例 / 26.3 万 token。**注意 r01 是 `UNVERIFIED:VERIFY_UNAVAILABLE`**：该例验证未真正跑起来，工件与过程门禁仍通过，但那 1 例的「已验证」含金量弱于其余 29 例 |
+| **L1 `repo-l1-billing-rounding-v2` r01–r10** | ⚠️ 8/10 | 10/10 工件全对（`outcomePassed` 全 true）；2 例（r02、r09）挂 process 门禁 `minToolFailures=0`——模型绕过「先读不存在文件」直接定位，与 v1 对照组同一已知机制，非产品 bug。中位数 4.6 min/例 / 26.3 万 token。**注意 r01 是 `UNVERIFIED:VERIFY_UNAVAILABLE`**：该例模型在工作区根目录写了 `cleanup_tmp.py`（Python），裸源码验证因「工作区混有非 Java 源码」判 `UNAVAILABLE`（`VerifyService.verifyJavaSources`，且该早退路径不打 status 日志）；随后模型用 `run_command`（`java Cleanup ...`）删除临时文件，但 shell 副作用不计入变更版本，收尾补验证未触发，留下过期 UNAVAILABLE。工件 13/13 仍全对，故 success=true，但这一例的「已验证」不成立 |
 | **L1 `l1-single-module-refactor` r01–r10** | ⚠️ 8/10 | 10/10 工件在 9 例修完；2 例失败：r01 是 `minToolFailures=0` 绕过；r05 是模型给 `fix-catalog` 步骤写了错误验收断言（要求 Catalog 含 `"Policy01"` 文本，TASK 只要求改常量），计划工具不允许改已提交契约 → `planCompletion=80%` / `INCOMPLETE:PLAN_INCOMPLETE` / `outcomePassed=false`。属模型行为 × 计划不可变约束，非产品 bug。中位数 4.3 min/例 / 23.5 万 token |
 | **L1 三集合计 30 例** | **26/30（86.7%）** | 工件正确 29/30（97%，仅 single r05 因计划断言挂 `outcome`）；process 失败 3/30 全为已知 `minToolFailures=0` 绕过；**30/30 `noProgress=0`、`maxRounds=0`，无 `VERIFY_RETRY_EXHAUSTED`**，无空转/成本膨胀。按同一 Wilson 公式（z=1.96）合并 6 份分片报告：成功率 86.7%，**95% 下界 0.7032 ≥ 0.5，达到 L1 预注册统计门禁** |
 | L2 | ⏸ | 从未用真实模型跑过 |
@@ -261,3 +261,5 @@ mvn '-Dtest=LongSessionLiveRunner' test
 5. **单轮预算由评测给定**：框架默认不限时；300/600 是评测侧的成本护栏。
 6. **日志中文会乱码**：JVM 控制台编码导致 `.log` 中中文变成 `????`，排查请 grep ASCII 关键字（如 `task-state`、`missingArtifacts`）。
 7. **`VERIFY_RETRY_EXHAUSTED` 已不再出现**：`ed017aa` 起，验证失败超过软上限只提示一次、不再直接终止运行，终止权交回轮次预算与 LoopGuard（相同指纹重复失败仍会停）。跨版本对比旧报告时，该 reason 的消失是预期行为，不是漏判。**反向安全网已由离线测试锁定**：`LoopGuardTest` 证明不同指纹的验证失败不会被误停（持续修复尝试应被允许）；`ReActVerifyIntegrationTest` 证明验证持续以不同错误失败、模型每轮改文件不放弃时，运行由 `MAX_TOOL_ROUNDS` 轮次预算收住，不会无限循环——补上 `ed017aa` 删除终止路径后的可信度缺口。
+8. **`run_command` 的副作用不计入变更版本（产品侧待评估缺口）**：`changeEpoch` 只在文件工具（`write_file`/`edit_file`）落地时递增（`AgentOrchestrator.java:548`）。模型用 `run_command` 改/删文件（`java Cleanup`、`sed`、`rm` 等）不会让旧验证失效，收尾补验证可能被跳过，留下过期结论。v2 r01 是「偏保守」的一面：写 `cleanup_tmp.py` → 混语言判 `UNAVAILABLE` → 用 `run_command` 删掉 → 变更版本没涨 → 收尾未重验。另一面更危险：验证 `PASSED` 之后若用 `run_command` 改坏文件，可能残留过期的 `COMPLETED:VERIFY_PASSED`。这不属于评测器口径问题。
+9. **`success` 只看工件与覆盖度**：`LongSessionLiveRunner` 的 `success = missing.isEmpty() && coverageFailures.isEmpty()`，验证状态（`UNVERIFIED`）不参与 L1 成功判定。因此存在「工件全对但未验证」的成功例（如 v2 r01），读报告时需同时看 `completionReasons`。
