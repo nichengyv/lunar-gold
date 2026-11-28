@@ -73,12 +73,12 @@ class ReActVerifyIntegrationTest {
 
         assertEquals(ReActAgentService.CompletionStatus.COMPLETED, run.completion().status());
         assertEquals("VERIFY_PASSED", run.completion().reason());
-        assertEquals(List.of(VerifyResult.Status.FAILED, VerifyResult.Status.PASSED),
+        assertEquals(List.of(VerifyResult.Status.FAILED, VerifyResult.Status.PASSED, VerifyResult.Status.PASSED),
                 run.verifyEvents().stream().map(VerifyResult::status).toList());
         assertTrue(run.snapshots().get(1).stream()
                 .anyMatch(m -> m.path("content").asText("").contains("【验证结果】")
                         && m.path("content").asText("").contains("cannot find symbol")));
-        verify(commandService, times(2)).run(anyString(), anyString(), anyString(), any(), any());
+        verify(commandService, times(3)).run(anyString(), anyString(), anyString(), any(), any());
     }
 
     @Test
@@ -139,6 +139,32 @@ class ReActVerifyIntegrationTest {
         verify(commandService, atLeast(10)).run(anyString(), anyString(), anyString(), any(), any());
     }
 
+    /**
+     * A 方案不变式：完成判定必须基于当次新鲜验证。
+     * 轮内验证 PASSED 之后，工作区仍可能被 run_command 的副作用改动（删/改文件、跑脚本），
+     * 而变更版本只统计文件工具落地，verifyCoversLatestChange() 会误判「已覆盖最新变更」。
+     * 旧实现因此在收尾沿用上一次 PASSED → COMPLETED:VERIFY_PASSED（假通过）。
+     * 现在只要求「本次运行改动过工作区」，收尾就必须重新验证；这里让收尾那次验证失败，
+     * 断言结论绝不会退化成 VERIFY_PASSED。
+     */
+    @Test
+    void 验证通过后收尾必须重新验证不得沿用旧结论() throws Exception {
+        writeVerifyConfig();
+        CommandService commandService = mock(CommandService.class);
+        // 第一次（写文件后的轮内验证）通过；之后的收尾重验一律失败
+        when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
+                .thenReturn(success(), failure("Broken.java:1: error: ';' expected"));
+
+        RunResult run = run(commandService, 3, List.of(
+                writeTurn("public class Ok {}"),
+                ScriptedTurn.ofText("done")));
+
+        assertNotEquals("VERIFY_PASSED", run.completion().reason());
+        assertEquals(ReActAgentService.CompletionStatus.INCOMPLETE, run.completion().status());
+        assertTrue(run.verifyEvents().size() >= 2,
+                "收尾必须重新验证，实际验证次数=" + run.verifyEvents().size());
+    }
+
     @Test
     void notConfiguredStaysUnverifiedWithoutRunningCommands() throws Exception {
         CommandService commandService = mock(CommandService.class);
@@ -149,7 +175,7 @@ class ReActVerifyIntegrationTest {
 
         assertEquals(ReActAgentService.CompletionStatus.UNVERIFIED, run.completion().status());
         assertEquals("VERIFY_NOT_CONFIGURED", run.completion().reason());
-        assertEquals(List.of(VerifyResult.Status.NOT_CONFIGURED),
+        assertEquals(List.of(VerifyResult.Status.NOT_CONFIGURED, VerifyResult.Status.NOT_CONFIGURED),
                 run.verifyEvents().stream().map(VerifyResult::status).toList());
         verify(commandService, never()).run(anyString(), anyString(), anyString(), any(), any());
     }
@@ -164,7 +190,7 @@ class ReActVerifyIntegrationTest {
 
         assertEquals(ReActAgentService.CompletionStatus.COMPLETED, run.completion().status());
         assertEquals("VERIFY_PASSED", run.completion().reason());
-        assertEquals(List.of(VerifyResult.Status.PASSED),
+        assertEquals(List.of(VerifyResult.Status.PASSED, VerifyResult.Status.PASSED),
                 run.verifyEvents().stream().map(VerifyResult::status).toList());
         verify(commandService, never()).run(anyString(), anyString(), anyString(), any(), any());
     }
@@ -182,7 +208,7 @@ class ReActVerifyIntegrationTest {
 
         assertEquals(ReActAgentService.CompletionStatus.UNVERIFIED, run.completion().status());
         assertEquals("VERIFY_UNAVAILABLE", run.completion().reason());
-        assertEquals(List.of(VerifyResult.Status.UNAVAILABLE),
+        assertEquals(List.of(VerifyResult.Status.UNAVAILABLE, VerifyResult.Status.UNAVAILABLE),
                 run.verifyEvents().stream().map(VerifyResult::status).toList());
     }
 

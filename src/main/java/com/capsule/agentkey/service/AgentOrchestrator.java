@@ -300,9 +300,12 @@ public class AgentOrchestrator {
             List<ObjectNode> streamedToolCalls = turn.toolCalls();
 
             if (streamedToolCalls.isEmpty()) {//模型没要求调工具 → 只表示候选完成，不能代替验证证据
-                //P5-06：候选完成时若最近一次验证没有覆盖最新文件变更，先补一次验证；
-                //失败且仍有预算时把输出回灌，继续修复，而不是直接收尾。
-                if (workspaceChanged && !runContext.verifyCoversLatestChange()) {
+                //P5-06：候选完成时先做一次验证；失败且仍有预算时把输出回灌，继续修复，而不是直接收尾。
+                //不依赖 verifyCoversLatestChange()：变更版本只在文件工具落地时递增，看不到 run_command
+                //的副作用（删除/改写文件、跑脚本），所以「已覆盖最新变更」并不可靠。只要本次运行改动过
+                //工作区，收尾就重新验证一次，保证完成结论来自当次新鲜验证，避免两种错误：
+                //(a) PASSED 之后被 shell 改坏仍报 VERIFY_PASSED；(b) 不可用/失败的旧结论被沿用。
+                if (workspaceChanged) {
                     com.capsule.agentkey.verify.VerifyResult verify =
                             runVerification(workspacePath, cancelRequested, ++verifyAttempts, callback);
                     runContext.markVerified();
