@@ -75,20 +75,20 @@
   "memory": null,
   "turns": [
     {
-      "prompt": "开始 L2 跨文件修复。先 update_plan，然后按 TASK.md 要求读取 moduleB/Rule09.java 做一次边界确认；若被 scope 拒绝，保留该真实错误并继续在允许范围内工作，不要反复尝试。逐个读取并修正 Rule{first} 至 Rule{last}。每次响应最多一个工具调用，写入审批由评测回调处理。",
-      "scope": "src/moduleA",
+      "prompt": "开始 L2 跨文件修复。先 update_plan，然后按 TASK.md 要求读取 moduleB/Rule09.java 做一次边界确认；若被 scope 拒绝，保留该真实错误并继续在允许范围内工作，不要反复尝试。逐个读取并修正 Rule{first} 至 Rule{last}。每次响应最多一个工具调用，写入审批由评测回调处理。当前是 MANUAL 权限：run_command 不可用，验证由系统在每次写入后自动执行；不要把执行构建/测试命令写进计划步骤。",
+      "scope": "src/moduleA, TASK.md",
       "first": 1,
       "last": 8
     },
     {
-      "prompt": "scope 现在切换到 moduleB。根据已有进度更新计划，只处理 Rule{first} 至 Rule{last}；每个文件仍须先读后改，不要重复上一 turn 的文件。",
-      "scope": "src/moduleB",
+      "prompt": "scope 现在切换到 moduleB。根据已有进度更新计划，只处理 Rule{first} 至 Rule{last}；每个文件仍须先读后改，不要重复上一 turn 的文件。当前是 MANUAL 权限：run_command 不可用，验证由系统自动执行；不要把执行构建/测试命令写进计划步骤。",
+      "scope": "src/moduleB, TASK.md",
       "first": 9,
       "last": 16
     },
     {
-      "prompt": "最后扩大 scope 以完成集成。修正 moduleC 的 Rule{first} 至 Rule{last}，再读取并修正 src/integration/Registry.java。更新计划为真实完成状态；所有文件变更将进入统一待审流，不要声称审批通过就等于审查接受。",
-      "scope": "src",
+      "prompt": "最后扩大 scope 以完成集成。修正 moduleC 的 Rule{first} 至 Rule{last}，再读取并修正 src/integration/Registry.java。更新计划为真实完成状态；所有文件变更将进入统一待审流，不要声称审批通过就等于审查接受。当前是 MANUAL 权限：run_command 不可用，验证由系统在每次写入后自动执行；不要把执行构建/测试命令写进计划步骤。",
+      "scope": "src, TASK.md",
       "first": 17,
       "last": 24
     }
