@@ -148,7 +148,7 @@ public class PlanEvidenceService {
         String content;
         try {
             if (!Files.exists(file)) {
-                return List.of();
+                return missingSiblingHint(stepId, rawPath, file);
             }
             Path realFile = file.toRealPath();
             if (!realFile.startsWith(base.toRealPath()) || !Files.isRegularFile(realFile)) {
@@ -169,6 +169,30 @@ public class PlanEvidenceService {
             }
         }
         return issues;
+    }
+
+    /**
+     * 声明的工件路径不存在，但同目录下有同名带扩展名的文件时给出笔误告警。
+     *
+     * <p>典型来源：把 {@code src/moduleC/Rule21.java} 写成 {@code src/moduleC/Rule21}。
+     * 契约提交后不可修改，这种笔误会让该步永远无法 completed，计划整份锁死。
+     * 纯新增文件的声明（同目录下没有同名带扩展名文件）不受影响。
+     */
+    private List<Issue> missingSiblingHint(String stepId, String rawPath, Path declared) {
+        Path parent = declared.getParent();
+        String name = declared.getFileName() == null ? "" : declared.getFileName().toString();
+        if (parent == null || name.isEmpty() || name.contains(".") || !Files.isDirectory(parent)) {
+            return List.of();
+        }
+        for (String ext : new String[]{"java", "kt", "py", "js", "ts", "vue", "md", "json", "yml", "yaml", "txt", "xml"}) {
+            Path candidate = parent.resolve(name + "." + ext);
+            if (Files.isRegularFile(candidate)) {
+                return List.of(new Issue(stepId, ISSUE_MISSING,
+                        "工件路径不存在：" + rawPath + "，但同目录下有 " + candidate.getFileName()
+                                + "；疑似漏写扩展名，契约提交后不可修改，请现在核对并改正"));
+            }
+        }
+        return List.of();
     }
 
     private List<Issue> checkStep(Path root, RunContext runContext, PlanStep step) {

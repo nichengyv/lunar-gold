@@ -340,6 +340,19 @@ class UpdatePlanToolTest {
     }
 
     @Test
+    void 工件路径疑似漏写扩展名时给出告警但不阻断() throws Exception {
+        // L2 实测踩坑：把 src/moduleC/Rule21.java 写成 src/moduleC/Rule21，
+        // 契约冻结后该步永远无法 completed，整份计划锁死
+        write("src/moduleC/Rule21.java", "return -1;");
+        ToolResult result = execute(List.of(
+                contractStep("修 Rule21", "in_progress", "s1", "src/moduleC/Rule21", "return -1;")));
+
+        assertTrue(result.isSuccess(), result.getError());
+        assertTrue(result.getContent().contains("疑似漏写扩展名"), result.getContent());
+        assertEquals(1, WorkspaceContext.get().plan().size());
+    }
+
+    @Test
     void 已完成步骤不能重新打开() throws Exception {
         write("a.txt", "x");
         assertTrue(execute(List.of(
