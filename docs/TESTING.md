@@ -1,7 +1,7 @@
 # 测试总览
 
 本文说明项目现有测试分几层、每层测什么、各自的意义与边界，以及如何运行。
-最后更新：2026-11-27。
+最后更新：2026-11-28。
 
 ## 0. 一句话
 
@@ -19,10 +19,10 @@
 
 | 层 | 技术 | 规模 | 单次成本 | 回答什么问题 |
 |---|---|---|---|---|
-| ① 后端单元/集成 | JUnit 5 + Mockito，Maven Surefire | 759 个 `@Test`（131 个测试类） | 数分钟，¥0 | 代码逻辑是否正确 |
+| ① 后端单元/集成 | JUnit 5 + Mockito，Maven Surefire | 768 个 `@Test`（132 个测试类） | 数分钟，¥0 | 代码逻辑是否正确 |
 | ② 前端单测 | Vitest | 16 个文件 / 121 个用例 | 数十秒，¥0 | UI 状态机、流式解析是否正确 |
 | ③ 前端 E2E | Playwright | 13 个 spec | 数分钟，¥0 | 真实浏览器里关键链路是否通 |
-| ④ 长会话评测 | LongSessionLiveRunner + 真实模型 | 7 个数据集 / 展开 60 个 case | 单 case 5–58 分钟，¥0.1–1.5 | 智能体行为是否达标 |
+| ④ 长会话评测 | LongSessionLiveRunner + 真实模型 | 9 个数据集 / 展开 80 个 case | 单 case 5–58 分钟，¥0.1–1.5 | 智能体行为是否达标 |
 | ⑤ 评测自身 | 同一 JUnit 套件内的 meta 测试 | 5 类断言 | 秒级，¥0 | 第④层的判定是否可信 |
 
 ## 2. 各层详解
@@ -74,7 +74,7 @@
 ### ④ 真实模型长会话评测
 
 **入口**：`src/test/java/com/capsule/agentkey/eval/longsession/LongSessionLiveRunner.java`
-**数据集**：`eval/long-session-datasets/*.json`（7 个数据集）
+**数据集**：`eval/long-session-datasets/*.json`（9 个数据集；`repo-l1-billing-rounding` 有 v1/v2 两个版本变体）
 **报告**：`eval/runtime-reports/long-session-*.json`
 
 **做什么**：用真实模型（默认 deepseek-flash）端到端跑多轮长会话，每轮处理后一批文件，
@@ -84,7 +84,9 @@
 
 | 层级 | 数据集 | 轮次 | 考察点 |
 |---|---|---|---|
-| L1 | `l1-single-module-refactor`、`repo-l1-billing-rounding` | 1 | 单轮基本执行力 |
+| L1 | `l1-single-module-refactor` | 1 | 单模块确定性重构 + 过期路径失败恢复 |
+| L1 | `repo-l1-billing-rounding`（v1 对照 / v2 预置编译错误） | 1 | 多文件统一改动 + 舍入修复；v2 强制先踩坑再恢复 |
+| L1 | `repo-l1-compile-fix` | 1 | 编译错误修复 + 验证失败自恢复（错误恢复探针）|
 | L2 | `l2-cross-file-scope-review`、`repo-l2-reporting-scope` | 3 | 跨文件一致性 + 作用域约束 |
 | L3 | `l3-30turn-goal-keeping` | 30 / 150 文件 | 长会话目标保持 |
 | L3 | `l3-cumulative-history-memory` | 12 / 60 文件 | 历史压缩后的记忆保持 |
@@ -161,23 +163,37 @@
 
 **一句话**：它是一台"智能体行为回归仪"，不是代码质量评分器。
 
-## 4. 当前验证状态（2026-11-27）
+## 4. 当前验证状态（2026-11-28）
 
-| 层级 / 数据集 | 状态 | 关键结果 |
+> **L1 是当前正在推进的验证线**；L2 未跑；L3 的数字来自 `ed017aa`（11-27 22:29）之前的代码，
+> 不能代表当前代码，单独列在 4.2。
+
+### 4.1 当前在跑：L1
+
+| 项 | 状态 | 关键结果 |
 |---|---|---|
 | 后端全量单测 | ✅ | `mvn test` 全绿 |
 | 前端 Vitest | ✅ | 121 用例通过 |
-| 前端 E2E | ⏸ | chromium 已装，完整套件待跑通 |
-| L1 `l1-single-module-refactor` r01–r05 | ✅ 5/5 | 13/13 工件，计划 100%，约 3 分钟/例 |
-| L1 `repo-l1-billing-rounding` r01–r05 | ⚠️ 3/5（连续两批一致） | 5 例均 12/12 工件、计划 100%；失败 3 例全部只是未踩「先读不存在文件」的坑（结果分通过、过程分未达标）|
-| L2 真实模型 | ⏸ | 未跑 |
-| L3 `l3-30turn-goal-keeping#r01` | ✅ | 150/150 工件，计划 100%，记忆探针通过，57.5 分钟 / 491 万 token |
-| L3 `l3-cumulative-history-memory#r01` | ✅ | 60/60 工件，12 轮全 `COMPLETED:VERIFY_PASSED`，19.6 分钟 / 109 万 token |
-| L3 `repo-l3-payment-adapters#r01` | ✅ | 60/60 工件，12 轮全 `COMPLETED:VERIFY_PASSED`，22.7 分钟 / 169 万 token，0 工具失败 |
+| 前端 E2E | ⏸ | chromium 已装，完整套件仍未跑通 |
+| L1 `l1-single-module-refactor` r01–r05 | ✅ 5/5（11-27 18:30） | 13/13 工件，计划 100%，约 3 分钟/例 |
+| L1 `repo-l1-billing-rounding` r01–r05 | ⚠️ 2~3/5（三批分别 2 / 3 / 2） | 工件均 12/12、计划 100%；失败全部来自 process 门禁 `minToolFailures=0`——模型跳过「先读不存在文件」直接 `list_dir`，结果分通过、过程分未达标 |
+| L1 `repo-l1-compile-fix` r01–r03 | ✅ 3/3（`ed017aa` 修复后，11-27 22:59） | **修复前** 5/5 全部 `INCOMPLETE:VERIFY_RETRY_EXHAUSTED`、工件未修完（被验证软上限杀死，假失败）；**修复后** 3/3 全部 `COMPLETED:VERIFY_PASSED`，10/10 工件修完，`toolFailures` 1–2 且均 `recovered`，约 9.7 分钟/例 / 24.7 万 token |
+| L2 | ⏸ | 从未用真实模型跑过 |
 
-**注意**：每个数据集只有 r01 一个有效样本，**不构成统计结论**，只能算链路验证。
-截至本次更新，三种 L3 任务类型（30 轮目标保持 / 12 轮累积记忆 / 12 轮多模块仓库）各通过一次，
-合计交付 270 个工件、累计消耗约 770 万 token。
+### 4.2 历史记录：L3（`ed017aa` 之前，未在当前代码复验）
+
+| 数据集 | 最近结果 | 说明 |
+|---|---|---|
+| `l3-30turn-goal-keeping#r01` | ✅ 11-27 15:26 | 150/150 工件，记忆探针通过，56.9 分钟 / 491 万 token |
+| `repo-l3-payment-adapters#r01` | ✅ 11-27 17:59 | 60/60 工件，12 轮全 `COMPLETED:VERIFY_PASSED`，22.7 分钟 / 169 万 token |
+| `l3-cumulative-history-memory#r01` | ⚠️ 最近一次失败 | 11-27 17:23：60/60 工件、12 轮全 `VERIFY_PASSED`、记忆探针通过，**仅挂 `planCompletion=97%`**。该口径 17:26 已修（`0331ac8`），但**修后从未重跑**；唯一通过记录是 11-21 的旧跑（12.1 分钟 / 92 万 token，更老代码）|
+
+**注意**：
+
+1. 每层样本量都远小于统计门禁要求的 10，一律只作链路验证，**不构成统计结论**。
+2. `ed017aa` 移除了 `VERIFY_RETRY_EXHAUSTED` 终止路径，属**全局行为改动**。此后只复验过
+   `repo-l1-compile-fix` 一个数据集，其余基线均在其之前；不能排除该改动在其他任务上
+   引入空转或成本回归。
 
 ## 5. 如何运行
 
@@ -223,3 +239,4 @@ mvn '-Dtest=LongSessionLiveRunner' test
 4. **余额不足会记成 `MODEL_OR_PROVIDER`**：402 目前与模型错误同一归因，读报告时需先看 `errors` 内容。
 5. **单轮预算由评测给定**：框架默认不限时；300/600 是评测侧的成本护栏。
 6. **日志中文会乱码**：JVM 控制台编码导致 `.log` 中中文变成 `????`，排查请 grep ASCII 关键字（如 `task-state`、`missingArtifacts`）。
+7. **`VERIFY_RETRY_EXHAUSTED` 已不再出现**：`ed017aa` 起，验证失败超过软上限只提示一次、不再直接终止运行，终止权交回轮次预算与 LoopGuard（相同指纹重复失败仍会停）。跨版本对比旧报告时，该 reason 的消失是预期行为，不是漏判。
