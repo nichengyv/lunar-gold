@@ -308,6 +308,38 @@ class UpdatePlanToolTest {
     }
 
     @Test
+    void 首次声明与文件内容不符时给出告警但不阻断() throws Exception {
+        write("a.txt", "真实内容");
+        ToolResult result = execute(List.of(
+                contractStep("读文件", "in_progress", "s1", "a.txt", "不存在的片段")));
+
+        assertTrue(result.isSuccess(), result.getError());
+        assertTrue(result.getContent().contains("不存在你声明的文本"), result.getContent());
+        assertTrue(result.getContent().contains("read_file"), result.getContent());
+        assertEquals(1, WorkspaceContext.get().plan().size());
+    }
+
+    @Test
+    void 首次声明与文件内容一致时不产生告警() throws Exception {
+        write("a.txt", "真实内容");
+        ToolResult result = execute(List.of(
+                contractStep("读文件", "in_progress", "s1", "a.txt", "真实内容")));
+
+        assertTrue(result.isSuccess(), result.getError());
+        assertFalse(result.getContent().contains("不存在你声明的文本"), result.getContent());
+        assertEquals(1, WorkspaceContext.get().plan().size());
+    }
+
+    @Test
+    void 断言目标文件尚不存在时允许声明() throws Exception {
+        // 这一步本身可能就要创建该文件，声明时不能因为文件还没出现就拒绝
+        ToolResult result = execute(List.of(
+                contractStep("新建文件", "in_progress", "s1", "later.txt", "将要写入的内容")));
+
+        assertTrue(result.isSuccess(), result.getError());
+    }
+
+    @Test
     void 已完成步骤不能重新打开() throws Exception {
         write("a.txt", "x");
         assertTrue(execute(List.of(

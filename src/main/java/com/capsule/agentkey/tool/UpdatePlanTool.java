@@ -229,6 +229,15 @@ public class UpdatePlanTool implements BaseTool {
             }
         }
 
+        // 契约提交后不可修改：若首次声明就把断言写成文件里根本不存在的文本，模型可能陷入
+        // 「改不了、作废又算未完成」的死局。这里在声明当场核对并与结果一起返回告警——不阻断，
+        // 因为「先声明目标文本、再实现它」是合法流程；但若是读取类步骤写错了断言，模型能立刻看到并改正。
+        List<PlanStep> newlyDeclared = steps.stream()
+                .filter(s -> s.id() != null && s.hasContract() && !previousById.containsKey(s.id()))
+                .toList();
+        List<PlanEvidenceService.Issue> declarationWarnings =
+                planEvidenceService.checkDeclaration(ctx.runContext(), newlyDeclared);
+
         // 每次提交 completed 都重新核对真实证据；不满足时整次更新失败，保留上一份有效快照
         List<PlanEvidenceService.Issue> issues =
                 planEvidenceService.checkCompleted(ctx.runContext(), steps);
@@ -240,7 +249,10 @@ public class UpdatePlanTool implements BaseTool {
 
         int done = (int) steps.stream().filter(s -> "completed".equals(s.status())).count();
         log.info("任务计划已更新：{} 步，已完成 {} 步", steps.size(), done);
-        return ToolResult.ok("计划已更新：共 " + steps.size() + " 步，已完成 " + done + " 步");
+        String message = "计划已更新：共 " + steps.size() + " 步，已完成 " + done + " 步";
+        return ToolResult.ok(declarationWarnings.isEmpty()
+                ? message
+                : message + "\n" + describeDeclarationWarnings(declarationWarnings));
     }
 
     /**
@@ -299,6 +311,28 @@ public class UpdatePlanTool implements BaseTool {
             return ToolResult.fail("步骤 " + id + " 已存在且未声明验收契约，不能事后追加");
         }
         return null;
+    }
+
+    /** 契约声明告警：提醒模型在契约冻结前先核对文件真实内容，避免写出满足不了的断言 */
+    private String describeDeclarationWarnings(List<PlanEvidenceService.Issue> issues) {
+        StringBuilder sb = new StringBuilder();
+        int limit = Math.min(3, issues.size());
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) {
+                sb.append("；");
+            }
+            PlanEvidenceService.Issue issue = issues.get(i);
+            if (issue.stepId() != null) {
+                sb.append('[').append(issue.stepId()).append("] ");
+            }
+            sb.append(issue.message());
+        }
+        if (issues.size() > limit) {
+            sb.append("；另有 ").append(issues.size() - limit).append(" 条");
+        }
+        sb.append("\n提示：若这些步骤是要产出该内容，可忽略本条；若是读取类步骤写错了断言，")
+                .append("请现在就 read_file 核对真实内容并改正——契约提交后不可修改。");
+        return sb.toString();
     }
 
     /** 解析可选的验收契约；格式非法时抛出带用户可读信息的 IllegalArgumentException */

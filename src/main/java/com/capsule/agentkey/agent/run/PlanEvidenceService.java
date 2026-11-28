@@ -104,6 +104,73 @@ public class PlanEvidenceService {
         return issues;
     }
 
+    /**
+     * 首次声明验收契约时的可满足性预检（仅告警，不阻断计划写入）。
+     *
+     * <p>契约声明后不可修改，若断言文本在目标文件里根本不存在，模型可能陷入「改不了、作废又算
+     * 未完成」的死局。这里在契约首次提交时就把「文件已存在却不含断言文本」查出来，随成功结果一起
+     * 返回，让模型在契约冻结前自行改正。之所以不直接拒绝：「先声明目标文本、再实现它」是合法流程
+     * （文件已存在但功能尚未写入），硬拒会误伤产出型步骤。
+     *
+     * <p>文件尚不存在（本步可能要创建它）、工作区不可用或路径非法时一律跳过，交由提交
+     * completed 时与最终收口时的 {@link #checkCompleted} 处理。
+     */
+    public List<Issue> checkDeclaration(RunContext runContext, List<PlanStep> declaredSteps) {
+        if (runContext == null || declaredSteps == null || declaredSteps.isEmpty()) {
+            return List.of();
+        }
+        Path root = locator.locate(runContext.userId(), runContext.projectId());
+        if (root == null) {
+            return List.of();
+        }
+        List<Issue> issues = new ArrayList<>();
+        for (PlanStep step : declaredSteps) {
+            if (step == null || !step.hasContract()) {
+                continue;
+            }
+            for (PlanStep.Artifact artifact : step.acceptance().artifacts()) {
+                issues.addAll(checkDeclarationArtifact(root, step.id(), artifact));
+            }
+        }
+        return issues;
+    }
+
+    private List<Issue> checkDeclarationArtifact(Path root, String stepId, PlanStep.Artifact artifact) {
+        String rawPath = artifact.path();
+        if (!isSafeRelativePath(rawPath)) {
+            return List.of();
+        }
+        Path base = root.toAbsolutePath().normalize();
+        Path file = base.resolve(rawPath.trim()).normalize();
+        if (!file.startsWith(base)) {
+            return List.of();
+        }
+        String content;
+        try {
+            if (!Files.exists(file)) {
+                return List.of();
+            }
+            Path realFile = file.toRealPath();
+            if (!realFile.startsWith(base.toRealPath()) || !Files.isRegularFile(realFile)) {
+                return List.of();
+            }
+            if (Files.size(realFile) > MAX_FILE_BYTES) {
+                return List.of();
+            }
+            content = Files.readString(realFile, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            return List.of();
+        }
+        List<Issue> issues = new ArrayList<>();
+        for (String expected : artifact.expectedContains()) {
+            if (!content.contains(expected)) {
+                issues.add(new Issue(stepId, ISSUE_MISSING,
+                        "工件 " + rawPath + " 中不存在你声明的文本：" + abbreviate(expected)));
+            }
+        }
+        return issues;
+    }
+
     private List<Issue> checkStep(Path root, RunContext runContext, PlanStep step) {
         List<Issue> issues = new ArrayList<>();
         for (PlanStep.Artifact artifact : step.acceptance().artifacts()) {
