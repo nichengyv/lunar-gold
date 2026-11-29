@@ -44,6 +44,21 @@ class LongSessionLiveRunnerTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
+    void run请求快照按turn播种任务规格契约() throws IOException {
+        LongSessionDataset.Spec spec = LongSessionDataset.loadAll().stream()
+                .filter(s -> s.id().startsWith("l3-cumulative-history-memory"))
+                .findFirst().orElseThrow();
+
+        Map<String, Object> request = LongSessionLiveRunner.runRequest(spec, spec.turns().get(0), "prompt");
+
+        assertEquals("prompt", request.get("prompt"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> contract = (List<Map<String, Object>>) request.get("taskContract");
+        assertEquals(spec.turns().get(0).last() - spec.turns().get(0).first() + 1, contract.size(),
+                "契约必须按 turn 区间播种，供 createRunContext 解析成 RunContext.taskContract");
+    }
+
+    @Test
     void 删除留痕只记被移除的未完成无契约步骤() {
         LongSessionLiveRunner.Metrics metrics = new LongSessionLiveRunner.Metrics();
         metrics.recordPlan(List.of(

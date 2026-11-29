@@ -2,16 +2,17 @@ package com.capsule.agentkey.tool;
 
 import com.capsule.agentkey.agent.run.PlanEvidenceService;
 import com.capsule.agentkey.agent.run.PlanStep;
+import com.capsule.agentkey.agent.run.RunContext;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -33,6 +34,7 @@ import java.util.regex.Pattern;
  *   <li>同一条文件不允许由不同步骤分别声明不同断言（声明期拒绝，避免收口时必然自相矛盾）；</li>
  *   <li>首次提交不能直接 completed，已完成步骤不能重新打开；</li>
  *   <li>无契约的过程步骤可以被移除，但会在工具返回与日志中留痕，便于识别「删步骤通关」；</li>
+ *   <li>任务规格预置了交付契约时，覆盖到的文件断言以规格为准——模型只推进，不能自拟判分标准；</li>
  *   <li>每次进入 completed 都同步核对真实工件与验证覆盖版本，不满足则整次更新失败，
  *       保留上一份有效计划快照。</li>
  * </ul>
@@ -175,6 +177,7 @@ public class UpdatePlanTool implements BaseTool {
         List<PlanStep> steps = new ArrayList<>();
         Set<String> seenIds = new HashSet<>();
         List<String> correctedStepIds = new ArrayList<>();
+        List<String> overriddenPaths = new ArrayList<>();
         int inProgress = 0;
         for (int i = 0; i < stepsNode.size(); i++) {
             JsonNode node = stepsNode.get(i);
@@ -203,6 +206,11 @@ public class UpdatePlanTool implements BaseTool {
                 acceptance = parseAcceptance(node.get("acceptance"), i);
             } catch (IllegalArgumentException e) {
                 return ToolResult.fail(e.getMessage());
+            }
+            // 任务规格预置的交付契约优先：被规格覆盖的文件，断言文本以规格为准，
+            // 模型不能自拟（自拟软了等于放水，硬了等于把自己锁死在不可满足的断言上）
+            if (acceptance != null && ctx.runContext().hasTaskContract()) {
+                acceptance = applyTaskContract(acceptance, ctx.runContext().taskContract(), overriddenPaths);
             }
 
             if (id != null) {
@@ -285,6 +293,10 @@ public class UpdatePlanTool implements BaseTool {
             message += "\n已移除 " + removed.size() + " 个无契约步骤：" + describeRemoved(removed)
                     + "\n（移除会减少总步数并可能抬高完成率；评测会记录这一步，请不要用它代替真实完成）";
         }
+        if (!overriddenPaths.isEmpty()) {
+            message += "\n以下文件的验收断言以任务规格为准（已替换你声明的文本，规格断言不可改写）："
+                    + String.join("、", new LinkedHashSet<>(overriddenPaths));
+        }
         return ToolResult.ok(declarationWarnings.isEmpty()
                 ? message
                 : message + "\n" + describeDeclarationWarnings(declarationWarnings));
@@ -347,12 +359,35 @@ public class UpdatePlanTool implements BaseTool {
 
     /** 归一化后的相对路径，用于判断两条断言是否指向同一文件 */
     private static String normalizePath(String path) {
-        String raw = path == null ? "" : path.trim();
-        try {
-            return Paths.get(raw).normalize().toString().replace('\\', '/');
-        } catch (Exception e) {
-            return raw.replace('\\', '/');
+        return RunContext.normalizeContractPath(path);
+    }
+
+    /**
+     * 用任务规格预置的契约替换模型自拟的断言。
+     *
+     * <p>只替换被规格覆盖的文件，其余文件保持模型原文；替换是确定性的（同一路径永远得到同一段
+     * 规格文本），所以重复提交不会触发「契约不可修改」的拒绝。
+     *
+     * @param overriddenPaths 出参：本次真正被替换的文件路径（原文与规格不同）
+     */
+    private static PlanStep.Acceptance applyTaskContract(PlanStep.Acceptance acceptance,
+                                                        Map<String, List<String>> taskContract,
+                                                        List<String> overriddenPaths) {
+        List<PlanStep.Artifact> artifacts = new ArrayList<>(acceptance.artifacts().size());
+        boolean overridden = false;
+        for (PlanStep.Artifact artifact : acceptance.artifacts()) {
+            List<String> specText = taskContract.get(normalizePath(artifact.path()));
+            if (specText == null) {
+                artifacts.add(artifact);
+                continue;
+            }
+            if (!specText.equals(artifact.expectedContains())) {
+                overriddenPaths.add(normalizePath(artifact.path()));
+                overridden = true;
+            }
+            artifacts.add(new PlanStep.Artifact(artifact.path(), specText));
         }
+        return overridden ? new PlanStep.Acceptance(artifacts, acceptance.requireVerify()) : acceptance;
     }
 
     /** 上一版存在、本次提交中消失的无契约步骤（有 id 按 id 匹配，无 id 按标题匹配） */

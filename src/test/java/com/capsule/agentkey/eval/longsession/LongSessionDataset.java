@@ -293,6 +293,34 @@ final class LongSessionDataset {
         return prompt;
     }
 
+    /**
+     * 该 turn 的任务规格契约：区间内每个 series 文件的规格断言。
+     *
+     * <p>评测把它写进 Run 的 {@code requestJson.taskContract}，用来验证「交付契约由任务规格预置」：
+     * 模型在 update_plan 里对这些文件声明的断言会被规格文本替换，因此不会出现
+     * 「自写不可满足断言 → 契约冻结 → 整轮未完成」。只取本 turn 区间，避免把还没轮到的
+     * 文件提前锁进本轮计划；{@code success.fileContains} 不参与，它可能不属于任何 turn 区间。
+     */
+    static List<Map<String, Object>> taskContractForTurn(Spec spec, Turn turn) {
+        List<Map<String, Object>> contract = new ArrayList<>();
+        if (spec == null || turn == null || turn.first() <= 0 || turn.last() < turn.first()) {
+            return contract;
+        }
+        for (Series series : spec.fixture().series()) {
+            for (int index = series.start(); index < series.start() + series.count(); index++) {
+                if (index < turn.first() || index > turn.last()) {
+                    continue;
+                }
+                Map<String, Object> artifact = new LinkedHashMap<>();
+                artifact.put("path", render(series.pathTemplate(), series.module(), index));
+                artifact.put("expectedContains",
+                        List.of(render(series.expectedContainsTemplate(), series.module(), index)));
+                contract.add(artifact);
+            }
+        }
+        return contract;
+    }
+
     private static String render(String template, Turn turn) {
         return template.replace("{first}", String.valueOf(turn.first()))
                 .replace("{last}", String.valueOf(turn.last()));

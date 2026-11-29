@@ -151,4 +151,22 @@ class RunContextTest {
         ctx.restoreEpochs(4, 4);
         assertTrue(ctx.verifyCoversLatestChange());
     }
+
+    @Test
+    void 任务契约按归一化路径保存且默认不存在() {
+        RunContext ctx = context(null, new ArrayList<>());
+        assertFalse(ctx.hasTaskContract());
+        assertEquals(java.util.Map.of(), ctx.taskContract());
+
+        ctx.setTaskContract(java.util.Map.of(
+                "./src/Unit01.java", List.of("return 1;"),
+                "src\\Unit02.java ", List.of("return 2;"),
+                "src/Unit03.java", List.of(" ")));
+
+        assertTrue(ctx.hasTaskContract());
+        assertEquals(List.of("return 1;"), ctx.taskContract().get("src/Unit01.java"));
+        assertEquals(List.of("return 2;"), ctx.taskContract().get("src/Unit02.java"),
+                "反斜杠与首尾空白必须归一化成同一路径");
+        assertFalse(ctx.taskContract().containsKey("src/Unit03.java"), "空文本的契约条目必须丢弃");
+    }
 }

@@ -14,6 +14,7 @@ import com.capsule.agentkey.tool.ToolResult;
 import com.capsule.agentkey.tool.WorkspaceContext;
 import org.springframework.ai.tool.ToolCallback;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -778,13 +779,65 @@ public class ReActAgentService {
                 log.warn("读取 Run 计划快照失败，按空计划继续：{}", e.getMessage());
             }
         }
-        return RunContext.create(runId, userId, projectId, sessionId, turnId, cancelRequested,
-                persistedPlan,
+        RunContext runContext = RunContext.create(runId, userId, projectId, sessionId, turnId,
+                cancelRequested, persistedPlan,
                 steps -> {
                     if (runEventStore != null && runId != null) {
                         runEventStore.savePlan(runId, steps);
                     }
                 });
+        runContext.setTaskContract(loadTaskContract(runId));
+        return runContext;
+    }
+
+    /**
+     * 读取任务规格预置的交付契约。
+     *
+     * <p>来源是 Run 的 {@code requestJson.taskContract}（条目形如
+     * {@code {"path": "...", "expectedContains": ["..."]}}）：任务规格只在创建 Run 时给出一次，
+     * 模型之后只能推进、不能改写。单条校验复用 update_plan 的契约解析器，但不受
+     * 「单步最多 8 条断言」限制——契约由规格预置，覆盖文件数不受模型输出预算约束。
+     * 没有该字段或解析失败时返回空 Map，行为与旧版完全一致。
+     */
+    private Map<String, List<String>> loadTaskContract(Long runId) {
+        if (runId == null || agentRunService == null) {
+            return Map.of();
+        }
+        String requestJson;
+        try {
+            requestJson = agentRunService.findById(runId)
+                    .map(com.capsule.agentkey.entity.AgentRun::getRequestJson).orElse(null);
+        } catch (Exception e) {
+            log.warn("读取 Run 请求快照失败，按无任务契约继续：{}", e.getMessage());
+            return Map.of();
+        }
+        if (requestJson == null || requestJson.isBlank()) {
+            return Map.of();
+        }
+        JsonNode contractNode;
+        try {
+            contractNode = mapper.readTree(requestJson).get("taskContract");
+        } catch (Exception e) {
+            log.warn("解析 Run 请求快照失败，按无任务契约继续：{}", e.getMessage());
+            return Map.of();
+        }
+        if (contractNode == null || !contractNode.isArray() || contractNode.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<String>> contract = new LinkedHashMap<>();
+        for (JsonNode item : contractNode) {
+            ObjectNode wrapper = mapper.createObjectNode();
+            wrapper.putArray("artifacts").add(item);
+            try {
+                for (PlanStep.Artifact artifact
+                        : com.capsule.agentkey.agent.run.PlanAcceptanceParser.parse(wrapper, "任务契约").artifacts()) {
+                    contract.put(RunContext.normalizeContractPath(artifact.path()), artifact.expectedContains());
+                }
+            } catch (IllegalArgumentException e) {
+                log.warn("跳过非法的任务契约条目：{}", e.getMessage());
+            }
+        }
+        return contract;
     }
 
     /**

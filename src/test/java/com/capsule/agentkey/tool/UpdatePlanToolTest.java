@@ -527,6 +527,45 @@ class UpdatePlanToolTest {
         assertTrue(result.getError().contains("早于最新文件变更"), result.getError());
     }
 
+    // —— 任务规格预置的交付契约：模型只推进，不自拟判分标准 ——
+
+    @Test
+    void 任务规格覆盖的文件断言以规格为准() throws Exception {
+        WorkspaceContext.get().runContext().setTaskContract(
+                Map.of("src/Unit01.java", List.of("return 1;")));
+        write("src/Unit01.java", "public final class Unit01 {\n    public int value() {\n        return 1;\n    }\n}\n");
+
+        ToolResult declared = execute(List.of(
+                contractStep("修复 Unit01", "in_progress", "s1", "./src/Unit01.java", "return -1;")));
+
+        assertTrue(declared.isSuccess(), declared.getError());
+        assertEquals(List.of("return 1;"),
+                WorkspaceContext.get().plan().get(0).acceptance().artifacts().get(0).expectedContains(),
+                "被规格覆盖的断言必须替换成规格文本（模型自拟的 return -1; 永远不可能满足）");
+        assertTrue(declared.getContent().contains("以任务规格为准"), declared.getContent());
+
+        // 文件里是规格文本，所以带着原断言再次提交能达到 completed
+        ToolResult completed = execute(List.of(
+                contractStep("修复 Unit01", "completed", "s1", "./src/Unit01.java", "return -1;")));
+
+        assertTrue(completed.isSuccess(), completed.getError());
+    }
+
+    @Test
+    void 未被任务规格覆盖的文件断言保持模型原文() throws Exception {
+        WorkspaceContext.get().runContext().setTaskContract(
+                Map.of("src/Unit01.java", List.of("return 1;")));
+        write("docs/NOTES.md", "hello\n");
+
+        ToolResult result = execute(List.of(
+                contractStep("写说明", "in_progress", "s1", "docs/NOTES.md", "hello")));
+
+        assertTrue(result.isSuccess(), result.getError());
+        assertEquals(List.of("hello"),
+                WorkspaceContext.get().plan().get(0).acceptance().artifacts().get(0).expectedContains());
+        assertFalse(result.getContent().contains("以任务规格为准"), result.getContent());
+    }
+
     private Map<String, Object> requireVerifyStep(String status) {
         Map<String, Object> item = step("运行验证", status);
         item.put("id", "verify");

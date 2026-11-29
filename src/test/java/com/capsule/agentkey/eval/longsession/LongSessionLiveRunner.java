@@ -347,7 +347,7 @@ public class LongSessionLiveRunner {
                     history.add(message(ChatMessage.MessageRole.USER, prompt));
 
                     AgentRun run = runs.service.create(USER_ID, SESSION_ID, PROJECT_ID, null,
-                            MAPPER.writeValueAsString(Map.of("prompt", prompt))).run();
+                            MAPPER.writeValueAsString(runRequest(spec, turn, prompt))).run();
                     runs.service.start(run.getId());
                     String turnId = "p7-02-" + LongSessionDataset.baseId(spec.id())
                             + "-r" + LongSessionDataset.replicaIndex(spec.id())
@@ -499,6 +499,23 @@ public class LongSessionLiveRunner {
         data.put("success", success);
         data.put("failureAttribution", success ? "NONE" : attribution(spec, data));
         return new RunOutcome(data, success, data.path("failureAttribution").asText());
+    }
+
+    /**
+     * 本 turn 的 Run 请求快照：prompt + 任务规格预置的交付契约。
+     *
+     * <p>一次 turn 对应一个 Run（见下方 turn 循环），所以契约按 turn 区间播种：
+     * 产品侧没有任务规格来源时该字段不出现，特性休眠、行为不变。
+     */
+    static Map<String, Object> runRequest(LongSessionDataset.Spec spec, LongSessionDataset.Turn turn,
+                                          String prompt) {
+        Map<String, Object> request = new LinkedHashMap<>();
+        request.put("prompt", prompt);
+        List<Map<String, Object>> contract = LongSessionDataset.taskContractForTurn(spec, turn);
+        if (!contract.isEmpty()) {
+            request.put("taskContract", contract);
+        }
+        return request;
     }
 
     /**

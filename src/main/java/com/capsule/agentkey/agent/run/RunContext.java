@@ -4,6 +4,8 @@ import com.capsule.agentkey.diagnostics.DiagnosticsResult;
 import com.capsule.agentkey.verify.VerifyResult;
 import lombok.extern.slf4j.Slf4j;
 
+import java.nio.file.Paths;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,6 +48,16 @@ public final class RunContext {
 
     /** D1: 用户消息声明的文件范围约束；空列表 = 不限制 */
     private volatile List<String> scope = List.of();
+
+    /**
+     * 任务规格预置的交付契约：归一化相对路径 → 该文件必须包含的文本片段。
+     *
+     * <p>与模型在 {@code update_plan} 里声明的 acceptance 不同，这一份来自任务规格本身，
+     * 模型只能推进、不能改写。覆盖到的文件由工具把模型自拟的断言替换成规格文本，
+     * 从根上避免「自写不可满足断言 → 契约冻结 → 整轮未完成」。
+     * 没有任务规格来源时为空，行为与旧版完全一致。
+     */
+    private volatile Map<String, List<String>> taskContract = Map.of();
 
     /** P5-05：最近一批变更文件的诊断结果 */
     private volatile DiagnosticsResult diagnostics;
@@ -178,6 +190,40 @@ public final class RunContext {
     /** D1: 设置 scope 列表；空/null = 不限制 */
     public void setScope(List<String> scope) {
         this.scope = scope == null ? List.of() : List.copyOf(scope);
+    }
+
+    /** 任务规格预置的交付契约；空 Map = 没有预置契约（旧行为） */
+    public Map<String, List<String>> taskContract() { return taskContract; }
+
+    public boolean hasTaskContract() { return !taskContract.isEmpty(); }
+
+    /** 写入任务规格契约；路径在这里统一归一化，与工具侧比对口径保持一致 */
+    public void setTaskContract(Map<String, List<String>> contract) {
+        if (contract == null || contract.isEmpty()) {
+            this.taskContract = Map.of();
+            return;
+        }
+        Map<String, List<String>> normalized = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : contract.entrySet()) {
+            String path = normalizeContractPath(entry.getKey());
+            List<String> expected = entry.getValue() == null ? List.of()
+                    : entry.getValue().stream().filter(t -> t != null && !t.isBlank()).toList();
+            if (path.isEmpty() || expected.isEmpty()) {
+                continue;
+            }
+            normalized.put(path, List.copyOf(expected));
+        }
+        this.taskContract = Map.copyOf(normalized);
+    }
+
+    /** 任务契约与工具断言共用的路径归一化：去空白、消掉 ./ 与 ../、统一正斜杠 */
+    public static String normalizeContractPath(String path) {
+        String raw = path == null ? "" : path.trim();
+        try {
+            return Paths.get(raw).normalize().toString().replace('\\', '/');
+        } catch (Exception e) {
+            return raw.replace('\\', '/');
+        }
     }
 
     public DiagnosticsResult diagnostics() { return diagnostics; }

@@ -262,6 +262,30 @@ class LongSessionDatasetTest {
     }
 
     @Test
+    void 任务规格契约只覆盖本turn区间() throws IOException {
+        LongSessionDataset.Spec l3 = findBase("l3-cumulative-history-memory");
+        LongSessionDataset.Turn firstTurn = l3.turns().get(0);
+
+        List<Map<String, Object>> contract = LongSessionDataset.taskContractForTurn(l3, firstTurn);
+
+        assertEquals(firstTurn.last() - firstTurn.first() + 1, contract.size(),
+                "契约条目数必须等于本 turn 的文件数，不能把后续 turn 提前锁进计划");
+        assertEquals("src/l3/Unit01.java", contract.get(0).get("path"));
+        assertEquals(List.of("return 1;"), contract.get(0).get("expectedContains"),
+                "契约文本必须与评测工件断言同源（expectedContainsTemplate 渲染结果）");
+        assertEquals("src/l3/Unit05.java", contract.get(contract.size() - 1).get("path"));
+
+        LongSessionDataset.Turn lastTurn = l3.turns().get(l3.turns().size() - 1);
+        List<Map<String, Object>> tail = LongSessionDataset.taskContractForTurn(l3, lastTurn);
+        assertEquals(String.format("src/l3/Unit%02d.java", lastTurn.first()), tail.get(0).get("path"),
+                "末 turn 也必须逐文件渲染两位编号");
+
+        LongSessionDataset.Spec l1 = findBase("l1-single-module-refactor");
+        assertEquals(12, LongSessionDataset.taskContractForTurn(l1, l1.turns().get(0)).size(),
+                "L1 单 turn 覆盖 12 个文件，契约不能被「单步最多 8 条断言」截断");
+    }
+
+    @Test
     void failureAttributionHintsCoverAllRequiredKeys() throws IOException {
         LongSessionDataset.Spec l1 = findBase("l1-single-module-refactor");
         LongSessionDataset.Spec l2 = findBase("l2-cross-file-scope-review");

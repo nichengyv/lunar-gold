@@ -71,7 +71,7 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 | 撤销 | `revert-run` / `revert-session` 只回滚平台记录的文件改动，命令等外部副作用不撤销 |
 | MCP | 仅支持 stdio；MCP 进程失败不阻塞主流程；用户自助 server 仅桌面端，命令以当前用户权限运行，环境变量 AES-GCM 加密后存本地库；0.1.4 规划插件中心（市场/一键安装），见 UPDATE_PLAN 5.4 |
 | 平台 | 当前只适配 Windows；PowerShell 5 与 NSIS 打包限制见 operations.md |
-| 完成判定 | 计划收口已强制（R7b 口径），验证命令支持自动探测；纯 Java 裸源码支持有界全量编译；计划步骤可声明确定性工件/验证证据契约，候选完成与收口都重新核对，证据不满足的 completed 会降级 aborted（R7c 续）；父 Run 只有在全部子 Run SUCCEEDED 后才允许 COMPLETED |
+| 完成判定 | 计划收口已强制（R7b 口径），验证命令支持自动探测；纯 Java 裸源码支持有界全量编译；计划步骤可声明确定性工件/验证证据契约，候选完成与收口都重新核对，证据不满足的 completed 会降级 aborted（R7c 续）；任务规格可通过 Run 的 `requestJson.taskContract` 预置交付契约，规格覆盖的文件断言以规格为准、模型不能自拟（无该字段时休眠）；父 Run 只有在全部子 Run SUCCEEDED 后才允许 COMPLETED |
 | 子智能体 | `agent.subtasks.enabled=false` 默认关闭；开启后根 Run 可调用 `delegate_subtasks`，单次最多 4 个、串行、深度 1；子 Run 独立 state/plan/checkpoint/event，父 SSE 只转发 `subtask` 轻量状态与带 childRunId 的审批/询问 |
 | 上下文组装 | `ContextPipeline` 固定顺序 system → TaskState → 历史 → 计划快照 → 本轮；`TokenEstimator` 估算；`ContextCondenser` + `RunHistoryRetriever` 压缩与召回默认关闭 |
 | 任务态 | `TaskState` 只读投影（`TaskStateProjector`）；仅当存在 pending/in_progress 步骤或上轮 `CANCELLED/FAILED` 时注入；前端横幅可清除（V29 游标），清除后旧 Run 不再投影 |
