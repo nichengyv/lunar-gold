@@ -957,6 +957,8 @@ public class LongSessionLiveRunner {
         final List<String> processFailures = new ArrayList<>();
         final List<String> engagementFailures = new ArrayList<>();
         List<com.capsule.agentkey.agent.run.PlanStep> finalPlan = List.of();
+        /** 计划推进过程中被移除的未完成、无契约步骤（「删步骤通关」审计） */
+        final List<String> deletedPlanSteps = new ArrayList<>();
 
         /** 每轮原始答案字符数；报告里的 answers 会截断到 1000，这里保留真实长度供复核。 */
         final List<Integer> answerLengths = new ArrayList<>();
@@ -976,6 +978,21 @@ public class LongSessionLiveRunner {
 
         /** 记录一轮计划快照；以最后一次 onPlan 为准。 */
         void recordPlan(List<com.capsule.agentkey.agent.run.PlanStep> steps) {
+            // 删除留痕：无契约步骤允许被移除，但完成率 = completed / 总步数，删掉未完成步骤
+            // 会直接抬高完成率，报告必须能看出「删步骤通关」。只记未完成的移除——
+            // 模型跨 turn 重写计划时会大范围替换已完成的步骤，那类不属于通关信号。
+            for (com.capsule.agentkey.agent.run.PlanStep old : finalPlan) {
+                if (old.hasContract() || "completed".equals(old.status())) {
+                    continue;
+                }
+                boolean kept = old.id() != null
+                        ? steps.stream().anyMatch(s -> old.id().equals(s.id()))
+                        : steps.stream().anyMatch(s -> old.title().equals(s.title()));
+                if (!kept) {
+                    deletedPlanSteps.add((old.id() == null ? "" : old.id() + "：")
+                            + old.title() + "（" + old.status() + "）");
+                }
+            }
             finalPlan = List.copyOf(steps);
         }
 
@@ -998,6 +1015,7 @@ public class LongSessionLiveRunner {
             node.put("repeatedCalls", repeatedCalls);
             node.put("updatePlanCalls", updatePlanCalls);
             node.put("planCompletionRate", planCompletionRate());
+            node.set("deletedPlanSteps", MAPPER.valueToTree(deletedPlanSteps));
             node.put("noProgress", noProgress);
             node.put("maxRounds", maxRounds);
             node.put("incompleteTurns", incompleteTurns);

@@ -44,6 +44,20 @@ class LongSessionLiveRunnerTest {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     @Test
+    void 删除留痕只记被移除的未完成无契约步骤() {
+        LongSessionLiveRunner.Metrics metrics = new LongSessionLiveRunner.Metrics();
+        metrics.recordPlan(List.of(
+                new PlanStep("已完成步骤", "completed"),
+                new PlanStep("待做步骤", "pending"),
+                new PlanStep("已作废步骤", "aborted")));
+
+        // 跨 turn 重写计划时已完成的步骤被换掉属常态，不能算「删步骤通关」
+        metrics.recordPlan(List.of(new PlanStep("新的已完成步骤", "completed")));
+
+        assertEquals(List.of("待做步骤（pending）", "已作废步骤（aborted）"), metrics.deletedPlanSteps);
+    }
+
+    @Test
     void provider与上下文错误分开归因() throws IOException {
         LongSessionDataset.Spec spec = spec("L1");
         ObjectNode provider = baseMetrics();
