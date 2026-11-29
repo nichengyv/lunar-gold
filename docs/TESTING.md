@@ -285,5 +285,11 @@ mvn '-Dtest=LongSessionLiveRunner' test
     - **base URL 不能带 `/v1`**：`SpringAiChatModelConfig` 用 `agent.spring-ai.completions-path`（默认 `/v1/chat/completions`）剥掉 `/chat/completions` 后把 `/v1` 拼到 base 后面；按生态惯例把 base 写成 `https://maas.qianwenaiapi.com/compatible-mode/v1` 时实际请求变成 `/compatible-mode/v1/v1/chat/completions`，供应商返回 `404: Unknown`（评测侧表现为 `ModelOrProvider`、`modelCalls=1`、0 token）。正确写法是 `https://maas.qianwenaiapi.com/compatible-mode`（不带 `/v1`）。要真正支持多供应商，应在配置层做归一化。
     - **模型名必须与端点 `/models` 一致**：`LUNARGOLD_LIVE_MODEL` 默认 `deepseek-flash`，该 MaaS 端点（191 个模型）里没有这个名字，对应的是 `deepseek-v4.1-flash`；名字不对时错误体为空，只看到 `404: Unknown`，需要客户端兜底提示。
     - 兼容性已验证：`deepseek-v4.1-flash` 支持流式、`tool_calls`、`usage.prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`，字段足够评测统计。产品侧改进项见 UPDATE_PLAN 第 2 节「多供应商接入」。
+17. **计划步骤 `completed` 与 `aborted` 的区别，以及「契约死局」（11-29 实测）**：
+    - **`completed`**：必须过证据核对——有验收契约的步骤要满足声明的工件内容/验证，任一条不满足则整次 `update_plan` 被拒并保留上一份有效快照；首次提交不能直接 `completed`，须先 `in_progress`；有契约的 `completed` 不能重开（防绕过审计）。
+    - **`aborted`**：表示「放弃、不再推进」，不校验任何证据，可从任意状态进入；但它是**欠账**——`planCompletionRate = completed / 总步数`（aborted 在分母不在分子），收口时存在 aborted 就不能宣称完成；停止/轮次耗尽时系统也会把 pending/in_progress 强制降级为 aborted。
+    - **实测死局**：`l3-cumulative-history-memory#r01` 在 MaaS `deepseek-v4.1-flash` 上，13:27:29 给「读取 Unit56–60」声明 `expectedContains:["return -1;"]`，13:28 把文件改成 `return 56..60`，13:28:33 标 `completed` 被证据拒绝，13:28:36 自行改标 `aborted` → 计划 2/3（66.7%），末轮 `INCOMPLETE:PLAN_INCOMPLETE`，整例归 `STEP_OMISSION`；而 60/60 工件正确、记忆锚点答对。
+    - **结论**：不是框架 bug——是「读步骤写内容断言」的自相矛盾契约，叠加契约冻结与全有或全无拒绝，模型只剩「作废」这一条路，而作废又必然判未完成。同源案例：L1 `l1-single-module-refactor` r05（自写不可满足断言 → `PLAN_INCOMPLETE`）。
+    - **候选改进**见 UPDATE_PLAN 第 2 节「计划契约健壮性」。
 
 
