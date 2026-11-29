@@ -281,5 +281,9 @@ mvn '-Dtest=LongSessionLiveRunner' test
     - 成本：单例 490–678 s（均值 574 s）、46–92 万 token（均值 53.8 万）；20 例合计 **1075 万 token**、约 3.2 小时墙钟（含作废的 7 例则 4.7 小时）。
     - 与修复前的差别：同一批数据集在冒烟阶段为 1/2、0/2，失败全部来自计划收口（不可满足断言、漏扩展名笔误）与工具可达性（scope 挡住任务书、深路径搜索漏检），修复后不再出现。
 15. **待决：LLM 调用没有重试**。r05–r10 六例都是首个流式请求遇到一次 `ConnectException` 就把整个 run 判 `FAILED`（无任何退避重试），真实使用中同样是「网络抖 2 秒，整轮白跑」。是否加重试（指数退避 + 只对 IO/5xx 生效）需产品决策，未改动。
+16. **换非 DeepSeek 供应商时的两个坑（11-29 在 MaaS 端点实测）**：
+    - **base URL 不能带 `/v1`**：`SpringAiChatModelConfig` 用 `agent.spring-ai.completions-path`（默认 `/v1/chat/completions`）剥掉 `/chat/completions` 后把 `/v1` 拼到 base 后面；按生态惯例把 base 写成 `https://maas.qianwenaiapi.com/compatible-mode/v1` 时实际请求变成 `/compatible-mode/v1/v1/chat/completions`，供应商返回 `404: Unknown`（评测侧表现为 `ModelOrProvider`、`modelCalls=1`、0 token）。正确写法是 `https://maas.qianwenaiapi.com/compatible-mode`（不带 `/v1`）。要真正支持多供应商，应在配置层做归一化。
+    - **模型名必须与端点 `/models` 一致**：`LUNARGOLD_LIVE_MODEL` 默认 `deepseek-flash`，该 MaaS 端点（191 个模型）里没有这个名字，对应的是 `deepseek-v4.1-flash`；名字不对时错误体为空，只看到 `404: Unknown`，需要客户端兜底提示。
+    - 兼容性已验证：`deepseek-v4.1-flash` 支持流式、`tool_calls`、`usage.prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`，字段足够评测统计。产品侧改进项见 UPDATE_PLAN 第 2 节「多供应商接入」。
 
 

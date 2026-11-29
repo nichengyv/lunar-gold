@@ -57,6 +57,7 @@ Phase 0～2、P3-00～03 已完成；Windows 安装/卸载、GitHub Release、�
 | Phase 9 架构重构 | R0 安全网 → R1 状态地基 → R2 Context 瘦身 → R3 工具接缝 → R4 编排接缝 → R5 上下文接缝 → R6 前端拆分 → R7 长任务能力 | **已完成 R0～R6**；每批行为保持/可回滚，先补测试再动代码；目标与验收见第 14 节 |
 | R8 会话状态与上下文治理 | R8a 任务边界进入上下文（停止/失败/换话题）→ R8b 结构化任务态与按 turn 裁剪 → R8c 统一上下文管线与可观测 | 停止后同会话换话题不再续跑旧任务（硬性）；L2/L3 成功率不降、token 不涨超 15%；每轮上下文组成可回放。见 14.12 |
 | 0.1.4 插件管理中心 | 设置页 MCP tab 升级为「插件中心」：官方 curated 市场浏览 + schema-driven 一键安装 + 已装管理；阶段 1 内嵌静态目录，阶段 2 远程 JSON，阶段 3 远程传输 | 见 [phases/phase8/plugin-center.md](phases/phase8/plugin-center.md)；0.1.3 收口后从 main 拉新分支启动，不动已验证的打包/schema 路径 |
+| 多供应商接入（候选，未立项） | 自定义 OpenAI 兼容端点：`base-url` 归一化（用户按生态惯例带 `/v1`，内部 `completions-path` 又拼一次 `/v1` → `/v1/v1` 404，11-29 在 MaaS 端点实测复现）、模型名不写死（`LUNARGOLD_LIVE_MODEL` 默认 `deepseek-flash` 在第三方端点不存在）、按 `/models` 探活与模型名校验、供应商错误体为空时给可读提示（当前只暴露 `404: Unknown`） | 换任意 OpenAI 兼容端点只需填 URL + key + model 即可跑通；验收用 MaaS 端点 + `deepseek-v4.1-flash` 跑 L3 单例 |
 
 ---
 
