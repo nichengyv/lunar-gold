@@ -58,7 +58,7 @@ Phase 0～2、P3-00～03 已完成；Windows 安装/卸载、GitHub Release、�
 | R8 会话状态与上下文治理 | R8a 任务边界进入上下文（停止/失败/换话题）→ R8b 结构化任务态与按 turn 裁剪 → R8c 统一上下文管线与可观测 | 停止后同会话换话题不再续跑旧任务（硬性）；L2/L3 成功率不降、token 不涨超 15%；每轮上下文组成可回放。见 14.12 |
 | 0.1.4 插件管理中心 | 设置页 MCP tab 升级为「插件中心」：官方 curated 市场浏览 + schema-driven 一键安装 + 已装管理；阶段 1 内嵌静态目录，阶段 2 远程 JSON，阶段 3 远程传输 | 见 [phases/phase8/plugin-center.md](phases/phase8/plugin-center.md)；0.1.3 收口后从 main 拉新分支启动，不动已验证的打包/schema 路径 |
 | 多供应商接入（候选，未立项） | 自定义 OpenAI 兼容端点：`base-url` 归一化（用户按生态惯例带 `/v1`，内部 `completions-path` 又拼一次 `/v1` → `/v1/v1` 404，11-29 在 MaaS 端点实测复现）、模型名不写死（`LUNARGOLD_LIVE_MODEL` 默认 `deepseek-flash` 在第三方端点不存在）、按 `/models` 探活与模型名校验、供应商错误体为空时给可读提示（当前只暴露 `404: Unknown`） | 换任意 OpenAI 兼容端点只需填 URL + key + model 即可跑通；验收用 MaaS 端点 + `deepseek-v4.1-flash` 跑 L3 单例 |
-| 计划契约健壮性（候选，未立项） | 读/检查类步骤若声明内容断言，`checkDeclaration` 现有告警太弱（11-29 实测：读 Unit56–60 的步骤断言 `return -1;`，改完后永远不成立 → 标 completed 被拒 → 自行 aborted → 整轮判未完成）；评估 `aborted` 是否该连坐整轮失败；`completed` 被拒时的 `nextAction` 是否足以让模型改正而不是直接放弃 | 同类用例不再出现「契约自相矛盾 → aborted → 整轮失败」；口径若要调整必须预注册并回归 L1/L2/L3 |
+| 计划契约健壮性（已定方向，未实现） | **已定（11-29）**：① 保留交付型步骤的证据门禁（差异化能力，不动）；② 新增「删除」出口——允许删除**无契约的过程步骤**（读/查/验证），并留痕 `deletedSteps` 进报告，防「删步骤通关」；③ 契约「声明期修正窗口」（步骤从未 `in_progress`、未产生证据前可改）排在第 2 项之后；④ 下一阶段考虑**交付契约由任务规格预置**，模型只推进不自拟判分标准。**不做**：aborted 软失败/降级通过（等于掏空 `RunTermination` 的欠账判定，且会让 L1/L2 历史数字不可比）。对照：Claude Code 的 todo 有 `deleted` 出口且无契约，Codex CLI 的 `update_plan` 无契约且已改默认关闭——头部产品不把计划状态当门禁，我们的证据门禁是自选路线，故必须在「交付物」与「过程动作」之间划清 | 同类用例不再出现「契约自相矛盾 → aborted → 整轮失败」；`deletedSteps` 可审计；口径若有调整必须预注册并回归 L1/L2/L3 |
 
 ---
 
