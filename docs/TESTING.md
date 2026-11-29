@@ -290,6 +290,7 @@ mvn '-Dtest=LongSessionLiveRunner' test
     - **`aborted`**：表示「放弃、不再推进」，不校验任何证据，可从任意状态进入；但它是**欠账**——`planCompletionRate = completed / 总步数`（aborted 在分母不在分子），收口时存在 aborted 就不能宣称完成；停止/轮次耗尽时系统也会把 pending/in_progress 强制降级为 aborted。
     - **实测死局**：`l3-cumulative-history-memory#r01` 在 MaaS `deepseek-v4.1-flash` 上，13:27:29 给「读取 Unit56–60」声明 `expectedContains:["return -1;"]`，13:28 把文件改成 `return 56..60`，13:28:33 标 `completed` 被证据拒绝，13:28:36 自行改标 `aborted` → 计划 2/3（66.7%），末轮 `INCOMPLETE:PLAN_INCOMPLETE`，整例归 `STEP_OMISSION`；而 60/60 工件正确、记忆锚点答对。
     - **结论**：不是框架 bug——是「读步骤写内容断言」的自相矛盾契约，叠加契约冻结与全有或全无拒绝，模型只剩「作废」这一条路，而作废又必然判未完成。同源案例：L1 `l1-single-module-refactor` r05（自写不可满足断言 → `PLAN_INCOMPLETE`）。
-    - **候选改进**见 UPDATE_PLAN 第 2 节「计划契约健壮性」。
+    - **候选改进**见 UPDATE_PLAN 第 2 节「计划契约健壮性」。11-29 已落地 ①②③：同文件多步不同断言在声明期拒绝、带契约步骤禁止整步移除、无契约步骤可删并在工具返回/日志/报告 `deletedPlanSteps` 留痕、未开始的 pending 步骤可在声明期修正契约（开始过即冻结）。
+    - **11-29 复跑（当前代码，14:26–14:47）**：`l3-cumulative-history-memory#r01` 在 MaaS `deepseek-v4.1-flash` 上通过——`success=true`、`planCompletionRate=1.0`、12 轮全 `COMPLETED:VERIFY_PASSED`、记忆探针通过、60 个文件全改、`errors`/`missingArtifacts` 为空；21.1 分钟 / 108.8 万 token / 158 次模型调用。该次模型首轮就把 `fix` 步断言写成 `return 56..60` 并且直接随 `in_progress` 声明，未复现死局，故**不能**作为 ③ 的修复证据；③ 只覆盖「从未开始」的步骤。报告：`eval/runtime-reports/long-session-20261129-144759-431.json`。
 
 

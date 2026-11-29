@@ -382,6 +382,117 @@ class UpdatePlanToolTest {
     }
 
     @Test
+    void 带契约的进行中步骤也不能从计划中移除() throws Exception {
+        write("a.txt", "x");
+        assertTrue(execute(List.of(
+                contractStep("读文件", "in_progress", "s1", "a.txt", "x"))).isSuccess());
+
+        ToolResult result = execute(List.of(step("换个计划", "pending")));
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getError().contains("带验收契约，不能从计划中移除"), result.getError());
+        assertEquals(1, WorkspaceContext.get().plan().size(), "被拒时保留上一份快照");
+    }
+
+    @Test
+    void 无契约步骤可以被移除但要在返回中留痕() throws Exception {
+        assertTrue(run(
+                new Object[]{"读取项目结构", "completed"},
+                new Object[]{"修改登录接口", "in_progress"},
+                new Object[]{"运行测试", "pending"}
+        ).isSuccess());
+
+        ToolResult result = run(
+                new Object[]{"读取项目结构", "completed"},
+                new Object[]{"修改登录接口", "in_progress"});
+
+        assertTrue(result.isSuccess(), result.getError());
+        assertTrue(result.getContent().contains("已移除 1 个无契约步骤"), result.getContent());
+        assertTrue(result.getContent().contains("运行测试"), result.getContent());
+        assertEquals(2, WorkspaceContext.get().plan().size());
+    }
+
+    @Test
+    void 同一文件被两个步骤声明不同断言时被拒绝() throws Exception {
+        // 11-29 L3 实测死局：read 步骤断言 return -1;，write 步骤又要求 return 56;，
+        // 契约冻结后两条不可能同时成立，最后只能 aborted
+        ToolResult result = execute(List.of(
+                contractStep("读取 Unit56", "in_progress", "read56", "src/Unit56.java", "return -1;"),
+                contractStep("修正 Unit56", "pending", "fix56", "src\\Unit56.java", "return 56;")));
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getError().contains("声明了不同的验收断言"), result.getError());
+        assertTrue(result.getError().contains("src/Unit56.java"), result.getError());
+        assertTrue(WorkspaceContext.get().plan().isEmpty());
+    }
+
+    @Test
+    void 同一文件被两个步骤声明相同断言时允许() throws Exception {
+        write("a.txt", "x");
+        ToolResult result = execute(List.of(
+                contractStep("读取", "in_progress", "s1", "a.txt", "x"),
+                contractStep("复核", "pending", "s2", "a.txt", "x")));
+
+        assertTrue(result.isSuccess(), result.getError());
+        assertEquals(2, WorkspaceContext.get().plan().size());
+    }
+
+    @Test
+    void 尚未开始的步骤可以在声明期修正契约() throws Exception {
+        write("a.txt", "真实内容");
+        assertTrue(execute(List.of(
+                contractStep("读文件", "pending", "s1", "a.txt", "写错的断言"))).isSuccess());
+
+        ToolResult result = execute(List.of(
+                contractStep("读文件", "pending", "s1", "a.txt", "真实内容")));
+
+        assertTrue(result.isSuccess(), result.getError());
+        assertTrue(result.getContent().contains("声明期修正契约"), result.getContent());
+        assertEquals(List.of("真实内容"),
+                WorkspaceContext.get().plan().get(0).acceptance().artifacts().get(0).expectedContains());
+    }
+
+    @Test
+    void 开始过的步骤退回pending也不能修正契约() throws Exception {
+        write("a.txt", "x");
+        assertTrue(execute(List.of(
+                contractStep("读文件", "in_progress", "s1", "a.txt", "x"))).isSuccess());
+
+        ToolResult result = execute(List.of(
+                contractStep("读文件", "pending", "s1", "a.txt", "y")));
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getError().contains("不可修改或删除"), result.getError());
+    }
+
+    @Test
+    void 声明期修正契约不能同时标记completed() throws Exception {
+        write("a.txt", "真实内容");
+        assertTrue(execute(List.of(
+                contractStep("读文件", "pending", "s1", "a.txt", "旧断言"))).isSuccess());
+
+        ToolResult result = execute(List.of(
+                contractStep("读文件", "completed", "s1", "a.txt", "真实内容")));
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getError().contains("不可修改或删除"), result.getError());
+        assertEquals("pending", WorkspaceContext.get().plan().get(0).status());
+    }
+
+    @Test
+    void 声明期修正窗口不能删除契约() throws Exception {
+        assertTrue(execute(List.of(
+                contractStep("读文件", "pending", "s1", "a.txt", "x"))).isSuccess());
+
+        Map<String, Object> withoutContract = step("读文件", "pending");
+        withoutContract.put("id", "s1");
+        ToolResult result = execute(List.of(withoutContract));
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getError().contains("不可修改或删除"), result.getError());
+    }
+
+    @Test
     void requireVerify未运行时不通过() throws Exception {
         ToolResult inProgress = execute(List.of(requireVerifyStep("in_progress")));
         assertTrue(inProgress.isSuccess(), inProgress.getError());

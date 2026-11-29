@@ -75,6 +75,16 @@ public final class RunContext {
      */
     private final Map<String, int[]> toolStats = new ConcurrentHashMap<>();
 
+    /**
+     * 曾经进入过 in_progress/completed 的契约步骤 id。
+     *
+     * <p>「声明期修正窗口」只对从未开始过的步骤开放；只看计划快照会被
+     * 「in_progress → 退回 pending」绕过，所以把「开始过」记成不可回退的事实。
+     * 计划 JSON 只存快照，续跑时用快照里非 pending 的步骤重新播种；崩溃前
+     * 恰好退回 pending 的步骤会重新获得一次修正机会，属于可接受的边界。
+     */
+    private final java.util.Set<String> startedPlanStepIds = ConcurrentHashMap.newKeySet();
+
     private RunContext(Long runId, Long userId, Long projectId, Long sessionId, String turnId,
                        AtomicBoolean cancelled, List<PlanStep> initialPlan,
                        Consumer<List<PlanStep>> planPersister) {
@@ -87,6 +97,23 @@ public final class RunContext {
         this.planPersister = planPersister;
         this.plan = new AtomicReference<>(
                 initialPlan == null ? List.of() : List.copyOf(initialPlan));
+        for (PlanStep step : this.plan.get()) {
+            if (step.id() != null && !"pending".equals(step.status())) {
+                startedPlanStepIds.add(step.id());
+            }
+        }
+    }
+
+    /** 标记契约步骤已经开始（进入 in_progress 或 completed），此后契约不再可修正 */
+    public void markPlanStepStarted(String stepId) {
+        if (stepId != null) {
+            startedPlanStepIds.add(stepId);
+        }
+    }
+
+    /** 该契约步骤是否曾经开始过 */
+    public boolean hasPlanStepStarted(String stepId) {
+        return stepId != null && startedPlanStepIds.contains(stepId);
     }
 
     /**

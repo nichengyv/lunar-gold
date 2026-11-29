@@ -7,9 +7,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,8 +28,11 @@ import java.util.regex.Pattern;
  * 没有契约的旧步骤完全保持原行为；带契约的步骤额外要求：
  * <ul>
  *   <li>id 稳定、唯一、格式受限；</li>
- *   <li>验收契约声明后不可改写或删除；</li>
+ *   <li>验收契约在步骤开始后不可改写或删除，带契约的步骤也不能整步移除；</li>
+ *   <li>从未开始的 pending 步骤有一个「声明期修正窗口」：可在进入 in_progress 前修正写错的断言；</li>
+ *   <li>同一条文件不允许由不同步骤分别声明不同断言（声明期拒绝，避免收口时必然自相矛盾）；</li>
  *   <li>首次提交不能直接 completed，已完成步骤不能重新打开；</li>
+ *   <li>无契约的过程步骤可以被移除，但会在工具返回与日志中留痕，便于识别「删步骤通关」；</li>
  *   <li>每次进入 completed 都同步核对真实工件与验证覆盖版本，不满足则整次更新失败，
  *       保留上一份有效计划快照。</li>
  * </ul>
@@ -68,7 +73,10 @@ public class UpdatePlanTool implements BaseTool {
                 + "再开始执行；每完成一步，再次调用本工具把该步状态改为 completed，并把下一步改为 in_progress。"
                 + "单步问答或闲聊不需要调用。同一时间最多只能有一个步骤为 in_progress。"
                 + "如需按真实文件证据验收某一步，可为该步提供稳定 id 与 acceptance；"
-                + "带 acceptance 的步骤必须先经过 in_progress，且 completed 时系统会核对工件内容与验证结果。";
+                + "带 acceptance 的步骤必须先经过 in_progress，且 completed 时系统会核对工件内容与验证结果。"
+                + "计划需要调整时直接重新提交完整步骤清单：无契约的步骤可以移除，"
+                + "带 acceptance 的步骤不能删除或改写；但从未开始的 pending 步骤，"
+                + "可以在进入 in_progress 前修正写错的验收断言。";
     }
 
     @Override
@@ -166,6 +174,7 @@ public class UpdatePlanTool implements BaseTool {
 
         List<PlanStep> steps = new ArrayList<>();
         Set<String> seenIds = new HashSet<>();
+        List<String> correctedStepIds = new ArrayList<>();
         int inProgress = 0;
         for (int i = 0; i < stepsNode.size(); i++) {
             JsonNode node = stepsNode.get(i);
@@ -211,7 +220,8 @@ public class UpdatePlanTool implements BaseTool {
                 return ToolResult.fail("第 " + (i + 1) + " 步声明了验收契约，必须同时提供稳定的 id");
             }
 
-            ToolResult contractError = validateContractTransition(id, status, acceptance, previousById);
+            ToolResult contractError = validateContractTransition(id, status, acceptance,
+                    previousById, ctx, correctedStepIds);
             if (contractError != null) {
                 return contractError;
             }
@@ -221,12 +231,24 @@ public class UpdatePlanTool implements BaseTool {
             return ToolResult.fail("同一时间最多只能有一个进行中的步骤，当前有 " + inProgress + " 个");
         }
 
-        // 已完成契约步骤不允许整步删除，否则等于绕过审计
+        ToolResult conflictError = validateNoConflictingAssertions(steps, previousById);
+        if (conflictError != null) {
+            return conflictError;
+        }
+
+        // 带契约的步骤一律不允许整步移除（不论是否已完成），否则等于绕过验收审计
         for (PlanStep old : previous) {
-            if (old.id() != null && old.hasContract() && "completed".equals(old.status())
-                    && !seenIds.contains(old.id())) {
-                return ToolResult.fail("已完成步骤 " + old.id() + " 不能从计划中移除");
+            if (old.id() != null && old.hasContract() && !seenIds.contains(old.id())) {
+                return ToolResult.fail("步骤 " + old.id() + " 带验收契约，不能从计划中移除；"
+                        + "契约声明后不可删除或改写，若该步确实不做，请标记为 aborted 并如实收口");
             }
+        }
+
+        // 无契约的过程步骤允许移除（读/查/验证这类动作随实现调整很正常），但必须留痕：
+        // 完成率 = completed / 总步数，删掉欠账步骤会直接抬高完成率，日志与返回值要能追溯
+        List<PlanStep> removed = removedWithoutContract(previous, steps);
+        if (!removed.isEmpty()) {
+            log.warn("计划移除 {} 个无契约步骤：{}", removed.size(), describeRemoved(removed));
         }
 
         // 契约提交后不可修改：若首次声明就把断言写成文件里根本不存在的文本，模型可能陷入
@@ -246,13 +268,131 @@ public class UpdatePlanTool implements BaseTool {
         }
 
         ctx.setPlan(steps);
+        for (PlanStep step : steps) {
+            if (step.id() != null && !"pending".equals(step.status())) {
+                ctx.runContext().markPlanStepStarted(step.id());
+            }
+        }
 
         int done = (int) steps.stream().filter(s -> "completed".equals(s.status())).count();
         log.info("任务计划已更新：{} 步，已完成 {} 步", steps.size(), done);
         String message = "计划已更新：共 " + steps.size() + " 步，已完成 " + done + " 步";
+        if (!correctedStepIds.isEmpty()) {
+            message += "\n已在声明期修正契约：" + String.join("、", correctedStepIds)
+                    + "（该步尚未开始；一旦进入 in_progress 契约即冻结，不能再改）";
+        }
+        if (!removed.isEmpty()) {
+            message += "\n已移除 " + removed.size() + " 个无契约步骤：" + describeRemoved(removed)
+                    + "\n（移除会减少总步数并可能抬高完成率；评测会记录这一步，请不要用它代替真实完成）";
+        }
         return ToolResult.ok(declarationWarnings.isEmpty()
                 ? message
                 : message + "\n" + describeDeclarationWarnings(declarationWarnings));
+    }
+
+    /**
+     * 同一条文件被不同步骤声明不同断言时拒绝。
+     *
+     * <p>契约提交后不可修改，两条断言必须在收口时同时成立；模型之后只要再改一次该文件，
+     * 就必然有一条永远无法满足，而带契约的步骤既不能删除也不能作废后重开，最终只能判未完成
+     * （11-29 L3 实测的「契约死局」正属此类）。因此在声明期就拒绝，并给出可执行的替代写法。
+     *
+     * <p>只检查「至少一侧是本次新声明」的组合：历史快照里已经存在的冲突不再新增加锁，
+     * 避免续跑时旧计划连一次 update_plan 都提交不了。
+     */
+    private ToolResult validateNoConflictingAssertions(List<PlanStep> steps,
+                                                       Map<String, PlanStep> previousById) {
+        Map<String, List<PlanStep>> byPath = new LinkedHashMap<>();
+        for (PlanStep step : steps) {
+            if (step.id() == null || !step.hasContract()) {
+                continue;
+            }
+            for (PlanStep.Artifact artifact : step.acceptance().artifacts()) {
+                byPath.computeIfAbsent(normalizePath(artifact.path()), k -> new ArrayList<>()).add(step);
+            }
+        }
+        for (Map.Entry<String, List<PlanStep>> entry : byPath.entrySet()) {
+            List<PlanStep> owners = entry.getValue();
+            for (int i = 0; i < owners.size(); i++) {
+                for (int j = i + 1; j < owners.size(); j++) {
+                    PlanStep a = owners.get(i);
+                    PlanStep b = owners.get(j);
+                    if (a == b || (previousById.containsKey(a.id()) && previousById.containsKey(b.id()))) {
+                        continue;
+                    }
+                    if (expectedFor(a, entry.getKey()).equals(expectedFor(b, entry.getKey()))) {
+                        continue;
+                    }
+                    return ToolResult.fail("步骤 " + a.id() + " 与步骤 " + b.id() + " 对同一文件 "
+                            + entry.getKey() + " 声明了不同的验收断言；契约提交后不可修改，"
+                            + "两条断言必须在收口时同时成立，之后任何一次改动都会让其中一条永远无法满足。"
+                            + "请把同一文件的断言合并到同一个步骤（放在最后修改该文件的那一步），"
+                            + "或该步改用 requireVerify=true，由验证结果验收");
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 某个步骤对指定文件声明的全部期望文本 */
+    private static Set<String> expectedFor(PlanStep step, String normalizedPath) {
+        Set<String> expected = new HashSet<>();
+        for (PlanStep.Artifact artifact : step.acceptance().artifacts()) {
+            if (normalizePath(artifact.path()).equals(normalizedPath)) {
+                expected.addAll(artifact.expectedContains());
+            }
+        }
+        return expected;
+    }
+
+    /** 归一化后的相对路径，用于判断两条断言是否指向同一文件 */
+    private static String normalizePath(String path) {
+        String raw = path == null ? "" : path.trim();
+        try {
+            return Paths.get(raw).normalize().toString().replace('\\', '/');
+        } catch (Exception e) {
+            return raw.replace('\\', '/');
+        }
+    }
+
+    /** 上一版存在、本次提交中消失的无契约步骤（有 id 按 id 匹配，无 id 按标题匹配） */
+    private static List<PlanStep> removedWithoutContract(List<PlanStep> previous, List<PlanStep> current) {
+        Set<String> keptIds = new HashSet<>();
+        Set<String> keptTitles = new HashSet<>();
+        for (PlanStep step : current) {
+            if (step.id() != null) {
+                keptIds.add(step.id());
+            }
+            keptTitles.add(step.title());
+        }
+        List<PlanStep> removed = new ArrayList<>();
+        for (PlanStep old : previous) {
+            if (old.hasContract()) {
+                continue;
+            }
+            boolean kept = old.id() != null ? keptIds.contains(old.id()) : keptTitles.contains(old.title());
+            if (!kept) {
+                removed.add(old);
+            }
+        }
+        return removed;
+    }
+
+    private static String describeRemoved(List<PlanStep> removed) {
+        StringBuilder sb = new StringBuilder();
+        int limit = Math.min(5, removed.size());
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) {
+                sb.append("；");
+            }
+            PlanStep step = removed.get(i);
+            sb.append(step.id() == null ? step.title() : step.id() + "：" + step.title());
+            sb.append("（").append(step.status()).append("）");
+        }
+        if (removed.size() > limit) {
+            sb.append("；另有 ").append(removed.size() - limit).append(" 个");
+        }
+        return sb.toString();
     }
 
     /**
@@ -286,10 +426,18 @@ public class UpdatePlanTool implements BaseTool {
         return sb.toString();
     }
 
-    /** 契约步骤的状态迁移与契约不可变性校验；无问题时返回 null */
+    /**
+     * 契约步骤的状态迁移与契约不可变性校验；无问题时返回 null。
+     *
+     * <p>唯一的例外是「声明期修正窗口」：步骤仍是 pending、且从未进入过 in_progress/completed，
+     * 允许改写成真的满足不了的断言。一旦开始过就冻结，避免「被证据拒绝后改写断言再通关」。
+     * 修正不允许顺手把该步标成 completed，也不允许删掉契约。
+     */
     private ToolResult validateContractTransition(String id, String status,
                                                   PlanStep.Acceptance acceptance,
-                                                  Map<String, PlanStep> previousById) {
+                                                  Map<String, PlanStep> previousById,
+                                                  WorkspaceContext ctx,
+                                                  List<String> correctedStepIds) {
         if (id == null) {
             return null;
         }
@@ -302,7 +450,13 @@ public class UpdatePlanTool implements BaseTool {
         }
         if (old.hasContract()) {
             if (!old.acceptance().equals(acceptance)) {
-                return ToolResult.fail("步骤 " + id + " 的验收契约不可修改或删除");
+                if (acceptance != null && inDeclarationWindow(old, status, ctx)) {
+                    log.info("步骤 {} 在声明期修正验收契约（尚未开始）", id);
+                    correctedStepIds.add(id);
+                    return null;
+                }
+                return ToolResult.fail("步骤 " + id + " 的验收契约不可修改或删除；"
+                        + "只有从未开始的 pending 步骤可在声明期修正契约，且修正时不能直接标 completed");
             }
             if ("completed".equals(old.status()) && !"completed".equals(status)) {
                 return ToolResult.fail("已完成步骤 " + id + " 不能重新打开，以免绕过验收审计");
@@ -311,6 +465,13 @@ public class UpdatePlanTool implements BaseTool {
             return ToolResult.fail("步骤 " + id + " 已存在且未声明验收契约，不能事后追加");
         }
         return null;
+    }
+
+    /** 声明期修正窗口：从未开始的 pending 步骤，改完契约仍只允许停留在 pending/in_progress */
+    private static boolean inDeclarationWindow(PlanStep old, String newStatus, WorkspaceContext ctx) {
+        return "pending".equals(old.status())
+                && ("pending".equals(newStatus) || "in_progress".equals(newStatus))
+                && !ctx.runContext().hasPlanStepStarted(old.id());
     }
 
     /** 契约声明告警：提醒模型在契约冻结前先核对文件真实内容，避免写出满足不了的断言 */
