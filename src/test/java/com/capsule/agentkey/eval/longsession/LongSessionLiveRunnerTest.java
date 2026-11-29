@@ -59,6 +59,31 @@ class LongSessionLiveRunnerTest {
     }
 
     @Test
+    void 断点报告可续跑且口径不一致时忽略(@org.junit.jupiter.api.io.TempDir Path tmp) throws Exception {
+        String signature = LongSessionLiveRunner.resumeSignature("deepseek-v4.1-flash", "https://maas",
+                Set.of("L1", "L2"), 1, false, false, false, 120_000, 300,
+                List.of("l1-case#r01", "l1-case#r02"));
+
+        ObjectNode run = MAPPER.createObjectNode();
+        run.put("id", "l1-case#r01");
+        run.put("repeat", 1);
+        run.put("success", true);
+        run.put("failureAttribution", "NONE");
+        ObjectNode report = MAPPER.createObjectNode();
+        report.putArray("runs").add(run);
+
+        Path partial = tmp.resolve("partial.json");
+        LongSessionLiveRunner.writePartial(partial, signature, report);
+
+        Map<String, ObjectNode> loaded = LongSessionLiveRunner.loadPartial(partial, signature);
+        assertEquals(Set.of("l1-case#r01#repeat1"), loaded.keySet(),
+                "续跑必须按 id+repeat 精确认领，不能把别的副本当成已完成");
+        assertTrue(Files.readString(partial).contains("\"partial\" : true"), "断点文件必须标明自己是增量报告");
+        assertTrue(LongSessionLiveRunner.loadPartial(partial, signature + "|changed").isEmpty(),
+                "口径指纹不一致时不能复用旧断点，否则两次不同口径的结果会被拼进同一份报告");
+    }
+
+    @Test
     void 删除留痕只记被移除的未完成无契约步骤() {
         LongSessionLiveRunner.Metrics metrics = new LongSessionLiveRunner.Metrics();
         metrics.recordPlan(List.of(

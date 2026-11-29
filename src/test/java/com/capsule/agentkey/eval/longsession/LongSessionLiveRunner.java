@@ -130,6 +130,13 @@ public class LongSessionLiveRunner {
     static final String BASELINE_ENV = "P7_02_BASELINE";
     /** R7b live 验证：续跑 A/B 开关；默认关闭，开启后同一批 case 同时跑直接执行与中断续跑 */
     static final String RESUME_ENV = "P7_02_RESUME";
+    /**
+     * 批次断点续跑：每跑完一个 case 就把结果落到断点报告文件，进程中断后重跑同一配置会跳过已完成用例。
+     *
+     * <p>与 {@link #RESUME_ENV} 不是一回事：那个是「Run 中断后续跑」的产品能力 A/B，
+     * 这里是评测批次自身的续跑，默认开启（关闭传 {@code off}）。
+     */
+    static final String BATCH_RESUME_ENV = "P7_02_BATCH_RESUME";
     /** 冒烟用：每层最多执行多少个 case（0=不限）；不改变预注册阈值，只用于付费前验证链路 */
     static final String MAX_CASES_ENV = "P7_02_MAX_CASES";
     /**
@@ -198,8 +205,27 @@ public class LongSessionLiveRunner {
 
         List<RunOutcome> outcomes = new ArrayList<>();
         List<RunOutcome> resumeOutcomes = new ArrayList<>();
+        // 批次断点：指纹覆盖所有会影响 case 集合或口径的开关；任一变化就换文件，避免混口径
+        boolean batchResume = !"off".equalsIgnoreCase(envOr(BATCH_RESUME_ENV, "on"));
+        List<String> plannedCases = specs.stream().map(LongSessionDataset.Spec::id).toList();
+        String signature = resumeSignature(model, baseUrl, levels, repeats, askUser, planInjection,
+                condense, condenseWindowChars, maxSeconds, plannedCases);
+        Path partialPath = partialPath(signature);
+        Map<String, ObjectNode> previous = batchResume ? loadPartial(partialPath, signature) : Map.of();
+        if (!previous.isEmpty()) {
+            System.out.printf("[P7-02] 批次续跑：断点报告已有 %d 个用例，跳过它们（%s）%n",
+                    previous.size(), partialPath.toAbsolutePath());
+        }
+        int totalCases = plannedCases.size() * repeats;
         for (int repeat = 1; repeat <= repeats; repeat++) {
             for (LongSessionDataset.Spec spec : specs) {
+                ObjectNode done = previous.get(caseKey(spec.id(), repeat));
+                if (done != null) {
+                    outcomes.add(new RunOutcome(done, done.path("success").asBoolean(),
+                            done.path("failureAttribution").asText()));
+                    System.out.printf("[P7-02] skip case=%s repeat=%d（断点已有结果）%n", spec.id(), repeat);
+                    continue;
+                }
                 System.out.printf("[P7-02] start case=%s level=%s repeat=%d/%d model=%s askUser=%s%n",
                         spec.id(), spec.level(), repeat, repeats, model, askUser ? "on" : "off");
                 RunOutcome outcome = runOne(apiKey, baseUrl, model, spec, repeat, askUser, maxSeconds,
@@ -209,6 +235,11 @@ public class LongSessionLiveRunner {
                         spec.id(), spec.level(), repeat, outcome.success(), outcome.attribution(),
                         outcome.data().path("modelCalls").asInt(), outcome.data().path("totalTokens").asLong(),
                         outcome.data().path("wallMs").asLong());
+                // 增量报告：每跑完一个用例就覆盖断点报告，中断后既能看到进度也能续跑
+                writePartial(partialPath, signature,
+                        composeReport(model, baseUrl, repeats, levels, askUser, maxSeconds, outcomes,
+                                planInjection, condense, condenseWindowChars));
+                System.out.printf("[P7-02] progress %d/%d（断点报告已更新）%n", outcomes.size(), totalCases);
                 if (resumeMode) {
                     System.out.printf("[P7-02] resume-arm start case=%s level=%s repeat=%d%n",
                             spec.id(), spec.level(), repeat);
@@ -224,12 +255,8 @@ public class LongSessionLiveRunner {
             }
         }
 
-        ObjectNode report = buildReport(model, baseUrl, repeats, levels, askUser, maxSeconds, outcomes,
-                loadBaseline());
-        // R5 A/B 的配置必须写进报告，否则两次运行无法区分开关状态
-        report.put("context_plan_injection", planInjection ? "on" : "off");
-        report.put("context_condense", condense ? "on" : "off");
-        report.put("context_condense_window_chars", condenseWindowChars);
+        ObjectNode report = composeReport(model, baseUrl, repeats, levels, askUser, maxSeconds, outcomes,
+                planInjection, condense, condenseWindowChars);
         report.put("resume_mode", resumeMode ? "on" : "off");
         if (resumeMode) {
             report.put("stage", "p7-02-long-session-resume-ab");
@@ -245,8 +272,79 @@ public class LongSessionLiveRunner {
         }
         Path path = writeReport(report);
         System.out.println("P7-02 报告已写入: " + path.toAbsolutePath());
+        // 整批完成才清理断点：中途退出时断点报告仍在，重跑同一配置可直接续
+        if (batchResume && Files.deleteIfExists(partialPath)) {
+            System.out.println("P7-02 批次已完成，清理断点报告: " + partialPath.toAbsolutePath());
+        }
         System.out.println("结论: " + report.path("decision").path("summary").asText());
         return report;
+    }
+
+    /** 报告公共部分：统计门禁 + 运行开关（两次运行必须能区分开关状态） */
+    private static ObjectNode composeReport(String model, String baseUrl, int repeats, Set<String> levels,
+                                            boolean askUser, long maxSeconds, List<RunOutcome> outcomes,
+                                            boolean planInjection, boolean condense, int condenseWindowChars) {
+        ObjectNode report = buildReport(model, baseUrl, repeats, levels, askUser, maxSeconds, outcomes,
+                loadBaseline());
+        report.put("context_plan_injection", planInjection ? "on" : "off");
+        report.put("context_condense", condense ? "on" : "off");
+        report.put("context_condense_window_chars", condenseWindowChars);
+        return report;
+    }
+
+    /** 用例在断点报告里的唯一键：同一数据集的不同 repeat 视为不同用例 */
+    private static String caseKey(String caseId, int repeat) {
+        return caseId + "#repeat" + repeat;
+    }
+
+    /**
+     * 批次指纹：任何会影响用例集合或口径的开关都必须进来。
+     *
+     * <p>口径一变指纹就变，旧断点文件自然被忽略，不会把两次不同口径的结果拼进一份报告。
+     */
+    static String resumeSignature(String model, String baseUrl, Set<String> levels, int repeats,
+                                  boolean askUser, boolean planInjection, boolean condense,
+                                  int condenseWindowChars, long maxSeconds, List<String> caseIds) {
+        return "v1|model=" + model + "|base=" + baseUrl + "|levels=" + levels + "|repeats=" + repeats
+                + "|askUser=" + askUser + "|planInjection=" + planInjection + "|condense=" + condense
+                + "|window=" + condenseWindowChars + "|maxSeconds=" + maxSeconds + "|cases=" + caseIds;
+    }
+
+    static Path partialPath(String signature) {
+        return REPORT_DIR.resolve("long-session-partial-" + Integer.toHexString(signature.hashCode()) + ".json");
+    }
+
+    /** 读取断点报告里已完成的用例；指纹不一致或文件损坏时按空返回（不阻断新批次） */
+    static Map<String, ObjectNode> loadPartial(Path path, String signature) {
+        Map<String, ObjectNode> done = new LinkedHashMap<>();
+        if (path == null || !Files.exists(path)) {
+            return done;
+        }
+        try {
+            ObjectNode root = (ObjectNode) MAPPER.readTree(path.toFile());
+            if (!signature.equals(root.path("signature").asText(""))) {
+                System.out.println("[P7-02] 断点报告口径不一致，忽略: " + path.toAbsolutePath());
+                return done;
+            }
+            for (JsonNode run : root.path("runs")) {
+                if (!run.isObject()) {
+                    continue;
+                }
+                done.put(caseKey(run.path("id").asText(""), run.path("repeat").asInt(1)), (ObjectNode) run);
+            }
+        } catch (Exception e) {
+            System.out.println("[P7-02] 断点报告损坏，按空批次开始: " + e.getMessage());
+        }
+        return done;
+    }
+
+    /** 覆盖写断点报告：既是进度快照，也是下次续跑的输入 */
+    static void writePartial(Path path, String signature, ObjectNode report) throws IOException {
+        Files.createDirectories(path.getParent());
+        report.put("partial", true);
+        report.put("signature", signature);
+        Files.writeString(path, MAPPER.writeValueAsString(report) + System.lineSeparator(),
+                StandardCharsets.UTF_8);
     }
 
     private static RunOutcome runOne(String apiKey, String baseUrl, String model,
