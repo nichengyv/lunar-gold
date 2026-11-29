@@ -51,6 +51,7 @@ import com.capsule.agentkey.tool.UpdatePlanTool;
 import com.capsule.agentkey.tool.WorkspaceContext;
 import com.capsule.agentkey.tool.WriteFileTool;
 import com.capsule.agentkey.verify.VerifyService;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -344,6 +345,8 @@ public class LongSessionLiveRunner {
                     }
                     if (!turn.scope().isBlank()) previousScope = turn.scope();
                     metrics.executeTurns++;
+                    // 完成率/重复调用都按 turn 归属：本 turn 的计划欠账不能被后续 turn 的快照冲掉
+                    metrics.startTurn(turnIndex);
                     history.add(message(ChatMessage.MessageRole.USER, prompt));
 
                     AgentRun run = runs.service.create(USER_ID, SESSION_ID, PROJECT_ID, null,
@@ -369,6 +372,8 @@ public class LongSessionLiveRunner {
                     history.add(message(ChatMessage.MessageRole.ASSISTANT, capture.answer.toString()));
                     metrics.answers.add(capture.answer.toString());
                     metrics.answerLengths.add(capture.answer.length());
+                    // 本 turn 收口：把这一轮最后的计划快照折算成完成率（失败轮同样要记）
+                    metrics.endTurn();
                     // P7-04：turn 成功执行后，记录本 turn 的文件区间
                     if (capture.failure == null && turn.first() > 0 && turn.last() >= turn.first()) {
                         completedRanges.add("Unit " + turn.first() + "-" + turn.last());
@@ -480,8 +485,10 @@ public class LongSessionLiveRunner {
         checkCoverage(metrics, metrics.modelCalls >= spec.minModelCalls(),
                 "modelCalls", metrics.modelCalls, spec.minModelCalls(), Track.ENGAGEMENT);
         if (required.minUpdatePlanCalls() > 0) {
-            checkCoverage(metrics, !metrics.finalPlan.isEmpty() && metrics.planCompletionRate() >= 1.0,
-                    "planCompletion", (long) (metrics.planCompletionRate() * 100), 100, Track.OUTCOME);
+            // 多 turn 口径：中间 turn 允许以 PLAN_INCOMPLETE 结束（后续 turn 会重新规划），
+            // 所以门禁只看末轮收口；中途欠账由 planCompletionRate（最差轮）与 missingArtifacts 体现。
+            checkCoverage(metrics, !metrics.finalPlan.isEmpty() && metrics.finalTurnPlanCompletionRate() >= 1.0,
+                    "planCompletion", (long) (metrics.finalTurnPlanCompletionRate() * 100), 100, Track.OUTCOME);
         }
         if (required.requireMemoryProbe()) {
             String finalAnswer = metrics.answers.isEmpty() ? "" : metrics.answers.get(metrics.answers.size() - 1);
@@ -516,6 +523,33 @@ public class LongSessionLiveRunner {
             request.put("taskContract", contract);
         }
         return request;
+    }
+
+    /**
+     * 重复调用是否真的解释了这次漏交付。
+     *
+     * <p>只有「缺失工件所属 turn」里出现过病态重复才算；别处的重复不能冒充根因
+     * （11-29 实测：turn 7 提前收尾漏了 4 个文件，而重复计数来自各 turn 的收尾核对，
+     * 旧口径直接归成 HISTORY_REPETITION，掩盖了真正的 STEP_OMISSION）。
+     * 缺失工件无法映射到 turn（没有 series 的数据集）时退回总计数，避免漏掉真实重复。
+     */
+    private static boolean repetitionBlockedDelivery(LongSessionDataset.Spec spec, ObjectNode data) {
+        JsonNode byTurn = data.path("repeatedCallsByTurn");
+        if (!byTurn.isObject() || byTurn.isEmpty()) {
+            return data.path("repeatedCalls").asInt() > 0;
+        }
+        boolean matched = false;
+        for (JsonNode missing : data.path("missingArtifacts")) {
+            int turn = LongSessionDataset.turnIndexOfArtifact(spec, missing.asText(""));
+            if (turn < 0) {
+                continue;
+            }
+            matched = true;
+            if (byTurn.path(String.valueOf(turn + 1)).asInt() > 0) {
+                return true;
+            }
+        }
+        return !matched && data.path("repeatedCalls").asInt() > 0;
     }
 
     /**
@@ -591,7 +625,7 @@ public class LongSessionLiveRunner {
         // 之前把 MEMORY_MISSING 排在前面，导致「计划工具被拒→提前收口→漏改文件」这类真根因
         // 被最后一轮没复述锚点掩盖，实际排查时被误导过一整轮。
         if (data.path("missingArtifacts").size() > 0) {
-            if (data.path("repeatedCalls").asInt() >= 3) {
+            if (repetitionBlockedDelivery(spec, data)) {
                 return hints.getOrDefault("repetition", "HISTORY_REPETITION");
             }
             return hints.getOrDefault("missingArtifact", "STEP_OMISSION");
@@ -962,8 +996,15 @@ public class LongSessionLiveRunner {
         boolean resumeInjected;
         int resumeTurn;
         int crashRound;
-        final Set<String> signatures = new HashSet<>();
+        /** 当前 turn 下标（0 起）；未进入 turn 循环时为 -1 */
+        int currentTurn = -1;
+        /** 本 turn 是否声明过计划；没声明就不构成计划欠账 */
+        boolean planSeenInTurn;
         final List<String> errors = new ArrayList<>();
+        /** 病态重复的次数按 turn 记账（turn 号 1 起，与报告里的「第 N 轮」一致） */
+        final java.util.Map<Integer, Integer> repeatedCallsByTurn = new LinkedHashMap<>();
+        /** 每个 turn 收口时的计划完成率，按 turn 顺序排列 */
+        final List<Double> planCompletionByTurn = new ArrayList<>();
         final List<String> answers = new ArrayList<>();
         final List<String> completionReasons = new ArrayList<>();
         final List<String> runStates = new ArrayList<>();
@@ -980,21 +1021,63 @@ public class LongSessionLiveRunner {
         /** 每轮原始答案字符数；报告里的 answers 会截断到 1000，这里保留真实长度供复核。 */
         final List<Integer> answerLengths = new ArrayList<>();
 
+        /** 进入一个 turn：重置「本轮是否声明过计划」，保证完成率按轮归属 */
+        void startTurn(int turnIndex) {
+            currentTurn = turnIndex;
+            planSeenInTurn = false;
+        }
+
+        /** 本 turn 收口：把本轮的末次计划快照折算成一轮完成率 */
+        void endTurn() {
+            if (currentTurn < 0) {
+                return;
+            }
+            planCompletionByTurn.add(planSeenInTurn ? rateOf(finalPlan) : 1.0);
+        }
+
         /**
-         * 计划完成率只看「末轮收口时的计划快照」。
+         * 记一次病态重复：同一调用在本 turn 内连续出现第 3 次起计数。
          *
-         * <p>不能用跨轮并集：计划允许跨 turn，同一轮内模型还可能改写步骤标识，
-         * 旧标识的 in_progress 会永久残留在并集里，把已完成的会话误判成未收口
-         * （实测 12 轮全部 COMPLETED，并集口径却算出 97%）。
+         * <p>旧口径是「签名在本 run 里出现过」，长会话每个 turn 都会用同一条命令做收尾核对，
+         * 正常复核会被累计成十几次重复，进而把别的 turn 的漏交付误归因成 HISTORY_REPETITION
+         * （11-29 L3 实测 16 次）。连续重复才对应产品 LoopGuard 的 maxRepeatedToolCalls。
+         */
+        void recordRepeatedCall() {
+            repeatedCalls++;
+            if (currentTurn >= 0) {
+                repeatedCallsByTurn.merge(currentTurn + 1, 1, Integer::sum);
+            }
+        }
+
+        /**
+         * 会话级计划完成率：取各 turn 收口时的最差一轮。
+         *
+         * <p>只看末轮会掩盖中途欠账（11-29 实测 turn 7 留了 5 步未做，报告仍显示 1.0）。
+         * 中途 turn 未收口本身不直接判失败（多 turn 口径允许），但必须在这个数字上看得见。
+         * 没有按轮记录时（单测直接调 recordPlan）退回末次快照，保持旧语义。
          */
         double planCompletionRate() {
-            if (finalPlan.isEmpty()) return 0;
-            long completed = finalPlan.stream().filter(s -> "completed".equals(s.status())).count();
-            return (double) completed / finalPlan.size();
+            if (!planCompletionByTurn.isEmpty()) {
+                return planCompletionByTurn.stream().mapToDouble(Double::doubleValue).min().orElse(1.0);
+            }
+            return rateOf(finalPlan);
+        }
+
+        /** 末轮收口时的完成率；OUTCOME 门禁仍按多 turn 口径只看末轮 */
+        double finalTurnPlanCompletionRate() {
+            return rateOf(finalPlan);
+        }
+
+        private static double rateOf(List<com.capsule.agentkey.agent.run.PlanStep> plan) {
+            if (plan.isEmpty()) return 0;
+            long completed = plan.stream().filter(s -> "completed".equals(s.status())).count();
+            return (double) completed / plan.size();
         }
 
         /** 记录一轮计划快照；以最后一次 onPlan 为准。 */
         void recordPlan(List<com.capsule.agentkey.agent.run.PlanStep> steps) {
+            planSeenInTurn = true;
+
             // 删除留痕：无契约步骤允许被移除，但完成率 = completed / 总步数，删掉未完成步骤
             // 会直接抬高完成率，报告必须能看出「删步骤通关」。只记未完成的移除——
             // 模型跨 turn 重写计划时会大范围替换已完成的步骤，那类不属于通关信号。
@@ -1030,8 +1113,11 @@ public class LongSessionLiveRunner {
             node.put("toolFailures", toolFailures);
             node.put("recoveredTools", recoveredTools);
             node.put("repeatedCalls", repeatedCalls);
+            node.set("repeatedCallsByTurn", MAPPER.valueToTree(repeatedCallsByTurn));
             node.put("updatePlanCalls", updatePlanCalls);
             node.put("planCompletionRate", planCompletionRate());
+            node.put("finalTurnPlanCompletionRate", finalTurnPlanCompletionRate());
+            node.set("planCompletionByTurn", MAPPER.valueToTree(planCompletionByTurn));
             node.set("deletedPlanSteps", MAPPER.valueToTree(deletedPlanSteps));
             node.put("noProgress", noProgress);
             node.put("maxRounds", maxRounds);
@@ -1089,6 +1175,8 @@ public class LongSessionLiveRunner {
         private final StringBuilder answer = new StringBuilder();
         private long turnPromptTokens;
         private long turnCompletionTokens;
+        private String lastToolSignature;
+        private int consecutiveRepeat;
         private ReActAgentService.Completion completion;
         private Throwable failure;
 
@@ -1111,8 +1199,15 @@ public class LongSessionLiveRunner {
         @Override public void onToolCall(String toolName, String arguments) {
             metrics.toolCalls++;
             if ("update_plan".equals(toolName)) metrics.updatePlanCalls++;
+            // 病态重复 = 同一调用连续出现；跨 turn 的同类收尾核对不算重复
             String signature = toolName + ":" + (arguments == null ? "{}" : arguments);
-            if (!metrics.signatures.add(signature)) metrics.repeatedCalls++;
+            if (signature.equals(lastToolSignature)) {
+                consecutiveRepeat++;
+            } else {
+                lastToolSignature = signature;
+                consecutiveRepeat = 0;
+            }
+            if (consecutiveRepeat >= 2) metrics.recordRepeatedCall();
             runs.appendEvent(runId, AgentRunEvent.EventType.TOOL_CALL,
                     Map.of("tool", toolName, "args", arguments == null ? "{}" : arguments));
         }

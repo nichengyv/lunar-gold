@@ -367,6 +367,72 @@ class LongSessionLiveRunnerTest {
     }
 
     @Test
+    void 计划完成率取最差轮以免中途欠账被末轮冲掉() {
+        LongSessionLiveRunner.Metrics metrics = new LongSessionLiveRunner.Metrics();
+
+        metrics.startTurn(0);
+        metrics.recordPlan(List.of(
+                new PlanStep("修复 Unit01", "completed", "u1", null),
+                new PlanStep("修复 Unit02", "completed", "u2", null)));
+        metrics.endTurn();
+
+        // 11-29 实测：turn 7 只做完 1/6 步就提前收尾
+        metrics.startTurn(6);
+        metrics.recordPlan(List.of(
+                new PlanStep("修复 Unit31", "completed", "u31", null),
+                new PlanStep("修复 Unit32", "in_progress", "u32", null)));
+        metrics.endTurn();
+
+        metrics.startTurn(7);
+        metrics.recordPlan(List.of(new PlanStep("修复 Unit36", "completed", "u36", null)));
+        metrics.endTurn();
+
+        assertEquals(1.0, metrics.finalTurnPlanCompletionRate(), 1e-9, "末轮确实收口了");
+        assertEquals(0.5, metrics.planCompletionRate(), 1e-9,
+                "会话级完成率必须暴露最差一轮，不能被末轮的 100% 冲掉");
+    }
+
+    @Test
+    void 病态重复按turn记账() {
+        LongSessionLiveRunner.Metrics metrics = new LongSessionLiveRunner.Metrics();
+
+        metrics.startTurn(0);
+        metrics.recordRepeatedCall();
+        metrics.endTurn();
+        metrics.startTurn(6);
+        metrics.recordRepeatedCall();
+        metrics.recordRepeatedCall();
+
+        assertEquals(3, metrics.repeatedCalls);
+        assertEquals(1, metrics.repeatedCallsByTurn.get(1));
+        assertEquals(2, metrics.repeatedCallsByTurn.get(7));
+    }
+
+    @Test
+    void 别处的重复调用不能冒充漏改根因() throws IOException {
+        LongSessionDataset.Spec l3 = LongSessionDataset.loadAll().stream()
+                .filter(s -> s.id().startsWith("l3-cumulative-history-memory"))
+                .findFirst().orElseThrow();
+        LongSessionDataset.Turn turnOfUnit32 = l3.turns().get(6);
+        assertTrue(turnOfUnit32.first() <= 32 && turnOfUnit32.last() >= 32,
+                "前提：Unit32 属于第 7 轮（" + turnOfUnit32.first() + "-" + turnOfUnit32.last() + "）");
+
+        ObjectNode elsewhere = baseMetrics();
+        elsewhere.put("repeatedCalls", 16);
+        elsewhere.putObject("repeatedCallsByTurn").put("8", 3);
+        elsewhere.putArray("missingArtifacts").add("src/l3/Unit32.java");
+        assertEquals("STEP_OMISSION", LongSessionLiveRunner.attribution(l3, elsewhere),
+                "重复发生在第 8 轮，不能解释第 7 轮漏掉的 Unit32");
+
+        ObjectNode sameTurn = baseMetrics();
+        sameTurn.put("repeatedCalls", 3);
+        sameTurn.putObject("repeatedCallsByTurn").put("7", 3);
+        sameTurn.putArray("missingArtifacts").add("src/l3/Unit32.java");
+        assertEquals("HISTORY_REPETITION", LongSessionLiveRunner.attribution(l3, sameTurn),
+                "同一轮里反复调用同一工具且漏交付，才是历史重复");
+    }
+
+    @Test
     void 漏改工件优先归因步骤遗漏而不是记忆缺失() throws IOException {
         LongSessionDataset.Spec l3 = spec("L3");
         ObjectNode data = baseMetrics();

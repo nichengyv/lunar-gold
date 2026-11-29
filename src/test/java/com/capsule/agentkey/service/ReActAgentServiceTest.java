@@ -103,6 +103,50 @@ class ReActAgentServiceTest {
         assertTrue(ReActAgentService.isTimeBudgetExceeded(61_000L, 60));
     }
 
+    // —— 任务规格预置契约：requestJson → RunContext ——
+
+    /** 14 个构造参数都只做保存，测试里传 null 即可（与评测的手动装配等价） */
+    private ReActAgentService bareAgent(AgentRunService runs) {
+        ReActAgentService service = new ReActAgentService(null, null, null, null, null, null,
+                null, null, null, null, null, null, null, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "agentRunService", runs);
+        return service;
+    }
+
+    private com.capsule.agentkey.agent.run.RunContext newRunContext(ReActAgentService service, long runId) {
+        return org.springframework.test.util.ReflectionTestUtils.invokeMethod(service, "createRunContext",
+                runId, 1L, 2L, 3L, "turn-1", new java.util.concurrent.atomic.AtomicBoolean(false));
+    }
+
+    @Test
+    void requestJson里的任务契约写入RunContext() {
+        com.capsule.agentkey.entity.AgentRun run = new com.capsule.agentkey.entity.AgentRun();
+        run.setRequestJson("{\"prompt\":\"x\",\"taskContract\":["
+                + "{\"path\":\"./src/A.java\",\"expectedContains\":[\"return 1;\"]}]}");
+        AgentRunService runs = org.mockito.Mockito.mock(AgentRunService.class);
+        org.mockito.Mockito.when(runs.findById(7L)).thenReturn(java.util.Optional.of(run));
+        org.mockito.Mockito.when(runs.loadPlan(7L)).thenReturn(List.of());
+
+        var ctx = newRunContext(bareAgent(runs), 7L);
+
+        assertTrue(ctx.hasTaskContract());
+        assertEquals(List.of("return 1;"), ctx.taskContract().get("src/A.java"),
+                "路径必须在解析时归一化，才能与 update_plan 的断言路径对上");
+    }
+
+    @Test
+    void 没有任务契约字段时保持旧行为() {
+        com.capsule.agentkey.entity.AgentRun run = new com.capsule.agentkey.entity.AgentRun();
+        run.setRequestJson("{\"prompt\":\"x\"}");
+        AgentRunService runs = org.mockito.Mockito.mock(AgentRunService.class);
+        org.mockito.Mockito.when(runs.findById(7L)).thenReturn(java.util.Optional.of(run));
+        org.mockito.Mockito.when(runs.loadPlan(7L)).thenReturn(List.of());
+
+        var ctx = newRunContext(bareAgent(runs), 7L);
+
+        assertFalse(ctx.hasTaskContract());
+    }
+
     // —— pending 文件变更 status 校验：批次 A3 的状态流转 ——
 
     @Test

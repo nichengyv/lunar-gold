@@ -321,6 +321,27 @@ final class LongSessionDataset {
         return contract;
     }
 
+    /**
+     * 缺失工件所属的 turn 下标（0 起）。
+     *
+     * <p>归因用：重复调用只有在「留下欠账的那个 turn」里发生，才能解释这次漏交付；
+     * 别处的重复不能冒充根因。按 series 区间渲染的路径匹配，没有 series 或对不上时返回 -1。
+     */
+    static int turnIndexOfArtifact(Spec spec, String artifact) {
+        if (spec == null || artifact == null || artifact.isBlank()) {
+            return -1;
+        }
+        String path = artifact.replace(" (missing)", "").trim();
+        for (int turn = 0; turn < spec.turns().size(); turn++) {
+            for (Map<String, Object> item : taskContractForTurn(spec, spec.turns().get(turn))) {
+                if (path.equals(item.get("path"))) {
+                    return turn;
+                }
+            }
+        }
+        return -1;
+    }
+
     private static String render(String template, Turn turn) {
         return template.replace("{first}", String.valueOf(turn.first()))
                 .replace("{last}", String.valueOf(turn.last()));
