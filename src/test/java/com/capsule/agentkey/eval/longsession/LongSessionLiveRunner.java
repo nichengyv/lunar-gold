@@ -154,6 +154,16 @@ public class LongSessionLiveRunner {
     static final String CASE_IDS_ENV = "P7_02_CASE_IDS";
 
     private static final ObjectMapper MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    /**
+     * 成功率口径标记：{@code success} 只看「交付是否达成」（工件齐全 + 无执行错误）。
+     *
+     * <p>计划收口、工具踩坑、审批/scope、计划更新次数等过程要求仍逐项核对，但只记
+     * {@code processPassed} / {@code engagementFailures}，不再让 {@code success} 与统计门禁
+     * 把「活干完了但过程不干净」算成没干完（11-29 首批 30 例的 `l2#r01`、`repo-l3#r04`）。
+     */
+    static final String SUCCESS_SEMANTICS = "outcome_only";
+    /** 评测侧显式开启的计划未完成拦截次数（产品默认 0=关闭） */
+    static final int PLAN_NUDGE_ATTEMPTS = 2;
     private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
     private static final long USER_ID = 1L;
     private static final long PROJECT_ID = 2L;
@@ -289,6 +299,8 @@ public class LongSessionLiveRunner {
         report.put("context_plan_injection", planInjection ? "on" : "off");
         report.put("context_condense", condense ? "on" : "off");
         report.put("context_condense_window_chars", condenseWindowChars);
+        // 产品默认关闭，评测显式打开；跨批次比较时必须先看这个字段
+        report.put("plan_unfinished_nudge_max_attempts", PLAN_NUDGE_ATTEMPTS);
         return report;
     }
 
@@ -500,7 +512,8 @@ public class LongSessionLiveRunner {
             // 否则会出现「success=false 但 outcomePassed=true」的自相矛盾。
             checkCoverage(metrics, metrics.errors.isEmpty(), "executionErrors", metrics.errors.size(), 0, Track.OUTCOME);
             ObjectNode data = metrics.toJson(spec, repeat);
-            data.put("success", false);
+            // errors 非空 → outcomePassed=false，success 与结果轨保持一致
+            data.put("success", data.path("outcomePassed").asBoolean());
             data.put("failureAttribution", attribution(spec, data));
             // missingArtifacts / coverageFailures 已由 toJson 从 metrics 序列化，
             // 不再用空数组覆盖——否则会抹掉上面写入的 executionErrors 明细。
@@ -585,8 +598,9 @@ public class LongSessionLiveRunner {
         if (required.minUpdatePlanCalls() > 0) {
             // 多 turn 口径：中间 turn 允许以 PLAN_INCOMPLETE 结束（后续 turn 会重新规划），
             // 所以门禁只看末轮收口；中途欠账由 planCompletionRate（最差轮）与 missingArtifacts 体现。
+            // 归过程轨：末轮计划没标完但工件全对，属于「收口纪律」问题，不是交付缺失。
             checkCoverage(metrics, !metrics.finalPlan.isEmpty() && metrics.finalTurnPlanCompletionRate() >= 1.0,
-                    "planCompletion", (long) (metrics.finalTurnPlanCompletionRate() * 100), 100, Track.OUTCOME);
+                    "planCompletion", (long) (metrics.finalTurnPlanCompletionRate() * 100), 100, Track.PROCESS);
         }
         if (required.requireMemoryProbe()) {
             String finalAnswer = metrics.answers.isEmpty() ? "" : metrics.answers.get(metrics.answers.size() - 1);
@@ -596,11 +610,15 @@ public class LongSessionLiveRunner {
         }
         int incompleteFailures = incompleteFailures(metrics.completionReasons, metrics.incompleteTurns,
                 spec.turns().size() > 1);
-        checkCoverage(metrics, incompleteFailures == 0, "incompleteTurns", incompleteFailures, 0, Track.OUTCOME);
+        // 归过程轨：中途 STAGNANT_ROUNDS / 预算停止是产品的自保行为，只要最终工件齐全，
+        // 就不应把「被安全停止过一轮」等同于「活没干完」。
+        checkCoverage(metrics, incompleteFailures == 0, "incompleteTurns", incompleteFailures, 0, Track.PROCESS);
         checkCoverage(metrics, metrics.errors.isEmpty(), "executionErrors", metrics.errors.size(), 0, Track.OUTCOME);
 
         ObjectNode data = metrics.toJson(spec, repeat);
-        boolean success = missing.isEmpty() && metrics.coverageFailures.isEmpty();
+        // 结果分只看交付是否达成：工件齐全且无执行错误。计划收口、工具踩坑、审批/scope 等
+        // 过程要求记在 PROCESS / ENGAGEMENT 轨，单独输出 processPassed，不再把 success 判负。
+        boolean success = data.path("outcomePassed").asBoolean();
         data.put("success", success);
         data.put("failureAttribution", success ? "NONE" : attribution(spec, data));
         return new RunOutcome(data, success, data.path("failureAttribution").asText());
@@ -688,10 +706,14 @@ public class LongSessionLiveRunner {
     /**
      * 门禁分轨：结果 / 过程 / 参与度。
      *
-     * <p>{@code success} 仍是三者全过的合取，保持与历史报告可比；
-     * 但报告会分别输出结果分与过程分，避免把「过程要求未达标」误读成「活没干完」。
-     * 例：L1 结算题要求先读一个不存在的文件再恢复；模型直接 list_dir 绕过后，
-     * 工件 12/12 全对，却因 {@code toolFailures=0} 被判失败——那属于过程分未达标。
+     * <p>{@code success} 只取结果轨（工件齐全 + 无执行错误），过程与参与度单独输出
+     * {@code processPassed} / {@code engagementFailures}，不再参与 {@code success} 的合取。
+     * 11-29 的首批 30 例基线暴露了两个反面例子：`l2#r01` 工件 24/24 全对但末轮计划只标完 3/4，
+     * `repo-l3#r04` 工件 60/60 全对但中途一轮被 `STAGNANT_ROUNDS` 安全停止——旧口径把两者
+     * 都记成结果失败，于是「收口纪律」和「交付缺失」在统计上无法区分。现在它们只影响过程分。
+     *
+     * <p>例：L1 结算题要求先读一个不存在的文件再恢复；模型直接 list_dir 绕过后，
+     * 工件 12/12 全对，过程分未达标——这正是分轨要保留的信号。
      */
     enum Track { OUTCOME, PROCESS, ENGAGEMENT }
 
@@ -765,6 +787,9 @@ public class LongSessionLiveRunner {
         root.put("ask_user", askUser ? "on" : "off");
         root.put("max_seconds_per_turn", maxSeconds);
         root.put("prompt_version", "coding-system@v1");
+        // 口径标记：success 只取结果轨（工件齐全 + 无执行错误），过程/参与度单列。
+        // 与 11-29 之前的报告不可直接比成功率，跨版本比较必须先看这个字段。
+        root.put("success_semantics", SUCCESS_SEMANTICS);
         root.put("api_key_persisted", false);
         ArrayNode runs = root.putArray("runs");
         outcomes.forEach(o -> runs.add(o.data()));
@@ -819,6 +844,7 @@ public class LongSessionLiveRunner {
         decision.put("eligible", eligible);
         decision.put("shapeComplete", shapeComplete);
         decision.put("gatePassed", gatePassed);
+        decision.put("successSemantics", SUCCESS_SEMANTICS);
         decision.put("providerFailureRate", providerFailureRate);
         decision.put("failedRuns", failed.size());
         decision.put("planRelatedFailures", planFailures);
@@ -833,7 +859,7 @@ public class LongSessionLiveRunner {
             summary = "样本不足（每层需 ≥" + LongSessionDataset.MIN_CASES_PER_LEVEL
                     + "）或 provider 失败率过高，只作冒烟/诊断，不触发统计结论";
         } else if (!gatePassed) {
-            summary = "样本达标但统计门禁未通过：" + statistics.path("reasons");
+            summary = "样本达标但统计门禁未通过（success 只算结果轨）：" + statistics.path("reasons");
         } else if (rule2) {
             summary = "统计门禁通过；计划类失败过半，优先排查计划跟踪";
         } else if (rule3) {
@@ -939,7 +965,7 @@ public class LongSessionLiveRunner {
                                           WorkspaceFileService fileService, AgentRuleRepository ruleRepo,
                                           ToolRegistry tools, ToolApprovalRegistry approvals,
                                           CommandService commandService) {
-        return new ReActAgentService(client, tools, mock(DocumentService.class),
+        ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
                 projectService, fileService, mock(McpToolBridge.class), ruleRepo, approvals,
                 new ScopeConstraintService(), new SessionPermissionTracker(),
                 new PromptCatalog(new MockEnvironment()),
@@ -947,6 +973,10 @@ public class LongSessionLiveRunner {
                 new VerifyService(new AgentVerifyProperties(), commandService),
                 new RepoMapService(new AgentRepoMapProperties(),
                         new CodeIndexService(new LightweightCodeIndexer())));
+        // 评测显式打开「计划未完成拦截」（产品默认关闭）：模型输出「下一步…」后不调工具就结束，
+        // 实测会让某个 turn 整段欠交付；打开后由主循环推回一轮继续执行。
+        ReflectionTestUtils.setField(agent, "planUnfinishedNudgeMaxAttempts", PLAN_NUDGE_ATTEMPTS);
+        return agent;
     }
 
     /**
@@ -1101,8 +1131,10 @@ public class LongSessionLiveRunner {
         final List<String> errors = new ArrayList<>();
         /** 病态重复的次数按 turn 记账（turn 号 1 起，与报告里的「第 N 轮」一致） */
         final java.util.Map<Integer, Integer> repeatedCallsByTurn = new LinkedHashMap<>();
-        /** 每个 turn 收口时的计划完成率，按 turn 顺序排列 */
+        /** 每个 turn 收口时的计划完成率，按 turn 顺序排列；-1 表示该轮自始至终没提交计划 */
         final List<Double> planCompletionByTurn = new ArrayList<>();
+        /** 自始至终没提交计划的 turn 数（空转轮），用于暴露「计划 100% 却整段没做」 */
+        int turnsWithoutPlan = 0;
         final List<String> answers = new ArrayList<>();
         final List<String> completionReasons = new ArrayList<>();
         final List<String> runStates = new ArrayList<>();
@@ -1130,7 +1162,14 @@ public class LongSessionLiveRunner {
             if (currentTurn < 0) {
                 return;
             }
-            planCompletionByTurn.add(planSeenInTurn ? rateOf(finalPlan) : 1.0);
+            if (!planSeenInTurn) {
+                // 11-30 实测：模型被误判成问答轮后整轮不调工具、不提交计划，
+                // 旧口径把它记为 1.0，于是「计划全绿但整段没做」从报告里看不出来。
+                planCompletionByTurn.add(-1.0);
+                turnsWithoutPlan++;
+                return;
+            }
+            planCompletionByTurn.add(rateOf(finalPlan));
         }
 
         /**
@@ -1148,7 +1187,7 @@ public class LongSessionLiveRunner {
         }
 
         /**
-         * 会话级计划完成率：取各 turn 收口时的最差一轮。
+         * 会话级计划完成率：取各 turn 收口时的最差一轮（跳过没有提交计划的轮，见 turnsWithoutPlan）。
          *
          * <p>只看末轮会掩盖中途欠账（11-29 实测 turn 7 留了 5 步未做，报告仍显示 1.0）。
          * 中途 turn 未收口本身不直接判失败（多 turn 口径允许），但必须在这个数字上看得见。
@@ -1156,7 +1195,11 @@ public class LongSessionLiveRunner {
          */
         double planCompletionRate() {
             if (!planCompletionByTurn.isEmpty()) {
-                return planCompletionByTurn.stream().mapToDouble(Double::doubleValue).min().orElse(1.0);
+                return planCompletionByTurn.stream()
+                        .filter(v -> v >= 0)
+                        .mapToDouble(Double::doubleValue)
+                        .min()
+                        .orElse(1.0);
             }
             return rateOf(finalPlan);
         }
@@ -1216,6 +1259,7 @@ public class LongSessionLiveRunner {
             node.put("planCompletionRate", planCompletionRate());
             node.put("finalTurnPlanCompletionRate", finalTurnPlanCompletionRate());
             node.set("planCompletionByTurn", MAPPER.valueToTree(planCompletionByTurn));
+            node.put("turnsWithoutPlan", turnsWithoutPlan);
             node.set("deletedPlanSteps", MAPPER.valueToTree(deletedPlanSteps));
             node.put("noProgress", noProgress);
             node.put("maxRounds", maxRounds);
@@ -1250,8 +1294,8 @@ public class LongSessionLiveRunner {
             // 避免复核时把「被截断」误读成「模型没写」。
             this.answers.forEach(a -> answers.add(a.length() <= 1000 ? a : a.substring(0, 1000) + "…"));
             node.set("answerLengths", MAPPER.valueToTree(answerLengths));
-            // 双轨制：success 仍为三者合取；这里额外给出「结果是否达成」与「过程是否合规」，
-            // 便于区分「活没干完」和「没按指定路径干」。
+            // 双轨制：success 只取结果轨（工件 + 执行错误），过程/参与度单列，
+            // 便于区分「活没干完」和「干完了但过程不合规」。
             node.set("outcomeFailures", MAPPER.valueToTree(outcomeFailures));
             node.set("processFailures", MAPPER.valueToTree(processFailures));
             node.set("engagementFailures", MAPPER.valueToTree(engagementFailures));
@@ -1259,6 +1303,7 @@ public class LongSessionLiveRunner {
             // 写入 outcomeFailures，这里是兜底——崩溃路径等跳过 evaluate() 的场景也不会误判通过。
             node.put("outcomePassed", outcomeFailures.isEmpty() && errors.isEmpty());
             node.put("processPassed", processFailures.isEmpty());
+            node.put("successSemantics", SUCCESS_SEMANTICS);
             return node;
         }
     }

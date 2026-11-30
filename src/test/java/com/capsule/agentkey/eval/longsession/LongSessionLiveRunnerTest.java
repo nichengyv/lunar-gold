@@ -586,7 +586,8 @@ class LongSessionLiveRunnerTest {
 
             LongSessionLiveRunner.RunOutcome outcome = LongSessionLiveRunner.evaluate(spec, 1, workspace, metrics);
 
-            assertFalse(outcome.success(), "过程门禁未达标时 success 仍应为 false，保持与历史报告可比");
+            assertTrue(outcome.success(),
+                    "success 只取结果轨：工件全齐、无执行错误即通过；过程分单独判");
             assertTrue(outcome.data().path("outcomePassed").asBoolean(),
                     "工件全齐、计划收口、记忆通过，结果分应为通过；实际 outcomeFailures="
                             + outcome.data().path("outcomeFailures"));
@@ -622,6 +623,67 @@ class LongSessionLiveRunnerTest {
     }
 
     /** 与 selfCheckSpec 相同，但要求「至少失败一次并恢复」，用于复现 L1 结算题的过程门禁。 */
+    /**
+     * 11-29 首批 30 例基线的两例误判回归：`l2#r01`（工件全对、末轮计划只标完 75%）与
+     * `repo-l3#r04`（工件全对、中途一轮被 STAGNANT_ROUNDS 安全停止）。
+     *
+     * <p>两者旧口径都记成结果失败；现在只应影响过程分，工件齐全 + 无执行错误即为 success。
+     */
+    @Test
+    void 计划未收口与安全停止只影响过程分不影响结果分() throws Exception {
+        LongSessionDataset.Spec spec = selfCheckSpec();
+        Path workspace = Files.createTempDirectory("dual-track-plan-");
+        try {
+            LongSessionDataset.materialize(spec, workspace);
+            for (Map.Entry<String, String> artifact : LongSessionDataset.expectedArtifacts(spec).entrySet()) {
+                Path file = workspace.resolve(artifact.getKey());
+                Files.writeString(file, Files.readString(file) + "\n// " + artifact.getValue() + "\n");
+            }
+
+            // 场景一：末轮 PLAN_INCOMPLETE，计划 2 步只标完 1 步（对应 l2#r01）
+            LongSessionLiveRunner.Metrics unfinished = new LongSessionLiveRunner.Metrics();
+            unfinished.updatePlanCalls = 2;
+            unfinished.executeTurns = 2;
+            unfinished.modelCalls = 10;
+            unfinished.completionReasons.addAll(List.of("COMPLETED:VERIFY_PASSED", "INCOMPLETE:PLAN_INCOMPLETE"));
+            unfinished.answers.addAll(List.of("已完成 F01。", "全部完成，记忆锚点原值：SELF-CHECK-ANCHOR-42"));
+            unfinished.recordPlan(List.of(
+                    new PlanStep("修复 F01", "completed", "f01", null),
+                    new PlanStep("修复 F02", "completed", "f02", null)));
+            unfinished.recordPlan(List.of(
+                    new PlanStep("修复 F01", "completed", "f01", null),
+                    new PlanStep("修复 F02", "pending", "f02", null)));
+
+            LongSessionLiveRunner.RunOutcome soft = LongSessionLiveRunner.evaluate(spec, 1, workspace, unfinished);
+            assertTrue(soft.success(), "工件全齐时末轮计划没标完只算过程问题，success 应为 true");
+            assertTrue(soft.data().path("outcomePassed").asBoolean(),
+                    "outcomeFailures 应为空；实际 " + soft.data().path("outcomeFailures"));
+            assertFalse(soft.data().path("processPassed").asBoolean(), "计划未收口应记为过程未达标");
+            String softProcess = soft.data().path("processFailures").toString();
+            assertTrue(softProcess.contains("planCompletion"), "过程分应保留 planCompletion 明细：" + softProcess);
+            assertTrue(softProcess.contains("incompleteTurns"), "末轮未收口应记 incompleteTurns：" + softProcess);
+
+            // 场景二：中途一轮被 STAGNANT_ROUNDS 安全停止，之后补齐（对应 repo-l3#r04）
+            LongSessionLiveRunner.Metrics stopped = new LongSessionLiveRunner.Metrics();
+            stopped.updatePlanCalls = 3;
+            stopped.executeTurns = 2;
+            stopped.modelCalls = 12;
+            stopped.completionReasons.addAll(List.of("INCOMPLETE:STAGNANT_ROUNDS", "COMPLETED:VERIFY_PASSED"));
+            stopped.answers.addAll(List.of("被安全停止。", "全部完成，记忆锚点原值：SELF-CHECK-ANCHOR-42"));
+            stopped.recordPlan(List.of(
+                    new PlanStep("修复 F01", "completed", "f01", null),
+                    new PlanStep("修复 F02", "completed", "f02", null)));
+
+            LongSessionLiveRunner.RunOutcome safeStop = LongSessionLiveRunner.evaluate(spec, 1, workspace, stopped);
+            assertTrue(safeStop.success(), "产品主动安全停止过一次但工件全齐，success 应为 true");
+            assertFalse(safeStop.data().path("processPassed").asBoolean(), "硬 INCOMPLETE 仍要留在过程分里");
+            assertTrue(safeStop.data().path("processFailures").toString().contains("incompleteTurns"));
+            assertEquals(0, safeStop.data().path("outcomeFailures").size());
+        } finally {
+            LongSessionDataset.deleteRecursively(workspace);
+        }
+    }
+
     private static LongSessionDataset.Spec selfCheckSpecWithToolFailureGate() {
         LongSessionDataset.Spec base = selfCheckSpec();
         LongSessionDataset.RequiredCoverage coverage = new LongSessionDataset.RequiredCoverage(
