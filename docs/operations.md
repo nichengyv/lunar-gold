@@ -1,6 +1,6 @@
 # 部署运维手册（Agent Gateway v3）
 
-> 当前状态与测试基线以 [STATUS.md](STATUS.md) 为准；系统设计看 [design.md](design.md)，当前实现看 [architecture/](architecture/README.md)。
+> 当前状态与测试基线以 [STATUS.md](STATUS.md) 为准；定位与路线图看 [POSITIONING_PLAN.md](POSITIONING_PLAN.md)，当前实现看 [architecture/](architecture/README.md)。
 
 ---
 

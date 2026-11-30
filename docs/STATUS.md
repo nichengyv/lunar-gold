@@ -1,14 +1,26 @@
 # Lunar Gold（金月）· 项目状态速查
 
 > 进入项目先读这一页；细节按「文档导航」跳转，本文只保留当前状态与产品边界。
-> 更新日期：2026-11-28；基线提交 `9eea7eb`（master）。0.1.4 于 2026-11-24 发布（tag `v0.1.4`，GitHub Release 已公开）：插件中心/插件管理器、安装包内置 Node 运行时、橙色主题、拖拽上传、R8a 任务边界与停止原因等。R8b～R8e、联网搜索产品化、P8-01 收口已提交；11-28 又提交了 L2 冒烟暴露的两项产品修复（搜索深度、契约路径预检）与 L2 数据集调整，详见 [handover-20261126.md](handover-20261126.md)。
-> 后端 **765 tests / 0 failure / 18 skipped**（`mvn clean test`，2026-11-28）；前端 `vue-tsc` 通过、Vitest 117 例、Playwright 3 条通过。真实模型门禁：**L1 26/30（95% 下界 0.7032）、L2 20/20（下界 0.839）均达标**；L3 需在当前代码上重跑（L4～L8 未跑）。
+> 更新日期：2026-11-30；基线提交 `eb6e0af`（master）。0.1.4 于 2026-11-24 发布（tag `v0.1.4`，GitHub Release 已公开）：插件中心/插件管理器、安装包内置 Node 运行时、橙色主题、拖拽上传、R8a 任务边界与停止原因等。R8b～R8e、联网搜索产品化、P8-01 收口已提交。**2026-11-30**：完成 L1/L2/L3 新口径 30 例基线（三层各 10/10），并新立项 R9 定位与差异化建设（见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md)）。
+> 后端 **765 tests / 0 failure / 18 skipped**（`mvn clean test`，2026-11-28）；前端 `vue-tsc` 通过、Vitest 117 例、Playwright 3 条通过。真实模型门禁：**新口径 30 例（L1/L2/L3 各 10）三层均 10/10、95% 下界 0.7225**，见 [TESTING.md](TESTING.md) §4.0；评测已降为发版前 smoke（L4～L8 未跑）。
 
 ## 一句话定位
 
-Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面端是首个完整客户端。Phase 0～7 已收口，Phase 8 并入 R7；R8「会话状态与上下文治理」代码已收尾并提交（剩真实模型 A/B），当前主线是 R7 长任务能力的真实模型门禁验证（L1/L2 已达标，L3 待重跑）。
+Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面端是首个完整客户端。Phase 0～7 已收口，R8「会话状态与上下文治理」代码已交付；长任务评测 L1～L3 新口径 30 例已全部达标。**当前主线：R9 定位与差异化建设**（方案已定、未开工，见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md)）。
 
-## 当前主线：R8 会话状态与上下文治理（代码完成，真实模型 A/B 待凭据）
+## 当前主线：R9 定位与差异化建设（方案已定，未开工）
+
+| 里程碑 | 内容 | 状态 |
+|---|---|---|
+| M0 | 文档收敛 + 评测降为发版前 smoke | 已完成（2026-11-30） |
+| M1 | 架构图一期：依赖图 + 语义缩放 + 架构简报 | 未开始 |
+| M2 | 首启体验：demo 仓库 + 一键任务 + 撤回演示 | 未开始 |
+| M3 | 撤回完整性：`run_command` 副作用纳入撤回与变更版本 | 未开始 |
+| M4 | 架构图二期：方法级调用图 | 未开始 |
+
+范围、验收与风险见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md)。
+
+## R8 会话状态与上下文治理（已收口）
 
 | 子项 | 状态 | 已完成内容 | 剩余 |
 |---|---|---|---|
@@ -19,7 +31,7 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 | R8e 提示词场景拆分 | 已完成（已提交） | `qa`/`coding` 分场景、`PromptScenarioSelector` 自动判定、qa 不注入旧任务态、`promptScenario` 可观测 | 真实会话误判率抽样 |
 | 联网搜索产品化 | 已实现并验证（已提交） | Tavily BYOK、开关默认关闭、按 ready 暴露工具、系统提示分联网/未联网、设置页与聊天页入口 | 回答来源 URL 稳定性 |
 
-> 逐条实现与测试结论见 [UPDATE_PLAN 14.12.7](UPDATE_PLAN.md)；本轮交接见 [handover-20261126.md](handover-20261126.md)。
+> 逐条实现与测试结论见 git 历史（原 UPDATE_PLAN 14.12.7，文档已收敛）。
 
 ## R7 长任务能力（收尾）
 
@@ -43,12 +55,12 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 - 执行中可调用 `ask_user_question` 向用户提问（仅 root agent；卡片默认不设等待上限，靠停止/取消退出，可用 `AGENT_ASK_USER_MAX_WAIT_SECONDS` 配置；断线可还原卡片；推荐项由智能体标注）
 - 崩溃后仅 `RUNNING` 可手动续跑；工具副作用按 at-least-once 语义可能重复执行
 - 尚未支持自动续跑；子智能体默认关闭，仅根 Run 可委派且深度固定为 1
-- 桌面端可在设置页添加本机 stdio MCP server；其命令等同本机进程执行，只应添加可信来源；0.1.4 起提供「插件管理器」（已安装列表 + 工具清单预览 + 测试连接 + 配置导入导出，引导为弹窗内轻量提示，原在线市场与安装指引页已移除；安装包内置 Node 运行时，npx 类 server 免装环境），见 [UPDATE_PLAN 5.4](UPDATE_PLAN.md)
-- 远程 HTTP/SSE MCP（M2）暂缓，随插件中心阶段 3 统一规划，见 [UPDATE_PLAN 5.3](UPDATE_PLAN.md)
+- 桌面端可在设置页添加本机 stdio MCP server；其命令等同本机进程执行，只应添加可信来源；0.1.4 起提供「插件管理器」（已安装列表 + 工具清单预览 + 测试连接 + 配置导入导出，引导为弹窗内轻量提示，原在线市场与安装指引页已移除；安装包内置 Node 运行时，npx 类 server 免装环境）；阶段 2/3 待办见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md) §10
+- 远程 HTTP/SSE MCP（M2）暂缓，随插件中心阶段 3 统一规划，见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md) §10
 
 ## 文档导航
 
-完整索引与「事实归属」见 [README.md](README.md)。常用入口：未完成计划与阈值 → [UPDATE_PLAN.md](UPDATE_PLAN.md)（第 14 节）；完成证据 → [COMPLETED_WORK.md](COMPLETED_WORK.md)；架构实现 → [architecture/README.md](architecture/README.md)；命令与排障 → [operations.md](operations.md)；新会话接手 → [handover-20261126.md](handover-20261126.md)。
+完整索引与「事实归属」见 [README.md](README.md)。常用入口：当前主线与排期 → [POSITIONING_PLAN.md](POSITIONING_PLAN.md)；架构实现 → [architecture/README.md](architecture/README.md)；命令与排障 → [operations.md](operations.md)；评测方法与基线 → [TESTING.md](TESTING.md)；决策理由 → [decisions-remediation-and-positioning.md](decisions-remediation-and-positioning.md)。
 
 ## 改代码前先读
 
@@ -69,7 +81,7 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 | 重启残局 | `RUNNING` 崩溃 → `FAILED/PROCESS_RESTARTED` + 保留 checkpoint，用户手动续跑；`WAITING_APPROVAL` / `WAITING_USER_INPUT` 终止且不可续跑 |
 | 审批 | 挂起 120s 自动拒绝；残留审批随 Run 终止，不再接受批准 |
 | 撤销 | `revert-run` / `revert-session` 只回滚平台记录的文件改动，命令等外部副作用不撤销 |
-| MCP | 仅支持 stdio；MCP 进程失败不阻塞主流程；用户自助 server 仅桌面端，命令以当前用户权限运行，环境变量 AES-GCM 加密后存本地库；0.1.4 规划插件中心（市场/一键安装），见 UPDATE_PLAN 5.4 |
+| MCP | 仅支持 stdio；MCP 进程失败不阻塞主流程；用户自助 server 仅桌面端，命令以当前用户权限运行，环境变量 AES-GCM 加密后存本地库；插件中心阶段 1 已随 0.1.4 交付，阶段 2/3 见 POSITIONING_PLAN §10 |
 | 平台 | 当前只适配 Windows；PowerShell 5 与 NSIS 打包限制见 operations.md |
 | 完成判定 | 计划收口已强制（R7b 口径），验证命令支持自动探测；纯 Java 裸源码支持有界全量编译；计划步骤可声明确定性工件/验证证据契约，候选完成与收口都重新核对，证据不满足的 completed 会降级 aborted（R7c 续）；任务规格可通过 Run 的 `requestJson.taskContract` 预置交付契约，规格覆盖的文件断言以规格为准、模型不能自拟（无该字段时休眠）；父 Run 只有在全部子 Run SUCCEEDED 后才允许 COMPLETED |
 | 子智能体 | `agent.subtasks.enabled=false` 默认关闭；开启后根 Run 可调用 `delegate_subtasks`，单次最多 4 个、串行、深度 1；子 Run 独立 state/plan/checkpoint/event，父 SSE 只转发 `subtask` 轻量状态与带 childRunId 的审批/询问 |

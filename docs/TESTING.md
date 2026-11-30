@@ -190,10 +190,11 @@
 - 过程轨仍有 2 例非满分（不影响结果判定）：L1 `r07` 计划完成率 0.6（`incompleteTurns=1`）、L2 `r03` 0.67（`incompleteTurns=1`），只记 `processFailures`。
 - 修复生效证据：30 例日志中 `scenario=qa` **0 次**（11-29 失败例的根因已消除）；`plan-unfinished-nudge` 触发 **0 次**——说明起效的是场景判定修复 + 去掉工具节流，拦截门只是兜底，本轮未参与通过。
 - 与 11-29 批次**不可比**（数据集 prompt、`success` 语义、场景判定、拦截门均有变更），旧批次数据见 §4.0.1 存档，只作历史对照。
+- **评测投入节奏（2026-11-30 起，D24）**：全量 30 例只在发版前、或改动触及计划契约 / 上下文管线 / 工具链 / 场景判定时运行；日常为每层 2 例 smoke（L1 `#r01`、L2 `#r01`、L3 两个数据集各 `#r01`，约 40 分钟 / 190 万 token），只判「无退化」。口径与恢复全量的条件见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md) §6。
 
 ### 4.0.1 上一版基线存档：2026-11-29 批次（历史，不与本批混比）
 
-> 这是「任务规格预置交付契约」（`taskContract`，见 UPDATE_PLAN 第 61 行）+ 修正后归因/完成率口径下的
+> 这是「任务规格预置交付契约」（`taskContract`）+ 修正后归因/完成率口径下的
 > 首批正式基线，报告 `eval/runtime-reports/long-session-20261129-223536-993.json`。
 > **判定：`eligible=true`、`shapeComplete=true`、`gatePassed=false`**——样本达标但统计门禁未通过。
 > 下方 4.1 / 4.2 属旧口径，不与任何批次混比。
@@ -364,13 +365,13 @@ mvn '-Dtest=LongSessionLiveRunner' test
 16. **换非 DeepSeek 供应商时的两个坑（11-29 在 MaaS 端点实测）**：
     - **base URL 不能带 `/v1`**：`SpringAiChatModelConfig` 用 `agent.spring-ai.completions-path`（默认 `/v1/chat/completions`）剥掉 `/chat/completions` 后把 `/v1` 拼到 base 后面；按生态惯例把 base 写成 `https://maas.qianwenaiapi.com/compatible-mode/v1` 时实际请求变成 `/compatible-mode/v1/v1/chat/completions`，供应商返回 `404: Unknown`（评测侧表现为 `ModelOrProvider`、`modelCalls=1`、0 token）。正确写法是 `https://maas.qianwenaiapi.com/compatible-mode`（不带 `/v1`）。要真正支持多供应商，应在配置层做归一化。
     - **模型名必须与端点 `/models` 一致**：`LUNARGOLD_LIVE_MODEL` 默认 `deepseek-flash`，该 MaaS 端点（191 个模型）里没有这个名字，对应的是 `deepseek-v4.1-flash`；名字不对时错误体为空，只看到 `404: Unknown`，需要客户端兜底提示。
-    - 兼容性已验证：`deepseek-v4.1-flash` 支持流式、`tool_calls`、`usage.prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`，字段足够评测统计。产品侧改进项见 UPDATE_PLAN 第 2 节「多供应商接入」。
+    - 兼容性已验证：`deepseek-v4.1-flash` 支持流式、`tool_calls`、`usage.prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`，字段足够评测统计。产品侧改进项见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md) §10「多供应商兼容」。
 17. **计划步骤 `completed` 与 `aborted` 的区别，以及「契约死局」（11-29 实测）**：
     - **`completed`**：必须过证据核对——有验收契约的步骤要满足声明的工件内容/验证，任一条不满足则整次 `update_plan` 被拒并保留上一份有效快照；首次提交不能直接 `completed`，须先 `in_progress`；有契约的 `completed` 不能重开（防绕过审计）。
     - **`aborted`**：表示「放弃、不再推进」，不校验任何证据，可从任意状态进入；但它是**欠账**——`planCompletionRate = completed / 总步数`（aborted 在分母不在分子），收口时存在 aborted 就不能宣称完成；停止/轮次耗尽时系统也会把 pending/in_progress 强制降级为 aborted。
     - **实测死局**：`l3-cumulative-history-memory#r01` 在 MaaS `deepseek-v4.1-flash` 上，13:27:29 给「读取 Unit56–60」声明 `expectedContains:["return -1;"]`，13:28 把文件改成 `return 56..60`，13:28:33 标 `completed` 被证据拒绝，13:28:36 自行改标 `aborted` → 计划 2/3（66.7%），末轮 `INCOMPLETE:PLAN_INCOMPLETE`，整例归 `STEP_OMISSION`；而 60/60 工件正确、记忆锚点答对。
     - **结论**：不是框架 bug——是「读步骤写内容断言」的自相矛盾契约，叠加契约冻结与全有或全无拒绝，模型只剩「作废」这一条路，而作废又必然判未完成。同源案例：L1 `l1-single-module-refactor` r05（自写不可满足断言 → `PLAN_INCOMPLETE`）。
-    - **候选改进**见 UPDATE_PLAN 第 2 节「计划契约健壮性」。11-29 已落地 ①②③：同文件多步不同断言在声明期拒绝、带契约步骤禁止整步移除、无契约步骤可删并在工具返回/日志/报告 `deletedPlanSteps` 留痕、未开始的 pending 步骤可在声明期修正契约（开始过即冻结）。
+    - **候选改进**（历史记录，原 UPDATE_PLAN §2「计划契约健壮性」，文档已收敛）。11-29 已落地 ①②③：同文件多步不同断言在声明期拒绝、带契约步骤禁止整步移除、无契约步骤可删并在工具返回/日志/报告 `deletedPlanSteps` 留痕、未开始的 pending 步骤可在声明期修正契约（开始过即冻结）。
     - **11-29 复跑（当前代码，14:26–14:47）**：`l3-cumulative-history-memory#r01` 在 MaaS `deepseek-v4.1-flash` 上通过——`success=true`、`planCompletionRate=1.0`、12 轮全 `COMPLETED:VERIFY_PASSED`、记忆探针通过、60 个文件全改、`errors`/`missingArtifacts` 为空；21.1 分钟 / 108.8 万 token / 158 次模型调用。该次模型首轮就把 `fix` 步断言写成 `return 56..60` 并且直接随 `in_progress` 声明，未复现死局，故**不能**作为 ③ 的修复证据；③ 只覆盖「从未开始」的步骤。报告：`eval/runtime-reports/long-session-20261129-144759-431.json`。
 
 

@@ -106,7 +106,7 @@ P5-07-2 的语料 hybrid 已达 100%，无法证明精排增量，因此另建�
 
 实测后果：停止旧任务后在同一会话提问新问题，模型会因为历史里仍有「未完成的旧任务 + 半截助手消息」而继续执行旧任务。这是会话状态管理问题在上下文层的投影，不是 ReAct 循环缺陷。
 
-治理方案（R8a/R8b/R8c）见 [UPDATE_PLAN.md 14.12](../UPDATE_PLAN.md)：停止原因落库、任务边界显式注入、TaskState 只读投影、历史按 turn 裁剪、统一 `ContextPipeline` 与上下文组成可回放。
+治理方案（R8a/R8b/R8c，已落地）见 [STATUS.md](../STATUS.md) 与 git 历史：停止原因落库、任务边界显式注入、TaskState 只读投影、历史按 turn 裁剪、统一 `ContextPipeline` 与上下文组成可回放。
 
 ---
 
