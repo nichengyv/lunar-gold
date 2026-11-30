@@ -145,6 +145,11 @@ agent:
     no-progress:
       max-repeats: ${AGENT_LOOP_NO_PROGRESS_MAX_REPEATS:3}
       max-stagnant-rounds: ${AGENT_LOOP_NO_PROGRESS_MAX_STAGNANT_ROUNDS:4}
+    # 【11-30】计划未完成拦截：模型本轮没有工具调用、计划里却有 pending/in_progress 步骤时，
+    # 注入「请继续执行」并继续循环（对齐 OpenHands no-action 注入 / Claude Code Stop hook）。
+    # 只拦「声明了下一步却没执行就结束」，不强制做完所有计划。0=关闭；默认关闭，评测显式打开。
+    plan-unfinished-nudge:
+      max-attempts: ${AGENT_LOOP_PLAN_UNFINISHED_NUDGE_MAX_ATTEMPTS:0}
   # 【P5-08】单轮内连续只读工具的并发上限；写/命令仍串行并逐条审批。
   # 上限由 Runtime 用例的实际批规模（2～3）与 fixture 基准的 p95 收益确定，不按经验随意放大。
   parallel:

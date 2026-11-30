@@ -549,6 +549,72 @@ class ScriptedAgentLoopTest {
         run(client, capture, tools, new AtomicBoolean(false));
     }
 
+    // ------------------------------------------------------------------
+    // 计划未完成拦截：无工具调用但计划还有未完成步骤时推回一轮（默认关闭）
+    // ------------------------------------------------------------------
+
+    @Test
+    void 计划未完成且本轮无工具调用时注入继续提示() {
+        // 第 1 轮提交计划，第 2 轮只输出文本（实测 L3 的「下一步：读取 X」断流），
+        // 第 3 轮被拦截后把计划标完，第 4 轮正常收尾。
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofTools(List.of(
+                        new ScriptedAgentClient.ToolCallSpec("update_plan",
+                                planJson("读取项目", "completed", "修改接口", "in_progress")))),
+                ScriptedAgentClient.ScriptedTurn.ofText("下一步：继续修改接口"),
+                ScriptedAgentClient.ScriptedTurn.ofTools(List.of(
+                        new ScriptedAgentClient.ToolCallSpec("update_plan",
+                                planJson("读取项目", "completed", "修改接口", "completed")))),
+                ScriptedAgentClient.ScriptedTurn.ofText("已全部完成")));
+        Capture capture = new Capture();
+
+        ReActAgentService agent = newAgent(client, capture, List.of(new UpdatePlanTool()));
+        ReflectionTestUtils.setField(agent, "planUnfinishedNudgeMaxAttempts", 2);
+        executeAgent(agent, capture);
+
+        assertNotNull(capture.completion, "拦截后仍必须给出终态");
+        assertEquals(ReActAgentService.CompletionStatus.COMPLETED, capture.completion.status(),
+                "注入继续提示后模型补完计划，终态应为 COMPLETED");
+        List<PlanStep> last = capture.plans.get(capture.plans.size() - 1);
+        assertTrue(last.stream().allMatch(s -> "completed".equals(s.status())),
+                "计划应被模型自己标完，而不是被收尾改写成 aborted");
+    }
+
+    @Test
+    void 关闭拦截时保持原有收尾行为() {
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofTools(List.of(
+                        new ScriptedAgentClient.ToolCallSpec("update_plan",
+                                planJson("读取项目", "completed", "修改接口", "in_progress")))),
+                ScriptedAgentClient.ScriptedTurn.ofText("下一步：继续修改接口")));
+        Capture capture = new Capture();
+
+        // 默认配置 0 = 关闭，不显式设置字段
+        run(client, capture, new UpdatePlanTool());
+
+        assertEquals(ReActAgentService.CompletionStatus.INCOMPLETE, capture.completion.status(),
+                "关闭拦截时行为必须与旧版本一致");
+        assertEquals("PLAN_INCOMPLETE", capture.completion.reason());
+    }
+
+    private static String planJson(String first, String firstStatus,
+                                   String second, String secondStatus) {
+        return "{\"steps\":["
+                + "{\"title\":\"" + first + "\",\"status\":\"" + firstStatus + "\"},"
+                + "{\"title\":\"" + second + "\",\"status\":\"" + secondStatus + "\"}]}";
+    }
+
+    private void executeAgent(ReActAgentService agent, Capture capture) {
+        try {
+            agent.execute("test-key",
+                    new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
+                    "执行脚本", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
+                    "turn-loop", false, "", "", "", "", new AtomicBoolean(false), capture);
+        } finally {
+            agent.shutdownReadOnlyToolPool();
+        }
+    }
+
     private void run(ScriptedAgentClient client, Capture capture, AtomicBoolean cancelled) {
         run(client, capture, new BaseTool[0], cancelled);
     }

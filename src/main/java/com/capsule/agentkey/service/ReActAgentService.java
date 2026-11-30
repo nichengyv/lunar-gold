@@ -122,6 +122,14 @@ public class ReActAgentService {
     private int maxStagnantRounds = 4;
 
     /**
+     * 计划未完成拦截：模型本轮没有任何工具调用、计划里却还有 pending/in_progress 步骤时，
+     * 注入一次「请继续执行」并继续循环。0 表示关闭（默认关闭，评测显式打开）。
+     * 只拦「声明了下一步却没执行就结束」，不强制必须做完所有计划。
+     */
+    @org.springframework.beans.factory.annotation.Value("${agent.loop.plan-unfinished-nudge.max-attempts:0}")
+    private int planUnfinishedNudgeMaxAttempts = 0;
+
+    /**
      * R5 / P7-07：每轮从持久化快照重读计划并软注入。
      * 默认关闭：未完成 L2 A/B 前保持既有行为，显式开启后再评估。
      */
@@ -404,7 +412,7 @@ public class ReActAgentService {
                             askUserQuestionTool, agentRunService,
                             this::truncateForContext,
                             new AgentOrchestrator.Limits(maxRepeatedToolCalls, maxStagnantRounds,
-                                    maxTokensPerRun, maxSecondsPerRun),
+                                    maxTokensPerRun, maxSecondsPerRun, planUnfinishedNudgeMaxAttempts),
                             planEvidenceService);
                     orchestrator = value;
                 }

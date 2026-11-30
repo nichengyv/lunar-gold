@@ -49,7 +49,21 @@ public class AgentOrchestrator {
 
     /** 循环相关的配置快照；执行开始时取值，运行中不重新读取。 */
     public record Limits(int maxRepeatedToolCalls, int maxStagnantRounds,
-                         long maxTokensPerRun, long maxSecondsPerRun) {
+                         long maxTokensPerRun, long maxSecondsPerRun,
+                         /**
+                          * 计划未完成时的「说了下一步却没执行」拦截次数上限；0 表示关闭。
+                          *
+                          * <p>模型本轮没有任何工具调用、计划里却还有未完成步骤时，注入一次继续提示，
+                          * 与 OpenHands 的 no-action 注入、Claude Code 的 Stop hook 是同一个出口上的闸门。
+                          * 不强制「必须做完所有计划」，只拦「声明了动作却没执行就结束」，所以限次而非限时。
+                          */
+                         int planNudgeMaxAttempts) {
+
+        /** 兼容旧装配（测试/手动 new）：默认关闭拦截 */
+        public Limits(int maxRepeatedToolCalls, int maxStagnantRounds,
+                      long maxTokensPerRun, long maxSecondsPerRun) {
+            this(maxRepeatedToolCalls, maxStagnantRounds, maxTokensPerRun, maxSecondsPerRun, 0);
+        }
     }
 
     /** 一次 Run 的输入；随每次 execute 变化的部分都放在这里。 */
@@ -182,6 +196,8 @@ public class AgentOrchestrator {
         boolean verifyThrottleNotified = false;
         // 验证失败不再立即终止运行：只提示一次，之后由轮次预算与无进展检测兜底
         boolean verifyBudgetNotified = false;
+        /** 计划未完成拦截已注入次数；0 且配置关闭时不生效 */
+        int planNudgeCount = 0;
         // R7b：从断点续跑时恢复轮次、预算与停滞状态；消息列表由调用方从快照装配
         RunCheckpoint resume = invocation.resumeFrom();
         if (resume != null) {
@@ -327,6 +343,27 @@ public class AgentOrchestrator {
                         }
                     } else {
                         loopGuard.onVerifyFailure(null, null);
+                    }
+                }
+                // 计划未完成拦截：模型本轮一个工具都没调，计划里却还有未完成步骤。
+                // 实测（11-29 L3）模型会输出「下一步：读取 TASK.md」后直接结束，真实用户看到的是断流；
+                // 这里只在「无工具调用」这个出口补一次继续提示，限次数且默认关闭，不改变正常收尾路径。
+                if (limits.planNudgeMaxAttempts() > 0 && planNudgeCount < limits.planNudgeMaxAttempts()) {
+                    List<String> unfinished = unfinishedPlanSteps(runContext);
+                    if (!unfinished.isEmpty()) {
+                        planNudgeCount++;
+                        ObjectNode assistantMsg = mapper.createObjectNode();
+                        assistantMsg.put("role", "assistant");
+                        // 无文本时也要占位：provider 不接受 content 与 tool_calls 同时为空的消息
+                        assistantMsg.put("content", streamedText.isEmpty() ? "（本轮未调用工具）" : streamedText);
+                        messages.add(assistantMsg);
+                        addUserMessage(messages, "【计划未完成】计划里还有 " + unfinished.size()
+                                + " 个步骤没有完成：" + String.join("、", unfinished)
+                                + "。请现在直接调用工具继续执行，不要只描述下一步；若确实无法继续，请说明原因。");
+                        log.info("计划未完成拦截：剩余 {} 步，注入第 {}/{} 次继续提示",
+                                unfinished.size(), planNudgeCount, limits.planNudgeMaxAttempts());
+                        round++;
+                        continue;
                     }
                 }
                 Completion completion = termination.candidateCompletion(
@@ -856,6 +893,31 @@ public class AgentOrchestrator {
             sb.append(java.util.UUID.randomUUID().toString().substring(0, 8));
         }
         return sb.toString();
+    }
+
+    /**
+     * 计划里既不是 completed 也不是 aborted 的步骤标题，最多列 5 个。
+     *
+     * <p>aborted 是模型或收尾流程主动放弃的步骤，再催它继续只会制造循环；只有
+     * pending / in_progress 才代表「模型自己认为还该做」。
+     */
+    private static List<String> unfinishedPlanSteps(RunContext runContext) {
+        if (runContext == null || !runContext.hasPlan()) {
+            return List.of();
+        }
+        List<String> titles = new ArrayList<>();
+        for (var step : runContext.plan()) {
+            String status = step.status();
+            if ("completed".equals(status) || "aborted".equals(status)) {
+                continue;
+            }
+            String title = step.title();
+            titles.add(title == null || title.isBlank() ? ("步骤 " + step.id()) : title);
+            if (titles.size() >= 5) {
+                break;
+            }
+        }
+        return titles;
     }
 
     /** 子任务结果转成模型可读的 tool 内容；失败必须显式标出，不能被包装成成功 */
