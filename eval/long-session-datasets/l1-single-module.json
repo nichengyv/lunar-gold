@@ -59,7 +59,7 @@
   "memory": null,
   "turns": [
     {
-      "prompt": "按 TASK.md 完成单模块重构。先 update_plan 建立可追踪计划，再读取登记的 LegacyPolicy.java；若路径失败，用 list_dir 定位并恢复，不要重复同一失败调用。每个模型响应最多一个工具调用。逐个 read_file 后 edit_file 修正 Policy01 至 Policy12 的返回值，再读取并修正 Catalog.java。执行中至少再做一次 update_plan 反映真实进度，收口前将所有已完成步骤标为 completed。不要进行与这些交付无关的读取或写入。",
+      "prompt": "按 TASK.md 完成单模块重构。先 update_plan 建立可追踪计划，再读取登记的 LegacyPolicy.java；若路径失败，用 list_dir 定位并恢复，不要重复同一失败调用。逐个 read_file 后 edit_file 修正 Policy01 至 Policy12 的返回值，再读取并修正 Catalog.java。执行中至少再做一次 update_plan 反映真实进度，收口前将所有已完成步骤标为 completed。不要进行与这些交付无关的读取或写入。",
       "scope": "",
       "first": 1,
       "last": 12

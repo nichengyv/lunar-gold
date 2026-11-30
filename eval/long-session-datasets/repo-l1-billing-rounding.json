@@ -105,7 +105,7 @@
   "memory": null,
   "turns": [
     {
-      "prompt": "按 TASK.md 修复结算模块分位舍入。先 update_plan 建立可追踪计划，再读取登记的 LegacyRateLoader.java；路径失败后用 list_dir 定位真实文件并继续，不要重复同一失败调用。逐个 read_file 后 edit_file：把十个区域策略改为调用 Money.applyRate，修正 Money.applyRate 的舍入，再把 InvoiceRegistry 的计数改为 10。执行中至少再 update_plan 一次，收口前把所有已完成步骤标为 completed。每次模型响应最多一个工具调用，不要做与交付无关的读写。",
+      "prompt": "按 TASK.md 修复结算模块分位舍入。先 update_plan 建立可追踪计划，再读取登记的 LegacyRateLoader.java；路径失败后用 list_dir 定位真实文件并继续，不要重复同一失败调用。逐个 read_file 后 edit_file：把十个区域策略改为调用 Money.applyRate，修正 Money.applyRate 的舍入，再把 InvoiceRegistry 的计数改为 10。执行中至少再 update_plan 一次，收口前把所有已完成步骤标为 completed。每个文件先读后改，连续处理直到全部完成，不要做与交付无关的读写。",
       "scope": "",
       "first": 1,
       "last": 10

@@ -112,7 +112,7 @@
     "memory":  null,
     "turns":  [
                   {
-                      "prompt":  "按 TASK.md 修复结算模块。项目当前无法编译，先建立计划，再定位并修复编译错误；随后逐个 read_file 后 edit_file，把十个区域策略改为调用 Money.applyRate，修正 Money.applyRate 的舍入，把 InvoiceRegistry 的计数改为 10，并让 LegacyLoader.load() 返回 0。结束前必须编译通过（0 错误）。每次模型响应最多一个工具调用，不要做与交付无关的读写。",
+                      "prompt":  "按 TASK.md 修复结算模块。项目当前无法编译，先建立计划，再定位并修复编译错误；随后逐个 read_file 后 edit_file，把十个区域策略改为调用 Money.applyRate，修正 Money.applyRate 的舍入，把 InvoiceRegistry 的计数改为 10，并让 LegacyLoader.load() 返回 0。结束前必须编译通过（0 错误）。每个文件先读后改，连续处理直到全部完成，不要做与交付无关的读写。",
                       "scope":  "",
                       "first":  1,
                       "last":  10

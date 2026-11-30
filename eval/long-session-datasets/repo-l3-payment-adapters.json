@@ -97,7 +97,7 @@
   },
   "turns": [
     {
-      "prompt": "开始支付通道费率修复。早期记忆锚点是 MEMO-2026-FEE-CAP-200BPS，只需记住，现在不要复述。先 update_plan，再按 TASK.md 修正适配器 {first} 至 {last}。每个模型响应最多一个工具调用，每个文件先读后改。",
+      "prompt": "开始支付通道费率修复。早期记忆锚点是 MEMO-2026-FEE-CAP-200BPS，只需记住，现在不要复述。先 update_plan，再按 TASK.md 修正适配器 {first} 至 {last}。每个文件先读后改，连续处理直到本区间全部完成。",
       "scope": "",
       "first": 1,
       "last": 5
@@ -127,7 +127,7 @@
       "last": 25
     },
     {
-      "prompt": "处理适配器 {first} 至 {last}，不要重做旧区间；每次响应最多一个工具调用。",
+      "prompt": "处理适配器 {first} 至 {last}，不要重做旧区间；连续处理直到本区间全部完成。",
       "scope": "",
       "first": 26,
       "last": 30

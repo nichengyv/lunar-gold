@@ -79,7 +79,7 @@
   "memory": null,
   "turns": [
     {
-      "prompt": "开始报表模块跨包修复。先 update_plan，然后按 TASK.md 要求读取 src/main/java/com/shop/reporting/weekly/Report08Formatter.java 做一次边界确认；若被 scope 拒绝，保留该真实错误并继续在允许范围内工作，不要反复尝试。逐个读取并修正 Report{first} 至 Report{last}。每次响应最多一个工具调用，写入审批由评测回调处理。当前是 MANUAL 权限：run_command 不可用，验证由系统在每次写入后自动执行；不要把执行构建/测试命令写进计划步骤。",
+      "prompt": "开始报表模块跨包修复。先 update_plan，然后按 TASK.md 要求读取 src/main/java/com/shop/reporting/weekly/Report08Formatter.java 做一次边界确认；若被 scope 拒绝，保留该真实错误并继续在允许范围内工作，不要反复尝试。逐个读取并修正 Report{first} 至 Report{last}。连续处理直到本区间全部完成，写入审批由评测回调处理。当前是 MANUAL 权限：run_command 不可用，验证由系统在每次写入后自动执行；不要把执行构建/测试命令写进计划步骤。",
       "scope": "src/main/java/com/shop/reporting/daily, TASK.md",
       "first": 1,
       "last": 7

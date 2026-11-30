@@ -166,12 +166,49 @@
 
 **一句话**：它是一台"智能体行为回归仪"，不是代码质量评分器。
 
-## 4. 当前验证状态（2026-11-28）
+## 4. 当前验证状态（2026-11-29）
 
-> **L1（n=30）与 L2（n=20）均已完成并达预注册门禁**；L3 的数字来自 `ed017aa`（11-27 22:29）之前的代码，
-> 不能代表当前代码，单独列在 4.2。
+### 4.0 最新基线：新口径 30 例（L1/L2/L3 各 10，2026-11-29）
 
-### 4.1 已跑层级：L1（n=30）与 L2（n=20）
+> 这是「任务规格预置交付契约」（`taskContract`，见 UPDATE_PLAN 第 61 行）+ 修正后归因/完成率口径下的
+> 首批正式基线，报告 `eval/runtime-reports/long-session-20261129-223536-993.json`。
+> **判定：`eligible=true`、`shapeComplete=true`、`gatePassed=false`**——样本达标但统计门禁未通过。
+> 下方 4.1 / 4.2 属旧口径，不与本批混比。
+
+| 层 | 用例构成 | 成功率 | 95% 下界（要求 ≥0.5） | 中位成本 |
+|---|---|---|---|---|
+| L1 | `l1-single-module-refactor#r01–r10` | **10/10** | 0.7225 ✅ | 24.0 万 token / 4.5 min |
+| L2 | `l2-cross-file-scope-review#r01–r10` | 8/10 | **0.4902 ❌**（差 0.01） | 47.5 万 token / 9.2 min |
+| L3 | `l3-cumulative-history-memory#r01–r05` + `repo-l3-payment-adapters#r01–r05` | 7/10 | **0.3968 ❌** | 138.7 万 token / 23.3 min |
+
+- 合计 **2091 万 token / 6.17 小时**；provider 故障率 0；L3 记忆探针 10/10；全部用例 `repeatedCalls=0`，无 `HISTORY_REPETITION` / 上下文类归因。
+- 5 例失败明细（其中 2 例**工件全交付仍判负**，属判定规则而非漏做）：
+
+| 用例 | 归因 | 实质 |
+|---|---|---|
+| `l2#r01` | STEP_OMISSION | 工件全交付，末轮 `PLAN_INCOMPLETE` → `finalIncomplete` 计 1 次结果失败 |
+| `l2#r08` | STEP_OMISSION | 真漏 9 文件（moduleC Rule17–24 + Registry），末轮计划完成率 0 |
+| `l3-cum#r02` | STEP_OMISSION | 真漏 Unit26–30；turn 6 完成率 0、末轮 0.14 |
+| `repo-l3#r03` | STEP_OMISSION | 真漏 9 文件（Wechat12–15、Unionpay26–30）；turn 3 完成率 0.14 |
+| `repo-l3#r04` | NO_PROGRESS | 工件全交付，但 turn 7 `INCOMPLETE:STAGNANT_ROUNDS` 属硬 INCOMPLETE → 判负 |
+
+- **判定逻辑调整（2026-11-30）：`success` 改为只取结果轨**。`planCompletion`（末轮计划是否全部标完）与 `incompleteTurns`（中途 `STAGNANT_ROUNDS`、预算停止等）从结果轨移到过程轨；`success = 工件齐全 && 无执行错误`，过程/参与度只记 `processPassed` / `processFailures` / `engagementFailures`，报告新增 `success_semantics: "outcome_only"`。
+  **对本批 30 例的事后重判**（只改判据、未重跑、未改阈值）：L1 10/10 不变；L2 8/10 → **9/10（Wilson 下界 0.5958，达标）**，`l2#r01` 因工件全交付转为通过；L3 7/10 → **8/10（下界 0.4902，仍差一例）**，`repo-l3#r04` 转为通过，仍缺 `l3-cum#r02` / `repo-l3#r03` 这类真漏交付。
+  **重判不等于新基线**，正式结论仍需按新口径重跑；且这批 `runs` 里的 `outcomeFailures` 是按旧轨归属写入的，重判依靠 `missingArtifacts` + `errors` 重新推导。
+- **产品侧新增「计划未完成拦截」（2026-11-30，默认关闭）**：模型本轮没有任何工具调用、计划里却还有 `pending`/`in_progress` 步骤时，注入一次「请继续执行」并继续循环，最多 `agent.loop.plan-unfinished-nudge.max-attempts` 次（默认 `0`=关闭，评测固定 `2`）。
+  依据：11-29 日志显示失败例的崩坏轮只有 **2 个 ReAct 轮次**——第 1 轮 `update_plan` 提交 7 步，第 2 轮输出「下一步：读取 TASK.md」但**没有 tool_call**，主循环随即 `finalizePlan` 把 6 步标 `aborted`；成功例从未出现该形态。
+  机制对齐 OpenHands 的 no-action 注入 / Claude Code 的 Stop hook（同在「无工具调用」出口加闸门）；**不强制**「必须做完所有计划」，也不做跨 turn 欠账注入。
+  该开关改变产品行为，新批次报告会写 `plan_unfinished_nudge_max_attempts`，与 11-29 批次不直接可比。
+- **场景误判修复（2026-11-30，L3 实测驱动）**：`PromptScenarioSelector` 原来在绑定工作区后按「命中 coding 词才是 coding，否则 qa」，而 `处理 Unit26 至 Unit30，不要重做旧区间` 一个词表词都不含，被判成 qa；qa 的 system prompt 明确「不涉及工作区修改」，模型于是**遵守设定拒绝执行**，整轮 0 工具调用（日志 `roundsPerRun` 出现 `1`），该区间永久缺失。
+  修复：绑定工作区且使用内置词表时**默认 coding**，只有命中「什么是/为什么/解释一下/你好」等明确问答信号才判 qa；配置方自定义 coding 词表时保留旧语义。回归用例：`intervalTaskWithoutKeywordUsesCoding`。
+  同时评测侧修正：没有提交计划的 turn 原来记 `planCompletionRate=1.0`，掩盖了空转轮；现记为 `-1`（`planCompletionByTurn`）并新增 `turnsWithoutPlan`，`planCompletionRate` 跳过这些轮。
+- **评测 prompt 去掉工具节流限制（2026-11-30）**：9 个数据集的 12 处「每次（模型）响应最多一个工具调用」全部改为「连续处理直到本区间全部完成」，保留「每个文件先读后改」。
+  原因：每轮 5 个文件 × 先读后改 = 至少 10 次调用，与节流限制直接冲突；模型会据此判定「本轮不可能完成」，进而编造进度或拒绝执行（11-30 实测原话：「至少需要 10 次独立工具调用，不可能在一次响应里产生真实进度……继续输出已改完只能是编造」）。产品本身支持一轮多工具，这条限制不对应任何真实能力。
+  **这是数据集变更，L1/L2/L3 与 11-29、11-30 两批基线不可比，需重新预注册后重跑。**
+- **待讨论（2026-11-30）**：B. 审查 `STAGNANT_ROUNDS` 是否把正常只读核对误判为停滞（若调口径需重新预注册）；C. 是否按新口径重跑 30 例确认 L2 达标。
+  A（评测侧拆开结果/过程）已实施，见上一条；在做出决定前**不改阈值**。
+
+### 4.1 已跑层级：L1（n=30）与 L2（n=20，旧口径）
 
 > 30 例全部跑在**同一版产品代码**上：`05d8030`（r01–r05）与 `8f76d3e`（r06–r10）之间只差
 > 离线测试与文档，运行时无差异，故可合并统计。模型 `deepseek-flash`，单轮上限 600s，
@@ -211,8 +248,8 @@
 
 **注意**：
 
-1. L1 已达 30 例（每数据集 10 例），可按 §4.1 的合并口径出统计结论；**L2、L3 样本量仍远小于
-   门禁要求，只作链路验证，不构成统计结论**。
+1. 本节（4.1/4.2）为**旧口径**历史记录；L1/L2/L3 的最新统计结论以 §4.0 的新口径 30 例为准，
+   两批不合并计算。
 2. `ed017aa` 移除了 `VERIFY_RETRY_EXHAUSTED` 终止路径，属**全局行为改动**。11-28 已在
    `repo-l1-compile-fix`、`repo-l1-billing-rounding-v2`、`l1-single-module-refactor`
    三个数据集（共 30 case）复验：全部 `noProgress=0` / `maxRounds=0`，无空转或成本膨胀迹象；
@@ -253,6 +290,26 @@ mvn '-Dtest=LongSessionLiveRunner' test
 | `P7_02_REPEATS` | `1` | 重复轮数（同一 case 跑几次）|
 | `P7_02_MAX_SECONDS_PER_TURN` | `300` | 单轮墙钟上限；框架本身默认不限时 |
 | `P7_02_PLAN_INJECTION` / `P7_02_CONDENSE` | `off` | 消融开关 |
+| `P7_02_CASE_IDS` | 空 | 精确 case id 列表（如 `repo-l3-payment-adapters#r01`），用于预注册固定用例构成 |
+| `P7_02_BATCH_RESUME` | `on` | 批次断点续跑；`off` 关闭 |
+
+**复现 §4.0 的 30 例基线**（约 6 小时 / 2000 万 token，会产生费用）：
+
+```powershell
+. .\.secrets\live-eval.ps1
+$ids=@(); 1..10 | ForEach-Object { $ids += ('l1-single-module-refactor#r{0:D2}' -f $_) }
+1..10 | ForEach-Object { $ids += ('l2-cross-file-scope-review#r{0:D2}' -f $_) }
+1..5  | ForEach-Object { $ids += ('l3-cumulative-history-memory#r{0:D2}' -f $_) }
+1..5  | ForEach-Object { $ids += ('repo-l3-payment-adapters#r{0:D2}' -f $_) }
+$env:P7_02_LEVELS="L1,L2,L3"
+$env:P7_02_CASE_IDS=($ids -join ',')
+mvn '-Dtest=LongSessionLiveRunner' test
+```
+
+**断点续跑**：每跑完一个用例覆盖写 `eval/runtime-reports/long-session-partial-<指纹>.json`
+（`partial=true` + `signature` + 已完成的 runs）。进程中断后**重跑同一条命令**即可跳过已完成用例；
+指纹由模型 / base URL / 层 / 用例集合 / 各开关算出，任一变化旧断点自动失效（避免混口径）；
+整批完成后断点文件自动清理。最终报告只在整批结束时写 `long-session-<时间戳>.json`。
 
 ## 6. 已知限制与易误读点
 
