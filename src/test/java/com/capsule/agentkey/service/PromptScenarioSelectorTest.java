@@ -29,6 +29,25 @@ class PromptScenarioSelectorTest {
                 selector.select("把这次修改跑一遍测试", WORKSPACE));
     }
 
+    /**
+     * 11-30 L3 实测回归：这类区间指令不含任何词表词，旧规则判成 qa，
+     * 模型据此拒绝修改工作区，整个 turn 空转、该区间永久缺失。
+     */
+    @Test
+    void intervalTaskWithoutKeywordUsesCoding() {
+        assertEquals(PromptScenarioSelector.CODING,
+                selector.select("处理 Unit26 至 Unit30，不要重做旧区间；每次响应最多一个工具调用。", WORKSPACE));
+        assertEquals(PromptScenarioSelector.CODING,
+                selector.select("处理适配器 16 至 20，不要重做旧区间", WORKSPACE));
+    }
+
+    /** 反向默认不能吞掉真正的问答：明确问答信号仍然判 qa */
+    @Test
+    void explicitQuestionSignalStillUsesQa() {
+        assertEquals(PromptScenarioSelector.QA, selector.select("这是什么", WORKSPACE));
+        assertEquals(PromptScenarioSelector.QA, selector.select("为什么这里会失败", WORKSPACE));
+    }
+
     @Test
     void continuationAndArtifactReferencesUseCoding() {
         assertEquals(PromptScenarioSelector.CODING,

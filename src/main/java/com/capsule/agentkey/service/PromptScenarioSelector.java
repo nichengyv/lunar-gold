@@ -42,8 +42,30 @@ public final class PromptScenarioSelector {
             "goal", "task.md", "update_plan", ".java", ".md", ".ts", ".py"
     );
 
+    /**
+     * 明确的闲聊/知识问答信号：命中才判 qa。
+     *
+     * <p>11-30 实测：绑定工作区后按「命中 coding 词才 coding，否则 qa」的旧规则，
+     * 「处理 Unit26 至 Unit30，不要重做旧区间」这类任务指令一个词表词都不含，
+     * 被判成 qa；而 qa 的 system prompt 明确「不涉及工作区修改」，模型于是拒绝执行整轮，
+     * 该区间永久缺失——误判不是「只影响文案」，它直接改变了模型行为。
+     */
+    private static final List<String> DEFAULT_QA_HINTS = List.of(
+            "什么是", "是什么", "为什么", "怎么理解", "解释一下", "讲一下", "介绍一下",
+            "你好", "您好", "谢谢", "翻译", "天气", "闲聊"
+    );
+
     private final boolean enabled;
     private final List<String> codingHints;
+    private final List<String> qaHints;
+    /**
+     * 绑定了工作区且使用内置词表时，没有命中任何信号也按 coding 处理。
+     *
+     * <p>反向默认的理由：有工作区的会话里，识别不出任务动词的短指令（「处理 Unit26 至 Unit30」）
+     * 更可能是任务而不是闲聊；判成 qa 会让模型拒绝改文件，判成 coding 最多只是文案不贴合。
+     * 自定义 coding 词表时保持旧语义（命中才 coding），避免改变配置方的预期。
+     */
+    private final boolean codingByDefault;
 
     public PromptScenarioSelector() {
         this(null);
@@ -56,11 +78,16 @@ public final class PromptScenarioSelector {
         if (detect == null) {
             this.enabled = true;
             this.codingHints = DEFAULT_HINTS;
+            this.qaHints = DEFAULT_QA_HINTS;
+            this.codingByDefault = true;
             return;
         }
         this.enabled = detect.isEnabled();
         List<String> configured = detect.getCodingHints();
         this.codingHints = (configured == null || configured.isEmpty()) ? DEFAULT_HINTS : List.copyOf(configured);
+        this.qaHints = DEFAULT_QA_HINTS;
+        // 配置方显式给了词表 → 保留「命中才 coding」的旧语义
+        this.codingByDefault = configured == null || configured.isEmpty();
     }
 
     /**
@@ -75,12 +102,20 @@ public final class PromptScenarioSelector {
         if (workspacePath == null || workspacePath.isBlank()) {
             return QA;
         }
-        String text = prompt == null ? "" : prompt.toLowerCase(Locale.ROOT);
+        if (prompt == null || prompt.isBlank()) {
+            return QA;
+        }
+        String text = prompt.toLowerCase(Locale.ROOT);
         for (String hint : codingHints) {
             if (text.contains(hint)) {
                 return CODING;
             }
         }
-        return QA;
+        for (String hint : qaHints) {
+            if (text.contains(hint)) {
+                return QA;
+            }
+        }
+        return codingByDefault ? CODING : QA;
     }
 }
