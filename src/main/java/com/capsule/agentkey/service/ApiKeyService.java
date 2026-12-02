@@ -1,5 +1,6 @@
 package com.capsule.agentkey.service;
 
+import com.capsule.agentkey.client.ProviderCatalog;
 import com.capsule.agentkey.entity.UserApiKey;
 import com.capsule.agentkey.exception.BusinessException;
 import com.capsule.agentkey.exception.ErrorCode;
@@ -16,10 +17,12 @@ import java.util.List;
 public class ApiKeyService {
     private final UserApiKeyRepository repo;
     private final AesUtil aesUtil;
+    private final ProviderCatalog providerCatalog;
 
-    public ApiKeyService(UserApiKeyRepository repo, AesUtil aesUtil) {
+    public ApiKeyService(UserApiKeyRepository repo, AesUtil aesUtil, ProviderCatalog providerCatalog) {
         this.repo = repo;
         this.aesUtil = aesUtil;
+        this.providerCatalog = providerCatalog;
     }
 
     //保存API密钥
@@ -27,26 +30,98 @@ public class ApiKeyService {
     //且 delete+insert 会导致主键变化；改为查询命中则原地更新（upsert）
     @Transactional
     public void saveApiKey(Long userId, String provider, String plainKey, String alias) throws Exception {
-        UserApiKey key = repo.findByUserIdAndProvider(userId, provider)
+        saveApiKey(userId, provider, plainKey, alias, null);
+    }
+
+    /**
+     * 保存/更新 Key。
+     *
+     * @param baseUrl 自定义 OpenAI 兼容 base-url；为空表示使用内置厂商地址。
+     *                传空串也会清空已有覆盖地址，便于用户改回内置。
+     */
+    @Transactional
+    public void saveApiKey(Long userId, String provider, String plainKey, String alias,
+                           String baseUrl) throws Exception {
+        String normalized = ProviderCatalog.normalizeProvider(provider);
+        UserApiKey key = repo.findByUserIdAndProvider(userId, normalized)
                 .orElseGet(() -> {
                     UserApiKey created = new UserApiKey();
                     created.setUserId(userId);
-                    created.setProvider(provider);
+                    created.setProvider(normalized);
                     return created;
                 });
+        key.setProvider(normalized);
         key.setEncryptedKey(aesUtil.encrypt(plainKey));//plainKey就是用户输入的明文apikey
         key.setKeyAlias(alias);
+        String normalizedBaseUrl = ProviderCatalog.normalizeBaseUrl(baseUrl);
+        // 保存前校验：未知 provider 且没给 base-url 时提前报错，避免聊天才发现无法路由；
+        // TAVILY 是搜索服务、没有模型列表接口，不参与该校验。
+        if (!"TAVILY".equals(normalized)) {
+            providerCatalog.resolve(normalized, normalizedBaseUrl);
+        }
+        key.setBaseUrl(normalizedBaseUrl);
         repo.save(key);//存在则更新，不存在则插入
-        log.info("API Key 已保存 [userId={}, provider={}]", userId, provider);
+        log.info("API Key 已保存 [userId={}, provider={}, baseUrl={}]",
+                userId, normalized, normalizedBaseUrl == null ? "内置" : normalizedBaseUrl);
+    }
+
+    /** 兼容旧数据：历史行可能以小写 provider 保存，先按归一化名查，再按原文兜底 */
+    private UserApiKey findKey(Long userId, String provider) {
+        if (userId == null || provider == null || provider.isBlank()) {
+            return null;
+        }
+        String normalized = ProviderCatalog.normalizeProvider(provider);
+        UserApiKey key = repo.findByUserIdAndProvider(userId, normalized).orElse(null);
+        if (key == null && !normalized.equals(provider.trim())) {
+            key = repo.findByUserIdAndProvider(userId, provider.trim()).orElse(null);
+        }
+        return key;
     }
 
     //用户发起聊天请求时，AgentChatController 调用
     //解密后的明文 Key 被传给 SpringAiAgentClient，用于调用 DeepSeek API
     //明文只在内存中存在，不落盘
     public String getDecryptedKey(Long userId, String provider) throws Exception {
-        UserApiKey key = repo.findByUserIdAndProvider(userId, provider)
-                .orElseThrow(() -> new BusinessException("未找到API Key，请先配置"));
+        UserApiKey key = findKey(userId, provider);
+        if (key == null) {
+            throw new BusinessException("未找到API Key，请先配置");
+        }
         return aesUtil.decrypt(key.getEncryptedKey());
+    }
+
+    /**
+     * 解析本轮真正要用的 provider：
+     * 1) 请求显式指定则用指定值；
+     * 2) 否则有 DEEPSEEK Key 用 DEEPSEEK（兼容旧会话与旧客户端）；
+     * 3) 否则用唯一已配置的对话 provider（只配了代理/硅基流动的新用户）；
+     * 4) 都没有时仍返回 DEEPSEEK，让后续取 Key 给出「请先配置」的明确提示。
+     */
+    public String resolveProvider(Long userId, String requested) {
+        if (requested != null && !requested.isBlank()) {
+            return ProviderCatalog.normalizeProvider(requested);
+        }
+        List<UserApiKey> keys = repo.findByUserId(userId).stream()
+                .filter(k -> k.getEncryptedKey() != null && !k.getEncryptedKey().isBlank())
+                .filter(k -> !"TAVILY".equals(ProviderCatalog.normalizeProvider(k.getProvider())))
+                .toList();
+        if (keys.stream().anyMatch(k -> "DEEPSEEK".equals(ProviderCatalog.normalizeProvider(k.getProvider())))) {
+            return "DEEPSEEK";
+        }
+        if (keys.size() == 1) {
+            return ProviderCatalog.normalizeProvider(keys.get(0).getProvider());
+        }
+        return "DEEPSEEK";
+    }
+
+    /**
+     * 聊天目标 base-url：Key 上保存的自定义地址优先，否则用内置厂商地址。
+     *
+     * @throws BusinessException provider 不可路由（未知且无 base-url / 原生协议不兼容）
+     */
+    public String chatBaseUrl(Long userId, String provider) {
+        UserApiKey key = findKey(userId, provider);
+        String customBaseUrl = key == null ? null : key.getBaseUrl();
+        return providerCatalog.chatEndpoint(provider, customBaseUrl).chatBaseUrl();
     }
 
     /** 只判断是否已保存非空 Key，不涉及解密；用于联网开关状态判断 */
@@ -54,9 +129,8 @@ public class ApiKeyService {
         if (userId == null || provider == null || provider.isBlank()) {
             return false;
         }
-        return repo.findByUserIdAndProvider(userId, provider.trim().toUpperCase())
-                .map(key -> key.getEncryptedKey() != null && !key.getEncryptedKey().isBlank())
-                .orElse(false);
+        UserApiKey key = findKey(userId, provider);
+        return key != null && key.getEncryptedKey() != null && !key.getEncryptedKey().isBlank();
     }
 
     public List<UserApiKey> listByUserId(Long userId) {
@@ -66,29 +140,28 @@ public class ApiKeyService {
     /**
      * 用用户已存的 Key 实时拉取该 provider 实际可用的模型 id 列表（GET /models，不消耗 token）。
      *
-     * <p>背景：模型目录硬编码会和账号真实可用模型脱节（例如账号只开通 deepseek-flash /
-     * deepseek-v4-pro，UI 却列 deepseek-chat），所以模型列表以 provider 返回为准。</p>
+     * <p>背景：模型目录硬编码会和账号真实可用模型脱节（例如代理网关只开通
+     * deepseek-v4.1-flash，UI 却列 deepseek-chat），所以模型列表以 provider 返回为准。</p>
      *
-     * @throws BusinessException Key 未配置或 provider 不支持动态列表
-     * @throws Exception 网络/鉴权/解析失败，由调用方决定是否回退静态目录
+     * <p>地址来源：Key 上保存的自定义 base-url 优先，否则用 ProviderCatalog 的内置地址；
+     * 因此接入新厂商不需要改这里。</p>
+     *
+     * @throws BusinessException Key 未配置或 provider 无法解析模型地址
+     * @throws Exception 网络/鉴权/解析失败，由调用方决定是否提示用户
      */
     public List<String> listRemoteModels(Long userId, String provider) throws Exception {
-        String normalized = provider == null ? "" : provider.trim().toUpperCase();
-        String modelsUrl = switch (normalized) {
-            case "DEEPSEEK" -> "https://api.deepseek.com/models";
-            case "OPENAI" -> "https://api.openai.com/v1/models";
-            case "ZHIPU" -> "https://open.bigmodel.cn/api/paas/v4/models";
-            case "MOONSHOT" -> "https://api.moonshot.cn/v1/models";
-            case "OLLAMA" -> "http://localhost:11434/v1/models";
-            default -> throw new BusinessException(ErrorCode.PARAM_INVALID,
-                    "该 provider 不支持动态模型列表: " + provider);
-        };
-        String plainKey = getDecryptedKey(userId, normalized);
-        okhttp3.Request req = new okhttp3.Request.Builder()
-                .url(modelsUrl)
-                .addHeader("Authorization", "Bearer " + plainKey.trim())
-                .get().build();
-        try (okhttp3.Response resp = newOkhttp().newCall(req).execute()) {
+        String normalized = ProviderCatalog.normalizeProvider(provider);
+        UserApiKey key = findKey(userId, normalized);
+        if (key == null) {
+            throw new BusinessException("未找到API Key，请先配置");
+        }
+        ProviderCatalog.Endpoint endpoint = providerCatalog.resolve(normalized, key.getBaseUrl());
+        String plainKey = aesUtil.decrypt(key.getEncryptedKey());
+        okhttp3.Request.Builder builder = new okhttp3.Request.Builder()
+                .url(endpoint.modelsUrl())
+                .get();
+        applyAuth(builder, endpoint.authStyle(), plainKey);
+        try (okhttp3.Response resp = newOkhttp().newCall(builder.build()).execute()) {
             if (!resp.isSuccessful()) {
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR,
                         normalized + " 拉取模型列表失败（HTTP " + resp.code() + "）");
@@ -102,6 +175,17 @@ public class ApiKeyService {
                 if (!id.isBlank()) ids.add(id);
             }
             return ids;
+        }
+    }
+
+    /** 按服务约定附加鉴权头：OpenAI 兼容用 Bearer，Anthropic 用 x-api-key + 版本号 */
+    private void applyAuth(okhttp3.Request.Builder builder,
+                           ProviderCatalog.AuthStyle style, String plainKey) {
+        if (style == ProviderCatalog.AuthStyle.ANTHROPIC) {
+            builder.addHeader("x-api-key", plainKey.trim())
+                    .addHeader("anthropic-version", "2023-06-01");
+        } else {
+            builder.addHeader("Authorization", "Bearer " + plainKey.trim());
         }
     }
 
@@ -124,23 +208,29 @@ public class ApiKeyService {
      * 统一走 GET /models，由 provider 配置的 base-url 决定目标地址。
      */
     public void testConnection(String provider, String plainKey) {
+        testConnection(provider, plainKey, null);
+    }
+
+    /**
+     * 测试连接（支持自定义 base-url）。
+     *
+     * <p>OpenAI 兼容服务统一走 GET /models：成本最低、不改用户数据、能验证鉴权；
+     * Tavily 是搜索服务，单独发一次最简搜索。
+     *
+     * @param baseUrl 自定义 OpenAI 兼容地址；为空用内置地址
+     */
+    public void testConnection(String provider, String plainKey, String baseUrl) {
         if (provider == null || plainKey == null || plainKey.isBlank()) {
             throw new BusinessException(ErrorCode.PARAM_INVALID, "provider 与 apiKey 不能为空");
         }
+        String normalized = ProviderCatalog.normalizeProvider(provider);
         try {
-            switch (provider.trim().toUpperCase()) {
-                // 每个 provider 必须打自己的鉴权端点，不能统一指向 DeepSeek，
-                // 否则 OpenAI/智谱/Moonshot 的正确 Key 会被误判为失败
-                case "DEEPSEEK" -> testOpenAiCompat(plainKey.trim(), "https://api.deepseek.com/models", provider);
-                case "OPENAI" -> testOpenAiCompat(plainKey.trim(), "https://api.openai.com/v1/models", provider);
-                case "ZHIPU" -> testOpenAiCompat(plainKey.trim(), "https://open.bigmodel.cn/api/paas/v4/models", provider);
-                case "MOONSHOT" -> testOpenAiCompat(plainKey.trim(), "https://api.moonshot.cn/v1/models", provider);
-                case "OLLAMA" -> testOpenAiCompat(plainKey.trim(), "http://localhost:11434/v1/models", provider);
-                case "SILICONFLOW" -> testSiliconFlow(plainKey.trim());
-                case "TAVILY" -> testTavily(plainKey.trim());
-                default -> throw new BusinessException(ErrorCode.PARAM_INVALID,
-                        "暂不支持的 provider: " + provider + "（目前支持 DEEPSEEK / OPENAI / ZHIPU / MOONSHOT / OLLAMA / SILICONFLOW / TAVILY）");
+            if ("TAVILY".equals(normalized)) {
+                testTavily(plainKey.trim());
+                return;
             }
+            ProviderCatalog.Endpoint endpoint = providerCatalog.resolve(normalized, baseUrl);
+            testOpenAiCompat(plainKey.trim(), endpoint, normalized);
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
@@ -150,36 +240,16 @@ public class ApiKeyService {
     }
 
     /** OpenAI 兼容协议通用鉴权测试：GET /models，最便宜、不消耗 token */
-    private void testOpenAiCompat(String apiKey, String modelsUrl, String provider) throws Exception {
-        okhttp3.Request req = new okhttp3.Request.Builder()
-                .url(modelsUrl)
-                .addHeader("Authorization", "Bearer " + apiKey)
-                .get().build();
-        try (okhttp3.Response resp = newOkhttp().newCall(req).execute()) {
+    private void testOpenAiCompat(String apiKey, ProviderCatalog.Endpoint endpoint,
+                                  String provider) throws Exception {
+        okhttp3.Request.Builder builder = new okhttp3.Request.Builder()
+                .url(endpoint.modelsUrl())
+                .get();
+        applyAuth(builder, endpoint.authStyle(), apiKey);
+        try (okhttp3.Response resp = newOkhttp().newCall(builder.build()).execute()) {
             if (!resp.isSuccessful()) {
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                        provider + " 鉴权失败（HTTP " + resp.code() + "），请检查 Key 是否正确");
-            }
-        }
-    }
-
-    /** SiliconFlow：发一次 1 字符的 embedding，成本可忽略 */
-    private void testSiliconFlow(String apiKey) throws Exception {
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
-        com.fasterxml.jackson.databind.node.ObjectNode body = mapper.createObjectNode();
-        body.put("model", "BAAI/bge-m3");
-        body.putArray("input").add("ping");
-        okhttp3.Request req = new okhttp3.Request.Builder()
-                .url("https://api.siliconflow.cn/v1/embeddings")
-                .addHeader("Authorization", "Bearer " + apiKey)
-                .addHeader("Content-Type", "application/json")
-                .post(okhttp3.RequestBody.create(mapper.writeValueAsString(body),
-                        okhttp3.MediaType.get("application/json; charset=utf-8")))
-                .build();
-        try (okhttp3.Response resp = newOkhttp().newCall(req).execute()) {
-            if (!resp.isSuccessful()) {
-                throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                        "SiliconFlow 鉴权失败（HTTP " + resp.code() + "），请检查 Key 是否正确");
+                        provider + " 鉴权失败（HTTP " + resp.code() + "），请检查 Key 与 base-url 是否正确");
             }
         }
     }

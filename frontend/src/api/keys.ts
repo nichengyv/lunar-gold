@@ -5,11 +5,11 @@ export function listKeys(): Promise<KeyInfo[]> {
   return http.get<never, ApiResponse<KeyInfo[]>>('/api/keys').then(unwrap);
 }
 
-export function saveKey(body: { provider: string; apiKey: string; alias: string }): Promise<void> {
+export function saveKey(body: { provider: string; apiKey: string; alias: string; baseUrl?: string }): Promise<void> {
   return http.post<never, ApiResponse<void>>('/api/keys', body).then(unwrap);
 }
 
-export function testKey(body: { provider: string; apiKey: string }): Promise<void> {
+export function testKey(body: { provider: string; apiKey: string; baseUrl?: string }): Promise<void> {
   return http.post<never, ApiResponse<void>>('/api/keys/test', body).then(unwrap);
 }
 

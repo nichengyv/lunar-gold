@@ -455,6 +455,38 @@ class AgentRunServiceTest {
         verify(eventRepo, never()).save(any(AgentRunEvent.class));
     }
 
+    @Test
+    void 续跑用量包含尚未汇总进父Run的child用量() {
+        AgentRun parent = run(88L, RunState.FAILED);
+        parent.setTotalTokens(70);
+        AgentRun completedChild = run(89L, RunState.SUCCEEDED);
+        completedChild.setPromptTokens(15);
+        completedChild.setCompletionTokens(5);
+        AgentRun interruptedChild = run(90L, RunState.FAILED);
+        interruptedChild.setPromptTokens(10);
+        interruptedChild.setCompletionTokens(5);
+        when(runRepo.findById(88L)).thenReturn(Optional.of(parent));
+        when(runRepo.findByParentRunIdOrderByIdAsc(88L))
+                .thenReturn(List.of(completedChild, interruptedChild));
+
+        assertEquals(85, service.resumeTokenUsage(88L, 50),
+                "恢复值 = 父自身快照 50 + 已完成 child 20 + 中断 child 15");
+    }
+
+    @Test
+    void 续跑用量不会把父汇总与child重复相加() {
+        AgentRun parent = run(88L, RunState.FAILED);
+        parent.setTotalTokens(100);
+        AgentRun child = run(89L, RunState.SUCCEEDED);
+        child.setPromptTokens(20);
+        child.setCompletionTokens(10);
+        when(runRepo.findById(88L)).thenReturn(Optional.of(parent));
+        when(runRepo.findByParentRunIdOrderByIdAsc(88L)).thenReturn(List.of(child));
+
+        assertEquals(100, service.resumeTokenUsage(88L, 50),
+                "父汇总更新时直接取父汇总，不能再加一次 child");
+    }
+
     // ------------------------------------------------------------------
     // R8b：会话任务态来源
     // ------------------------------------------------------------------

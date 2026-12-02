@@ -1,0 +1,19 @@
+m:com.demo.catalog.CatalogService#featured() | Product featured() | com/demo/catalog/CatalogService.java:7
+m:com.demo.catalog.CatalogService#find(String) | Product find(String id) | com/demo/catalog/CatalogService.java:5
+m:com.demo.catalog.Product#<init>(String) | Product(String name) | com/demo/catalog/Product.java:7
+m:com.demo.catalog.Product#name() | String name() | com/demo/catalog/Product.java:11
+m:com.demo.catalog.Product#of(String) | Product of(String name) | com/demo/catalog/Product.java:15
+m:com.demo.catalog.impl.CatalogServiceImpl#<init>(List) | CatalogServiceImpl(List<Product> products) | com/demo/catalog/impl/CatalogServiceImpl.java:12
+m:com.demo.catalog.impl.CatalogServiceImpl#fallback(String) | Product fallback(String id) | com/demo/catalog/impl/CatalogServiceImpl.java:24
+m:com.demo.catalog.impl.CatalogServiceImpl#find(String) | Product find(String id) | com/demo/catalog/impl/CatalogServiceImpl.java:16
+m:com.demo.catalog.web.CatalogController#<init>(CatalogService) | CatalogController(CatalogService service) | com/demo/catalog/web/CatalogController.java:11
+m:com.demo.catalog.web.CatalogController#broken(String) | String broken(String id) | com/demo/catalog/web/CatalogController.java:24
+m:com.demo.catalog.web.CatalogController#promo(CatalogServiceImpl) | Product promo(CatalogServiceImpl impl) | com/demo/catalog/web/CatalogController.java:20
+m:com.demo.catalog.web.CatalogController#show(String) | String show(String id) | com/demo/catalog/web/CatalogController.java:15
+m:com.demo.catalog.web.CatalogController#source(String) | CatalogService source(String id) | com/demo/catalog/web/CatalogController.java:28
+m:com.demo.catalog.web.CatalogController#unknown(Object) | Object unknown(Object value) | com/demo/catalog/web/CatalogController.java:32
+m:com.demo.catalog.web.ReportBuilder#build() | String build() | com/demo/catalog/web/ReportBuilder.java:10
+m:com.demo.catalog.web.ReportBuilder#log(String) | void log(String id) | com/demo/catalog/web/ReportBuilder.java:22
+m:com.demo.catalog.web.ReportBuilder#logAll(String[]) | void logAll(String... ids) | com/demo/catalog/web/ReportBuilder.java:15
+m:com.demo.catalog.web.ReportBuilder.Formatter#<init>(CatalogService) | Formatter(CatalogService service) | com/demo/catalog/web/ReportBuilder.java:29
+m:com.demo.catalog.web.ReportBuilder.Formatter#format(String) | String format(String id) | com/demo/catalog/web/ReportBuilder.java:33

@@ -26,6 +26,7 @@
           }"
           :style="{ paddingLeft: row.depth * 14 + 6 + 'px' }"
           @click="onRowClick(row)"
+          @contextmenu.prevent.stop="openRowMenu($event, row)"
         >
           <span class="ws-toggle">
             <Icon
@@ -60,11 +61,24 @@
       </template>
       <div v-else class="ws-tree-empty">空目录</div>
     </div>
+
+    <!-- 右键菜单：类文件可看链路，文件可送到编辑器打开 -->
+    <div
+      v-if="rowMenu"
+      class="ws-menu"
+      :style="{ left: rowMenu.x + 'px', top: rowMenu.y + 'px' }"
+      @mousedown.stop
+    >
+      <button v-if="rowMenu.isJava" class="ws-menu-item" @click="onMenuCommand('chain')">显示链路</button>
+      <button v-if="!rowMenu.isDirectory" class="ws-menu-item" @click="onMenuCommand('editor')">在编辑器中打开</button>
+      <button class="ws-menu-item" @click="onMenuCommand('rename')">重命名</button>
+      <button class="ws-menu-item danger" @click="onMenuCommand('delete')">删除</button>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import * as workspaceApi from '../api/workspace';
 import { useChatStore } from '../stores/chat';
@@ -74,14 +88,19 @@ import Icon from './Icon.vue';
 const props = defineProps<{
   projectId: number | null;
   workspacePath?: string;
-  /** 当前在编辑器里打开的文件，用于高亮 */
+  /** 当前点开预览的文件，用于高亮 */
   activePath?: string | null;
 }>();
 
 const emit = defineEmits<{
   (e: 'open-settings'): void;
-  (e: 'open-file', node: FileNode): void;
+  (e: 'select-file', node: FileNode): void;
+  (e: 'open-in-editor', node: FileNode): void;
+  (e: 'show-chain', node: FileNode): void;
 }>();
+
+/** 右键菜单状态：坐标 + 当前行 */
+const rowMenu = ref<{ x: number; y: number; node: FileNode; isDirectory: boolean; isJava: boolean } | null>(null);
 
 interface TreeNode {
   data: FileNode;
@@ -151,7 +170,8 @@ async function loadRoot() {
   if (!props.projectId) return;
   loadingRoot.value = true;
   try {
-    const nodes = await workspaceApi.listWorkspaceFiles(props.projectId, '');
+    // compact=true：后端把「一级包.二级包」这种单链目录合成一行，和 IDE 的资源管理器一致
+    const nodes = await workspaceApi.listWorkspaceFiles(props.projectId, '', true);
     treeNodes.value = nodes.map(toTreeNode);
   } catch (e) {
     if (e instanceof Error) ElMessage.error(e.message);
@@ -168,7 +188,7 @@ function toTreeNode(n: FileNode): TreeNode {
 async function loadChildren(node: TreeNode) {
   node.loading = true;
   try {
-    const children = await workspaceApi.listWorkspaceFiles(props.projectId!, node.data.relativePath);
+    const children = await workspaceApi.listWorkspaceFiles(props.projectId!, node.data.relativePath, true);
     node.children = children.map(toTreeNode);
   } catch (e) {
     if (e instanceof Error) ElMessage.error(e.message);
@@ -197,7 +217,10 @@ async function expandByPath(path: string) {
   let list = treeNodes.value;
   for (const seg of segments) {
     prefix = prefix ? `${prefix}/${seg}` : seg;
-    const node = list.find((n) => n.data.relativePath === prefix);
+    // 合并后的行落在链路末端，旧路径是它的前缀时也认这一行
+    const node =
+      list.find((n) => n.data.relativePath === prefix) ??
+      list.find((n) => n.data.isDirectory && n.data.relativePath.startsWith(`${prefix}/`));
     if (!node || !node.data.isDirectory) return;
     if (node.children === null) await loadChildren(node);
     node.expanded = true;
@@ -212,9 +235,60 @@ function onRowClick(row: VisibleRow) {
     selectedDir.value = row.data.relativePath;
     void toggleFolder(node);
   } else {
-    emit('open-file', node.data);
+    emit('select-file', node.data);
   }
 }
+
+/** 右键菜单贴着鼠标弹出，靠近窗口边缘时向内收，避免出界 */
+function openRowMenu(event: MouseEvent, row: VisibleRow) {
+  const node = findNode(row.data.relativePath);
+  if (!node) return;
+  rowMenu.value = {
+    x: Math.max(4, Math.min(event.clientX, window.innerWidth - 168)),
+    y: Math.max(4, Math.min(event.clientY, window.innerHeight - 150)),
+    node: node.data,
+    isDirectory: node.data.isDirectory,
+    isJava: !node.data.isDirectory && node.data.name.endsWith('.java')
+  };
+}
+
+function closeRowMenu() {
+  rowMenu.value = null;
+}
+
+function onMenuCommand(command: string) {
+  const target = rowMenu.value;
+  closeRowMenu();
+  if (!target) return;
+  if (command === 'chain') {
+    if (!target.isDirectory) emit('show-chain', target.node);
+    return;
+  }
+  if (command === 'editor') {
+    if (!target.isDirectory) emit('open-in-editor', target.node);
+    return;
+  }
+  const row = visibleRows.value.find((r) => r.data.relativePath === target.node.relativePath);
+  if (!row) return;
+  if (command === 'rename') void onRename(row);
+  else if (command === 'delete') void onDelete(row);
+}
+
+function onMenuKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') closeRowMenu();
+}
+
+onMounted(() => {
+  window.addEventListener('click', closeRowMenu);
+  window.addEventListener('resize', closeRowMenu);
+  window.addEventListener('keydown', onMenuKeydown);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('click', closeRowMenu);
+  window.removeEventListener('resize', closeRowMenu);
+  window.removeEventListener('keydown', onMenuKeydown);
+});
 
 function refresh() {
   treeNodes.value = [];
@@ -246,8 +320,10 @@ async function onRowCommand(command: string, row: VisibleRow) {
 async function onRename(row: VisibleRow) {
   if (!props.projectId) return;
   const oldPath = row.data.relativePath;
-  const name = await promptName('重命名', row.data.name, row.data.name);
-  if (!name || name === row.data.name) return;
+  // 合并显示的行名可能是「com.capsule.agentkey」，重命名只针对最深那层目录
+  const baseName = oldPath.split('/').pop() || row.data.name;
+  const name = await promptName('重命名', baseName, baseName);
+  if (!name || name === baseName) return;
   const parent = oldPath.includes('/') ? oldPath.slice(0, oldPath.lastIndexOf('/')) : '';
   const newPath = parent ? `${parent}/${name}` : name;
 
@@ -368,6 +444,9 @@ function formatSize(bytes: number): string {
     min-height: 0;
     display: flex;
     flex-direction: column;
+    /* 按文件树自身宽度收缩，窗口变窄时先丢次要信息而不是把按钮挤错位 */
+    container-type: inline-size;
+    overflow: hidden;
 }
 
 .ws-tree-toolbar {
@@ -498,5 +577,36 @@ function formatSize(bytes: number): string {
     color: var(--text-secondary);
     font-size: var(--fs-sm);
     text-align: center;
+}
+
+/* 右键菜单 */
+.ws-menu {
+    position: fixed;
+    z-index: 4000;
+    min-width: 148px;
+    padding: 4px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 12px 30px rgb(0 0 0 / 24%);
+}
+.ws-menu-item {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--text);
+    font-size: var(--fs-sm);
+    cursor: pointer;
+}
+.ws-menu-item:hover { background: var(--surface-hover); }
+.ws-menu-item.danger { color: var(--danger); }
+
+/* 文件树变窄：隐藏文件大小，把宽度留给文件名 */
+@container (max-width: 250px) {
+    .ws-row-size { display: none; }
 }
 </style>

@@ -1,6 +1,6 @@
 # 01 Agent Runtime：ReAct 执行层（部分完成）
 
-> 更新日期：2026-11-13
+> 更新日期：2026-12-01
 > 状态：已完成真实循环、完成控制与无进展检测；诊断与 verify 尚未接入
 > 关联：[总架构](README.md)、[工具与审批](03-tools-approval-sandbox.md)、[质量评测](10-quality-evaluation.md)
 
@@ -118,12 +118,15 @@ CompletionStatus：COMPLETED / UNVERIFIED / INCOMPLETE
 
 ## 6. 策略与权限
 
-`AgentPolicy` 包含两组正交配置：
+`AgentPolicy` 包含三组正交配置：
 
 | 维度 | 档位 | 影响 |
 |---|---|---|
-| 推理档位 | `FAST` / `STANDARD` / `DEEP` | 最大工具轮次、历史条数、RAG 历史数、字符预算 |
+| 推理强度 | `AUTO` / `LOW` / `MEDIUM` / `HIGH` | 用户唯一可见控件；映射到模型原生推理参数（RE-02 落地），不决定工具轮次 |
+| 执行档位 | `FAST` / `STANDARD` / `DEEP` | 服务端内部预算：最大工具轮次、历史条数、RAG 历史数、字符预算 |
 | 工作权限 | `MANUAL` / `AUTO` / `FULL` / `READ_ONLY` | 写操作与命令是否需要审批、风险命令的处理方式 |
+
+推理强度未指定时沿用会话已存的执行档位，保证未切换的前端行为不变；显式指定时由强度决定执行预算（`LOW→FAST`、`MEDIUM→STANDARD`、`HIGH→DEEP`、`AUTO→STANDARD`）。
 
 `AgentPolicyResolver` 对模型、档位、权限做归一化：非法值回退默认，模型不在允许列表时回退默认模型。
 
@@ -134,6 +137,9 @@ CompletionStatus：COMPLETED / UNVERIFIED / INCOMPLETE
 - `AgentRunService` 维护状态迁移，非法迁移直接拒绝。
 - 事件类型包括：`PROMPT_LOADED`、文本与工具事件、`COMPLETION`、`NO_PROGRESS` 等；事件按 `seq` 递增，供断线重放。
 - token 在终态只落库一次（`prompt/completion/total`），避免逐轮累加重复写。
+- 父子 Run 共享同一个 `RunBudget`，`AgentOrchestrator` 的统一 `usageSink` 是共享预算唯一扣减点；`SubtaskStreamCallback` 只保存 child 自身用量，不得再次扣减。
+- `StreamPublisher` 使用当前 Run 的累计 token 上限：`当前 Run 已消耗 token + 父子共享剩余 token`，不能把本地累计用量直接与共享剩余量比较。
+- 手动续跑按 `max(父 Run 已保存汇总用量, checkpoint 父自身用量 + 所有 child Run 实时用量)` 恢复 token；执行时间恢复 `checkpoint.elapsedMs`，不计进程停止到用户点击续跑之间的停机时间。
 - 服务启动时把遗留 `QUEUED/RUNNING` 标记为 `FAILED/PROCESS_RESTARTED`，避免“幽灵运行”。
 
 ---

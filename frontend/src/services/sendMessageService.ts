@@ -15,7 +15,7 @@ import { useStreamStore } from '../stores/stream';
 import { streamChat, streamResume } from './streamService';
 import type { StreamHooks } from './streamService';
 import type { FileChange, ToolInvocation, UiMessage } from '../types/api';
-import type { PermissionLevel, ReasoningLevel, TaskStageKey } from '../types/chat';
+import type { PermissionLevel, ReasoningEffort, TaskStageKey } from '../types/chat';
 
 export interface SendMessageParams {
   prompt: string;
@@ -23,9 +23,10 @@ export interface SendMessageParams {
   /** 当前项目：后端据此决定检索哪个项目的资料 */
   projectId?: number;
   attachmentIds: number[];
-  /** 会话头当前选择的模型 / 推理档位 / 工作权限，每轮都随请求下发 */
+  /** 会话头当前选择的模型 / provider / 推理强度 / 工作权限，每轮都随请求下发 */
   model: string;
-  reasoning: ReasoningLevel;
+  provider?: string;
+  reasoningEffort: ReasoningEffort;
   permission: PermissionLevel;
 }
 
@@ -56,7 +57,8 @@ export async function sendChatMessage(params: SendMessageParams, deps: SendMessa
         useRag: true,
         attachmentIds: params.attachmentIds,
         model: params.model,
-        reasoning: params.reasoning,
+        provider: params.provider || undefined,
+        reasoningEffort: params.reasoningEffort,
         permission: params.permission,
         clientRequestId: crypto.randomUUID()
       },

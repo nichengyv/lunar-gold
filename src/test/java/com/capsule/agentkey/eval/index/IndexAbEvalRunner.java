@@ -622,6 +622,12 @@ public class IndexAbEvalRunner {
 
         @Override
         public ChatModel create(String apiKey, String model) {
+            return create(apiKey, model, null);
+        }
+
+        @Override
+        public ChatModel create(String apiKey, String model, String baseUrl) {
+            // 评测固定打评测专用地址，忽略多厂商覆盖地址
             return OpenAiChatModel.builder()
                     .options(OpenAiChatOptions.builder()
                             .model(model)

@@ -13,16 +13,28 @@ public final class RunBudget {
 
     private final long maxTokens;
     private final long maxSeconds;
-    private final long startedAtMillis = System.currentTimeMillis();
-    private final AtomicLong usedTokens = new AtomicLong();
+    private final long startedAtMillis;
+    private final AtomicLong usedTokens;
 
     /**
      * @param maxTokens  总 token 预算；<=0 表示回退到调用方的本地限制
      * @param maxSeconds 总时长预算（秒）；<=0 表示不限时
      */
     public RunBudget(long maxTokens, long maxSeconds) {
+        this(maxTokens, maxSeconds, 0, 0);
+    }
+
+    /**
+     * 从断点继续共享预算。
+     *
+     * @param usedTokens 恢复前父 Run 自身与所有子 Run 已消耗的 token
+     * @param elapsedMs 已执行时长，不包含进程停止到用户续跑之间的停机时间
+     */
+    public RunBudget(long maxTokens, long maxSeconds, long usedTokens, long elapsedMs) {
         this.maxTokens = maxTokens;
         this.maxSeconds = maxSeconds;
+        this.usedTokens = new AtomicLong(Math.max(0, usedTokens));
+        this.startedAtMillis = System.currentTimeMillis() - Math.max(0, elapsedMs);
     }
 
     public void addTokens(long tokens) {

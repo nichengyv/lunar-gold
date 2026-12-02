@@ -2,6 +2,7 @@ package com.capsule.agentkey.eval;
 
 import com.capsule.agentkey.client.AgentClient;
 import com.capsule.agentkey.client.AgentStreamCallback;
+import com.capsule.agentkey.client.ModelCallOptions;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.ai.tool.ToolCallback;
@@ -58,7 +59,7 @@ public class ScriptedAgentClient implements AgentClient {
     @Override
     public StreamResult streamChat(String apiKey, String model, List<ObjectNode> messages,
                                    List<ToolCallback> toolCallbacks, String memorySummary,
-                                   AgentStreamCallback callback) {
+                                   ModelCallOptions options, AgentStreamCallback callback) {
         messageSnapshots.add(messages.stream().map(ObjectNode::deepCopy).toList());
         toolSnapshots.add(toolCallbacks.stream()
                 .map(tool -> tool.getToolDefinition().name()).toList());
@@ -122,12 +123,13 @@ public class ScriptedAgentClient implements AgentClient {
     public int totalTokens() { return promptTokens() + completionTokens(); }
 
     @Override
-    public String callSync(String apiKey, String model, List<ObjectNode> messages) {
+    public String callSync(String apiKey, String model, List<ObjectNode> messages, ModelCallOptions options) {
         return syncText;
     }
 
     @Override
-    public String callVision(String apiKey, String model, String instruction, List<String> imageDataUrls) {
+    public String callVision(String apiKey, String model, String instruction,
+                             List<String> imageDataUrls, ModelCallOptions options) {
         return visionText;
     }
 }

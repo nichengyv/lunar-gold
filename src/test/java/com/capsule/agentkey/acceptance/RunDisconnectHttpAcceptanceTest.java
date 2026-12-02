@@ -423,16 +423,16 @@ class RunDisconnectHttpAcceptanceTest {
     private CountDownLatch stubAgent(AgentBehaviour behaviour) {
         CountDownLatch finished = new CountDownLatch(1);
         doAnswer(invocation -> {
-            // P7-06：execute 带 runId 的 16 参重载——callback 在 15、cancel 在 14
-            ReActAgentService.StreamCallback callback = invocation.getArgument(15);
-            AtomicBoolean cancel = invocation.getArgument(14);
+            // 多厂商版 execute：apiKey(0) baseUrl(1) policy(2) ... cancel 在 15、callback 在 16
+            ReActAgentService.StreamCallback callback = invocation.getArgument(16);
+            AtomicBoolean cancel = invocation.getArgument(15);
             try {
                 behaviour.run(callback, cancel);
             } finally {
                 finished.countDown();
             }
             return null;
-        }).when(agentService).execute(anyString(), any(AgentPolicy.class), anyString(), anyList(),
+        }).when(agentService).execute(anyString(), any(), any(AgentPolicy.class), anyString(), anyList(),
                 anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyBoolean(), anyString(), anyString(),
                 anyString(), anyString(), any(AtomicBoolean.class),
                 any(ReActAgentService.StreamCallback.class));
@@ -522,6 +522,7 @@ class RunDisconnectHttpAcceptanceTest {
 
         ApiKeyService apiKeyService = mock(ApiKeyService.class);
         try {
+            when(apiKeyService.resolveProvider(eq(USER_ID), any())).thenReturn("DEEPSEEK");
             when(apiKeyService.getDecryptedKey(USER_ID, "DEEPSEEK")).thenReturn("test-key");
         } catch (Exception e) {
             throw new IllegalStateException(e);
@@ -532,10 +533,11 @@ class RunDisconnectHttpAcceptanceTest {
         when(projectService.getOwned(USER_ID, PROJECT_ID)).thenReturn(project());
 
         AgentPolicyResolver policyResolver = mock(AgentPolicyResolver.class);
+        // RE-03：控制器只保留三参解析（model / reasoningEffort / permission）
         when(policyResolver.resolve(any(), any(), any())).thenReturn(policy());
 
         ContextSummaryService contextSummaryService = mock(ContextSummaryService.class);
-        when(contextSummaryService.refresh(any(), any(), any(), any())).thenReturn("");
+        when(contextSummaryService.refresh(any(), any(), any(), any(), any())).thenReturn("");
 
         agentService = mock(ReActAgentService.class);
         approvals = new ToolApprovalRegistry();

@@ -69,6 +69,12 @@ public final class RunContext {
     private volatile VerifyResult verify;
 
     /**
+     * 多厂商路由：本轮模型调用的目标 base-url（OpenAI 兼容地址）。
+     * 为 null 时沿用全局 {@code agent.spring-ai.base-url}；子 Run 从父上下文继承，避免落到别的厂商。
+     */
+    private volatile String modelBaseUrl;
+
+    /**
      * R7c：文件变更版本与验证覆盖版本。
      *
      * <p>此前它们是 {@code AgentOrchestrator} 的局部变量，工具层看不到；
@@ -241,6 +247,10 @@ public final class RunContext {
 
     public VerifyResult verify() { return verify; }
     public void setVerify(VerifyResult verify) { this.verify = verify; }
+
+    /** 本轮模型调用的目标 base-url；null 表示用全局默认（单测/旧调用方） */
+    public String modelBaseUrl() { return modelBaseUrl; }
+    public void setModelBaseUrl(String modelBaseUrl) { this.modelBaseUrl = modelBaseUrl; }
 
     /** 已发生的文件变更版本；从未变更时为 0 */
     public long changeEpoch() { return changeEpoch.get(); }

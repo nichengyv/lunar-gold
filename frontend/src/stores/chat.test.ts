@@ -10,6 +10,7 @@ import {
   classifyFailure,
   CONTINUE_PROMPT,
   isBatchApprovable,
+  normalizeReasoningEffort,
   stageForTool,
   useChatStore
 } from './chat';
@@ -87,6 +88,78 @@ describe('chat store', () => {
     expect(store.activeRunId).toBeNull();
     expect(store.streamStatus).toBe('idle');
     expect(getExperienceDiagnostics().runs).toMatchObject([{ runId: 9, sessionId: 3 }]);
+  });
+
+  it('RE-03：发送请求只带推理强度，不再带旧执行档位', async () => {
+    localStorage.clear();
+    streamChatMock.mockImplementation(async (_payload, hooks) => {
+      hooks.onDone?.('好的');
+    });
+    const store = useChatStore();
+    store.reasoningEffort = 'HIGH';
+
+    await store.sendMessage('你好');
+
+    const payload = streamChatMock.mock.calls[0][0] as unknown as Record<string, unknown>;
+    expect(payload.reasoningEffort).toBe('HIGH');
+    expect('reasoning' in payload).toBe(false);
+  });
+
+  it('RE-03：切换会话恢复推理强度，未存过按自动', async () => {
+    localStorage.clear();
+    const store = useChatStore();
+    store.sessionsByProject = {
+      1: [
+        { id: 11, model: 'deepseek-chat', reasoningEffort: 'HIGH' },
+        { id: 12, model: 'deepseek-chat' }
+      ]
+    };
+
+    await store.switchSession(11);
+    expect(store.reasoningEffort).toBe('HIGH');
+
+    await store.switchSession(12);
+    expect(store.reasoningEffort).toBe('AUTO');
+  });
+
+  it('多厂商：发送请求携带模型所属 provider', async () => {
+    localStorage.clear();
+    streamChatMock.mockImplementation(async (_payload, hooks) => {
+      hooks.onDone?.('好的');
+    });
+    const store = useChatStore();
+    store.model = 'Qwen/Qwen2.5-72B-Instruct';
+    store.provider = 'SILICONFLOW';
+
+    await store.sendMessage('你好');
+
+    const payload = streamChatMock.mock.calls[0][0] as unknown as Record<string, unknown>;
+    expect(payload.model).toBe('Qwen/Qwen2.5-72B-Instruct');
+    expect(payload.provider).toBe('SILICONFLOW');
+  });
+
+  it('多厂商：切换会话恢复 provider，未存过则为空', async () => {
+    localStorage.clear();
+    const store = useChatStore();
+    store.sessionsByProject = {
+      1: [
+        { id: 21, model: 'deepseek-chat', provider: 'DEEPSEEK' },
+        { id: 22, model: 'deepseek-chat' }
+      ]
+    };
+
+    await store.switchSession(21);
+    expect(store.provider).toBe('DEEPSEEK');
+
+    await store.switchSession(22);
+    expect(store.provider).toBe('');
+  });
+
+  it('RE-03：推理强度只认四档，历史脏值按自动', () => {
+    expect(normalizeReasoningEffort('HIGH')).toBe('HIGH');
+    expect(normalizeReasoningEffort('MEDIUM')).toBe('MEDIUM');
+    expect(normalizeReasoningEffort('DEEP')).toBe('AUTO');
+    expect(normalizeReasoningEffort(undefined)).toBe('AUTO');
   });
 
   it('停止生成保留半截内容且状态落为已停止', async () => {

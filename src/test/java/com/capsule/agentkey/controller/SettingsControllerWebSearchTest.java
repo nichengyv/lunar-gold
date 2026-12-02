@@ -1,5 +1,6 @@
 package com.capsule.agentkey.controller;
 
+import com.capsule.agentkey.client.ModelCapabilityRegistry;
 import com.capsule.agentkey.exception.BusinessException;
 import com.capsule.agentkey.repository.UserSettingRepository;
 import com.capsule.agentkey.service.ApiKeyService;
@@ -33,7 +34,8 @@ class SettingsControllerWebSearchTest {
     void setUp() {
         service = mock(WebSearchSettingsService.class);
         controller = new SettingsController(mock(UserSettingRepository.class),
-                mock(ApiKeyService.class), service);
+                mock(ApiKeyService.class), service, new ModelCapabilityRegistry(null),
+                new com.capsule.agentkey.client.ProviderCatalog());
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(USER_ID, null, List.of()));
     }

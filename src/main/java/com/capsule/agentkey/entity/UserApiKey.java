@@ -31,6 +31,13 @@ public class UserApiKey {
     @Column(length = 50)
     private String keyAlias;
 
+    /**
+     * 自定义 OpenAI 兼容 base-url（含版本段，如 https://xxx/v1）。
+     * 为空表示使用 ProviderCatalog 里的内置厂商地址；内置地址不落库，避免厂商换域名后旧数据失效。
+     */
+    @Column(length = 500)
+    private String baseUrl;
+
     @CreatedDate//首次插入数据库时，自动填充创建时间，后续不再修改
     private LocalDateTime createTime;
 

@@ -11,8 +11,11 @@ import java.time.LocalDateTime;
 /**
  * 用户全局默认对话参数（设置页"对话默认"tab 的数据落库）。
  *
- * 每个用户一条记录（userId 唯一），存默认模型/推理档位/工作权限。
+ * 每个用户一条记录（userId 唯一），存默认模型/推理强度/工作权限。
  * 新会话启动时用这个值初始化 chat store。
+ *
+ * 这里的推理强度是「用户可见的模型原生参数」（AUTO / LOW / MEDIUM / HIGH），
+ * 不是内部执行预算；后者由服务端按档位自动推导，不接受用户直接指定。
  */
 @Data
 @Entity
@@ -32,8 +35,12 @@ public class UserSetting {
     @Column(length = 64)
     private String defaultModel = "deepseek-chat";
 
-    @Column(length = 16)
-    private String defaultReasoning = "STANDARD";
+    /** 默认对话模型所属 provider；为空按回落规则解析，避免多厂商时默认模型落到别的服务 */
+    @Column(length = 32)
+    private String defaultProvider;
+
+    @Column(length = 20)
+    private String defaultReasoningEffort = "AUTO";
 
     @Column(length = 16)
     private String defaultPermission = "MANUAL";

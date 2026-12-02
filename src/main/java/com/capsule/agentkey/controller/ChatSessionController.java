@@ -64,7 +64,8 @@ public class ChatSessionController {
             item.put("projectId", s.getProjectId());
             item.put("title", s.getTitle());
             item.put("model", s.getModel());
-            item.put("reasoning", s.getReasoning());
+            item.put("provider", s.getProvider());
+            item.put("reasoningEffort", s.getReasoningEffort());
             item.put("permission", s.getPermission());
             item.put("createTime", s.getCreateTime());
             item.put("updateTime", s.getUpdateTime());

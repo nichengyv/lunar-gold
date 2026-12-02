@@ -49,12 +49,18 @@
             </div>
 
             <div class="card">
-              <h3><Icon name="sparkles" :size="15" /> 默认推理档位</h3>
-              <el-radio-group v-model="local.defaultReasoning" @change="saveChatDefaults">
-                <el-radio value="FAST">快速</el-radio>
-                <el-radio value="STANDARD">标准</el-radio>
-                <el-radio value="DEEP">深度</el-radio>
+              <h3><Icon name="sparkles" :size="15" /> 默认推理强度</h3>
+              <el-radio-group v-model="local.defaultReasoningEffort" @change="saveChatDefaults">
+                <el-radio
+                  v-for="opt in REASONING_EFFORT_OPTIONS"
+                  :key="opt.value"
+                  :value="opt.value"
+                >{{ opt.label }}</el-radio>
               </el-radio-group>
+              <p class="hint">
+                推理强度会作为模型原生参数随请求发送；模型不支持时只能使用「自动」。
+                该选项只表示请求模型使用相应强度，不保证高档一定得到更好结果。
+              </p>
             </div>
 
             <div class="card">
@@ -307,6 +313,7 @@ import MetricsPanel from '../components/MetricsPanel.vue';
 import KeysView from './KeysView.vue';
 import Icon from '../components/Icon.vue';
 import type { ModelInfo, ChatDefaults } from '../api/settings';
+import { REASONING_EFFORT_OPTIONS } from '../types/chat';
 import type { McpStatusResponse } from '../api/mcp';
 
 const router = useRouter();
@@ -362,21 +369,24 @@ watch(showAcceptanceMetrics, (val) => localStorage.setItem(ACCEPTANCE_KEY, val ?
 // 对话默认 —— 本地副本避免写一半错乱
 const local = reactive<{
   defaultModel: string;
-  defaultReasoning: ChatDefaults['reasoning'];
+  defaultProvider: string;
+  defaultReasoningEffort: ChatDefaults['reasoningEffort'];
   defaultPermission: ChatDefaults['permission'];
   mcpEnabled: boolean;
 }>({
   defaultModel: chat.defaultModel,
-  defaultReasoning: chat.defaultReasoning,
+  defaultProvider: chat.defaultProvider,
+  defaultReasoningEffort: chat.defaultReasoningEffort,
   defaultPermission: chat.defaultPermission,
   mcpEnabled: true
 });
 
 watch(
-  () => [chat.defaultModel, chat.defaultReasoning, chat.defaultPermission] as const,
+  () => [chat.defaultModel, chat.defaultProvider, chat.defaultReasoningEffort, chat.defaultPermission] as const,
   () => {
     local.defaultModel = chat.defaultModel;
-    local.defaultReasoning = chat.defaultReasoning;
+    local.defaultProvider = chat.defaultProvider;
+    local.defaultReasoningEffort = chat.defaultReasoningEffort;
     local.defaultPermission = chat.defaultPermission;
   }
 );
@@ -423,18 +433,31 @@ function applyModelFallback() {
   const first = models.value.find((m) => m.available);
   if (!first) return;
   local.defaultModel = first.id;
+  local.defaultProvider = first.provider;
   chat.defaultModel = first.id;
+  chat.defaultProvider = first.provider;
+}
+
+/** 默认模型不支持推理强度时把默认档位收回「自动」，不给一个实际发不出去的默认值 */
+function clampDefaultEffort() {
+  const info = models.value.find((m) => m.id === local.defaultModel);
+  if (info?.supportsReasoningEffort === false && local.defaultReasoningEffort !== 'AUTO') {
+    local.defaultReasoningEffort = 'AUTO';
+    chat.defaultReasoningEffort = 'AUTO';
+  }
 }
 
 async function loadDefaults() {
   try {
     const d = await settingsApi.getDefaults();
     local.defaultModel = d.model;
-    local.defaultReasoning = d.reasoning;
+    local.defaultProvider = d.provider ?? '';
+    local.defaultReasoningEffort = d.reasoningEffort ?? 'AUTO';
     local.defaultPermission = normalizePermission(d.permission);
     // 同步到 chatStore（新会话启动用 store 的 default 字段）
     chat.defaultModel = d.model;
-    chat.defaultReasoning = d.reasoning;
+    chat.defaultProvider = local.defaultProvider;
+    chat.defaultReasoningEffort = local.defaultReasoningEffort;
     chat.defaultPermission = normalizePermission(d.permission);
   } catch { /* 静默，store 里的默认值已经够了 */ }
 }
@@ -449,6 +472,7 @@ onMounted(async () => {
   await loadAccount();
   await Promise.all([loadDefaults(), loadModels()]);
   applyModelFallback();
+  clampDefaultEffort();
 });
 
 async function loadMcp() {
@@ -470,13 +494,19 @@ async function loadAccount() {
 }
 
 async function saveChatDefaults() {
+  // provider 以模型列表为准：用户换了默认模型，默认服务也应跟着换
+  const provider = models.value.find((m) => m.id === local.defaultModel)?.provider
+    ?? local.defaultProvider;
+  local.defaultProvider = provider;
   chat.defaultModel = local.defaultModel;
-  chat.defaultReasoning = local.defaultReasoning;
+  chat.defaultProvider = provider;
+  chat.defaultReasoningEffort = local.defaultReasoningEffort;
   chat.defaultPermission = local.defaultPermission;
   try {
     await settingsApi.updateDefaults({
       model: local.defaultModel,
-      reasoning: local.defaultReasoning,
+      provider,
+      reasoningEffort: local.defaultReasoningEffort,
       permission: local.defaultPermission,
     });
     ElMessage.success('默认值已保存');

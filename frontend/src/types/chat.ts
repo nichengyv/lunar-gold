@@ -249,8 +249,22 @@ export interface FailureInfo {
   primaryAction: 'retry' | 'settings' | 'reload';
 }
 
-/** 推理档位：快速 / 标准 / 深度，决定工具轮次与历史预算 */
-export type ReasoningLevel = 'FAST' | 'STANDARD' | 'DEEP';
+/**
+ * 推理强度：用户唯一可见的推理控件，映射到模型原生参数（不决定工具轮次）。
+ * AUTO 表示交给模型默认行为；其余三档只在模型原生支持时才允许选择。
+ */
+export type ReasoningEffort = 'AUTO' | 'LOW' | 'MEDIUM' | 'HIGH';
+
+/**
+ * 推理强度选项。文案只承诺「请求模型使用相应强度」，
+ * 不承诺高档必然得到更好结果。
+ */
+export const REASONING_EFFORT_OPTIONS: { value: ReasoningEffort; label: string; hint: string }[] = [
+  { value: 'AUTO', label: '自动', hint: '由模型自行决定推理深度' },
+  { value: 'LOW', label: '低', hint: '请求模型使用较低推理强度，响应更快' },
+  { value: 'MEDIUM', label: '中', hint: '请求模型使用中等推理强度' },
+  { value: 'HIGH', label: '高', hint: '请求模型使用较高推理强度，复杂任务更稳但更慢' }
+];
 
 /** 工作权限：只读（不能改文件）/ 可写（可改文件）/ 可执行（可跑命令） */
 export type PermissionLevel = 'MANUAL' | 'AUTO' | 'FULL' | 'READ_ONLY';
@@ -265,7 +279,9 @@ export interface StreamPayload {
   attachmentIds: number[];
   /** 对话模型：后端按白名单校验，非法值回落默认模型 */
   model?: string;
-  reasoning?: ReasoningLevel;
+  /** 模型所属 provider：与 model 一起决定请求打到哪家服务 */
+  provider?: string;
+  reasoningEffort?: ReasoningEffort;
   permission?: PermissionLevel;
   /** 每次发送生成一次；网络重试必须复用，后端据此阻止重复执行 */
   clientRequestId?: string;

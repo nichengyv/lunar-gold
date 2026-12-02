@@ -167,8 +167,7 @@ public final class SubtaskRunCoordinator {
         try {
             switch (child.getState()) {
                 case SUCCEEDED -> {
-                    return new SubtaskResult(spec.id(), childRunId, SubtaskResult.SUCCEEDED,
-                            "REUSED", "子任务此前已验收通过，直接复用结果");
+                    return reusedSuccess(child, spec);
                 }
                 case CANCELLED -> {
                     return new SubtaskResult(spec.id(), childRunId, SubtaskResult.CANCELLED,
@@ -209,7 +208,7 @@ public final class SubtaskRunCoordinator {
         }
 
         SubtaskStreamCallback childCallback = new SubtaskStreamCallback(
-                parentRunId, childRunId, spec.id(), runService, parentCallback, budget);
+                parentRunId, childRunId, spec.id(), runService, parentCallback);
         Execution execution;
         try {
             execution = runner.run(new Request(apiKey, policy, spec, parentRunId, childRunId,
@@ -258,12 +257,36 @@ public final class SubtaskRunCoordinator {
             runService.succeedIfActive(childRunId, resultJson(spec, summary));
         } catch (Exception e) {
             log.warn("标记子 Run 成功失败 [childRunId={}]: {}", childRunId, e.getMessage());
+            failQuietly(childRunId, "SUBTASK_PERSISTENCE_FAILED", e.getMessage());
+            recordChildUsage(parentRunId, childRunId);
+            notifyStatus(parentCallback, parentRunId, childRunId, spec.id(), "FAILED",
+                    "子任务结果保存失败：" + e.getMessage());
+            return new SubtaskResult(spec.id(), childRunId, SubtaskResult.FAILED,
+                    "SUBTASK_PERSISTENCE_FAILED", "子任务结果保存失败：" + e.getMessage());
         }
         recordChildUsage(parentRunId, childRunId);
         notifyStatus(parentCallback, parentRunId, childRunId, spec.id(), "SUCCEEDED",
                 "子任务验收通过");
         return new SubtaskResult(spec.id(), childRunId, SubtaskResult.SUCCEEDED,
                 "ACCEPTED", summary == null || summary.isBlank() ? "子任务验收通过" : summary);
+    }
+
+    private SubtaskResult reusedSuccess(AgentRun child, SubtaskSpec spec) {
+        try {
+            var json = child.getResultJson() == null ? null : mapper.readTree(child.getResultJson());
+            if (json != null
+                    && spec.id().equals(json.path("subtaskId").asText())
+                    && SubtaskResult.SUCCEEDED.equals(json.path("status").asText())
+                    && json.has("summary")) {
+                String summary = json.path("summary").asText("");
+                return new SubtaskResult(spec.id(), child.getId(), SubtaskResult.SUCCEEDED,
+                        "REUSED", summary.isBlank() ? "子任务此前已验收通过" : summary);
+            }
+        } catch (Exception e) {
+            log.warn("读取成功子 Run 结果失败 [childRunId={}]: {}", child.getId(), e.getMessage());
+        }
+        return new SubtaskResult(spec.id(), child.getId(), SubtaskResult.FAILED,
+                "SUBTASK_RESULT_MISSING", "成功子 Run 缺少可恢复的结果，不能重复执行已完成的副作用");
     }
 
     private List<PlanEvidenceService.Issue> checkEvidence(Execution execution, SubtaskSpec spec) {

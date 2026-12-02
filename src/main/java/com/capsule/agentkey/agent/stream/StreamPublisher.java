@@ -2,6 +2,7 @@ package com.capsule.agentkey.agent.stream;
 
 import com.capsule.agentkey.client.AgentClient;
 import com.capsule.agentkey.client.AgentStreamCallback;
+import com.capsule.agentkey.client.ModelCallOptions;
 import com.capsule.agentkey.exception.TokenBudgetExceededException;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.ai.tool.ToolCallback;
@@ -54,12 +55,24 @@ public final class StreamPublisher {
                        List<ObjectNode> messages, List<ToolCallback> tools, String memorySummary,
                        ChunkSink chunks, UsageSink usage,
                        AtomicLong promptTotal, AtomicLong completionTotal, long maxTokens) {
+        return stream(client, apiKey, model, messages, tools, memorySummary, ModelCallOptions.none(),
+                chunks, usage, promptTotal, completionTotal, maxTokens);
+    }
+
+    /**
+     * 发起一次流式调用（带调用选项），由 RE-02 用于把推理强度透传到模型客户端。
+     */
+    public Turn stream(AgentClient client, String apiKey, String model,
+                       List<ObjectNode> messages, List<ToolCallback> tools, String memorySummary,
+                       ModelCallOptions options,
+                       ChunkSink chunks, UsageSink usage,
+                       AtomicLong promptTotal, AtomicLong completionTotal, long maxTokens) {
         StringBuilder text = new StringBuilder();
         List<ObjectNode> toolCalls = new ArrayList<>();
         AtomicReference<Throwable> streamError = new AtomicReference<>();
         AtomicLong overBudgetTokens = new AtomicLong();
 
-        client.streamChat(apiKey, model, messages, tools, memorySummary,
+        client.streamChat(apiKey, model, messages, tools, memorySummary, options,
                 new AgentStreamCallback() {
                     @Override
                     public void onChunk(String chunk) {

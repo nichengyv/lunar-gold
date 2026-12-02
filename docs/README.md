@@ -1,6 +1,6 @@
 # 文档索引与书写规则
 
-> 更新日期：2026-11-30。文档已收敛为四类：**项目现状 / 定位方案 / 架构 / 坑与解决**。
+> 更新日期：2026-12-01。文档已收敛为四类：**项目现状 / 定位方案 / 架构 / 坑与解决**。
 > 历史归档（原 `COMPLETED_WORK.md`、`UPDATE_PLAN.md`、`design.md`、`handover-*.md`、`phases/`）已删除，可在 git 历史中检索。
 
 ## 主线文档（docs/ 根目录）
@@ -12,6 +12,7 @@
 | [TESTING.md](TESTING.md) | **评测方法**：数据集构成、基线数字、判定口径、评测侧踩坑 |
 | [operations.md](operations.md) | **坑与解决**：启动、构建、环境变量、运维、发布排障 |
 | [decisions-remediation-and-positioning.md](decisions-remediation-and-positioning.md) | 决策记录 D1–D26（为什么这么定） |
+| [analysis-reasoning-effort-and-subagents.md](analysis-reasoning-effort-and-subagents.md) | **实施规划（RS-01、RE-01 已完成）**：推理强度与子智能体的产品决策、P0 修复、实施批次与验收口径 |
 | [README.md](README.md) | 本索引与书写规则 |
 
 ## 架构现状文档
@@ -29,12 +30,14 @@
 | [architecture/08-data-persistence.md](architecture/08-data-persistence.md) | 数据选型、迁移版本、实体关系与恢复策略 |
 | [architecture/09-security.md](architecture/09-security.md) | 威胁模型、认证授权、租户隔离、沙箱与密钥隐私 |
 | [architecture/10-quality-evaluation.md](architecture/10-quality-evaluation.md) | 三层验证、Runtime 评测、指标口径、双门禁与 CI |
+| [architecture/11-method-call-graph.md](architecture/11-method-call-graph.md) | M4 设计：方法级调用图、追踪接口、数据边与跨端桥接 |
 
 ## 排障
 
 | 文档 | 用途 |
 |---|---|
 | [troubleshooting/windows-nsis.md](troubleshooting/windows-nsis.md) | Windows NSIS 打包与安装排障 |
+| [lessons/subtask-run-budget-recovery.md](lessons/subtask-run-budget-recovery.md) | 子 Run 共享预算、续跑恢复、结果复用与终态一致性修复记录 |
 
 ## 事实归属（避免重复）
 

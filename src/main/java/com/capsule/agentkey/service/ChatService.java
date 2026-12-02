@@ -1,5 +1,6 @@
 package com.capsule.agentkey.service;
 
+import com.capsule.agentkey.client.ModelCapabilityRegistry;
 import com.capsule.agentkey.dto.ChatSessionStats;
 import com.capsule.agentkey.dto.MessageSearchHit;
 import com.capsule.agentkey.entity.ChatMessage;
@@ -42,12 +43,24 @@ public class ChatService {
     @Autowired
     private SessionPermissionTracker permissionTracker;
 
+    // RE-03：会话诊断里要如实记录「推理强度最终发了什么参数」，与发送侧共用同一套能力查表
+    @Autowired
+    private ModelCapabilityRegistry capabilityRegistry;
+
     @Transactional
     public ChatSession createSession(Long userId, Long projectId, String title, AgentPolicy policy) {
+        return createSession(userId, projectId, title, policy, null);
+    }
+
+    /** 多厂商：创建会话时一并记住 provider，切回旧会话才能按原服务路由 */
+    @Transactional
+    public ChatSession createSession(Long userId, Long projectId, String title, AgentPolicy policy,
+                                     String provider) {
         ChatSession session = new ChatSession();
         session.setUserId(userId);
         session.setProjectId(projectId);
         session.setTitle(title);
+        session.setProvider(provider);
         applyPolicyFields(session, policy);
         return sessionRepo.save(session);
     }
@@ -58,21 +71,36 @@ public class ChatService {
      */
     @Transactional
     public void applyAgentPolicy(Long sessionId, Long userId, AgentPolicy policy) {
+        applyAgentPolicy(sessionId, userId, policy, null);
+    }
+
+    /**
+     * 多厂商：把本轮 provider 一并写回会话。
+     * provider 为 null 表示调用方未指定（旧调用方/测试），此时保留会话原值。
+     */
+    @Transactional
+    public void applyAgentPolicy(Long sessionId, Long userId, AgentPolicy policy, String provider) {
         if (policy == null) {
             return;
         }
         ChatSession session = getOwnedSession(sessionId, userId);
         String model = policy.model();
-        String reasoning = policy.reasoning().name();
+        String executionProfile = policy.reasoning().name();
+        String reasoningEffort = policy.reasoningEffort().name();
         String permission = policy.permission().name();
+        String resolvedProvider = provider == null ? session.getProvider() : provider;
         if (java.util.Objects.equals(session.getModel(), model)
-                && java.util.Objects.equals(session.getReasoning(), reasoning)
-                && java.util.Objects.equals(session.getPermission(), permission)) {
+                && java.util.Objects.equals(session.getExecutionProfile(), executionProfile)
+                && java.util.Objects.equals(session.getReasoningEffort(), reasoningEffort)
+                && java.util.Objects.equals(session.getPermission(), permission)
+                && java.util.Objects.equals(session.getProvider(), resolvedProvider)) {
             return;
         }
         session.setModel(model);
-        session.setReasoning(reasoning);
+        session.setExecutionProfile(executionProfile);
+        session.setReasoningEffort(reasoningEffort);
         session.setPermission(permission);
+        session.setProvider(resolvedProvider);
         sessionRepo.save(session);
     }
 
@@ -81,7 +109,8 @@ public class ChatService {
             return;
         }
         session.setModel(policy.model());
-        session.setReasoning(policy.reasoning().name());
+        session.setExecutionProfile(policy.reasoning().name());
+        session.setReasoningEffort(policy.reasoningEffort().name());
         session.setPermission(policy.permission().name());
     }
 
@@ -480,7 +509,15 @@ public class ChatService {
         ov.setUniqueTools(toolNames.size());
         ov.setUniqueFilesChanged(filePaths.size());
         ov.setTotalDurationMs(totalDurationMs);
-        ov.setReasoningPolicy(session.getReasoning() == null ? "STANDARD" : session.getReasoning());
+        ov.setReasoningPolicy(session.getExecutionProfile() == null ? "STANDARD" : session.getExecutionProfile());
+        // RE-03：记录本轮请求的推理强度与实际线路参数，排障时能直接确认「到底发了什么」；
+        // 自动档或模型不支持时两个 wire 字段留 null，表示确实没发参数，而不是未知值
+        String requestedEffort = session.getReasoningEffort() == null ? "AUTO" : session.getReasoningEffort();
+        ov.setReasoningEffort(requestedEffort);
+        capabilityRegistry.reasoningEffortWire(session.getModel(), requestedEffort).ifPresent(wire -> {
+            ov.setReasoningWireParameter(wire.parameter());
+            ov.setReasoningWireValue(wire.value());
+        });
         ov.setPermission(session.getPermission() == null ? "MANUAL" : session.getPermission());
         ov.setStartedAt(session.getCreateTime() == null ? null : session.getCreateTime().toString());
         ov.setLastActiveAt(session.getUpdateTime() == null ? null : session.getUpdateTime().toString());

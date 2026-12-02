@@ -295,7 +295,20 @@
             </div>
             <div class="trace-card trace-card-wide">
               <div class="trace-card-meta">
-                <span class="trace-meta-pill">{{ fmtReasoning(traceStats.overview.reasoningPolicy) }}</span>
+                <span class="trace-meta-pill" title="服务端内部执行预算：决定工具轮次与上下文长度，不是模型原生推理强度">
+                  {{ fmtReasoning(traceStats.overview.reasoningPolicy) }}
+                </span>
+                <span
+                  v-if="traceStats.overview.reasoningEffort"
+                  class="trace-meta-pill"
+                  :title="traceStats.overview.reasoningWireParameter
+                    ? `实际发送给模型：${traceStats.overview.reasoningWireParameter}=${traceStats.overview.reasoningWireValue}`
+                    : '自动档：未向模型发送推理强度参数'"
+                >
+                  推理 {{ fmtEffort(traceStats.overview.reasoningEffort) }}<template
+                    v-if="traceStats.overview.reasoningWireParameter"
+                  > · {{ traceStats.overview.reasoningWireValue }}</template>
+                </span>
                 <span class="trace-meta-pill" :class="'perm-' + traceStats.overview.permission?.toLowerCase()">
                   {{ fmtPermission(traceStats.overview.permission) }}
                 </span>
@@ -651,6 +664,13 @@ function fmtReasoning(r: string | undefined): string {
   if (!r) return '';
   const map: Record<string, string> = { FAST: '快速', STANDARD: '标准', DEEP: '深度' };
   return map[r] ?? r;
+}
+
+/** 推理强度 → 中文短标签（用户请求值，不是内部执行预算） */
+function fmtEffort(e: string | undefined): string {
+  if (!e) return '';
+  const map: Record<string, string> = { AUTO: '自动', LOW: '低', MEDIUM: '中', HIGH: '高' };
+  return map[e] ?? e;
 }
 
 /** 权限 → 中文短标签 */

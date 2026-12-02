@@ -1,6 +1,6 @@
 # R9 定位与差异化建设方案（未开始）
 
-> 更新日期：2026-11-30 · 状态：方案已定，未开工。
+> 更新日期：2026-11-30 · 状态：M1 进行中（第一刀图模型与 Java 依赖抽取已落地，语义缩放 UI / 接口 / 架构简报未开始）。
 > 关联：[decisions-remediation-and-positioning.md](decisions-remediation-and-positioning.md)（D22–D26）、[TESTING.md](TESTING.md)（§4 评测状态）、[STATUS.md](STATUS.md)、[architecture/](architecture/README.md)。
 > 本文是本轮定位、排期与验收口径的**唯一事实源**；其它文档只保留指针或一句结论。
 
@@ -156,9 +156,11 @@
 | M1 | 架构图一期：图模型 + 依赖抽取 + 语义缩放 UI + 架构简报 | demo 仓库图正确；1 万类不卡死；简报 A/B token 降 ≥15% |
 | M2 | 首启体验：demo 仓库 + 一键任务 + 撤回演示 | 3 名陌生人独立跑通 |
 | M3 | 撤回完整性：`run_command` 副作用纳入撤回与变更版本 | 命令删改后可撤回；验证新鲜度缺口关闭 |
-| M4 | 架构图二期：方法级调用图 | 抽样 20 组与 IDE 一致 |
+| M4 | 架构图二期：方法级调用图（设计见 [architecture/11-method-call-graph.md](architecture/11-method-call-graph.md)，未开工） | 抽样 20 组与 IDE 一致 |
 
 排序理由：M1 是差异化，M2 是获客门槛（D23），M3 是承诺兑现；M4 视 M1 使用情况再定。
+
+M1 当前进度：图模型（`GraphNode` / `GraphEdge` / `DependencyGraph`，语言无关 schema + 版本指纹）、Java 包/类型级依赖抽取（`CodeGraphService` + `JavaSourceAnalyzer`）、架构简报（模块划分、入口、耦合热点、高风险文件、循环依赖）与只读接口（`/api/projects/{id}/architecture/graph|brief`）已完成，16 例单测通过；剩余语义缩放 UI 与「简报注入提示词」的 A/B 验收。
 
 ## 9. 风险与不做
 
@@ -184,7 +186,8 @@
 | 远程 HTTP/SSE MCP | 暂缓 | 待插件中心阶段 3 |
 | 插件中心阶段 2/3 | 未开始 | 远程 JSON 目录、远程传输；阶段 1 已随 0.1.4 交付 |
 | 双实例审批互斥 / 完整安全链 | 未验证 | 多实例并发场景需明确验收，不用单测代替端到端结论 |
-| 子智能体 / 自动续跑真实验收 | 暂缓 | 功能默认关闭，等真实使用需求再开 |
+| 子智能体 / 推理强度 | RS-01、RE-01、RE-02 已完成 | 2026-12-01 完成[实施规划](analysis-reasoning-effort-and-subagents.md)、子 Run P0 止血、推理强度数据模型（迁移 V30）与原生参数透传（能力注册表 + extraBody 透传，不支持显式报错）；下一步 RE-03 前端 UI 与观测，功能继续默认关闭 |
+| 自动续跑真实验收 | 暂缓 | 手动续跑已交付；自动续跑未开放，待真实使用需求再启动 |
 | 遥测 | 明确不做 | 无服务端，本地诊断已足够；开发者信号靠 dogfood + GitHub issues |
 
 恢复做某项时，先在本表标注启动日期，再按 [docs/README.md](README.md) 的书写规则补验收口径。

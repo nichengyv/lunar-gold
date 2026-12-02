@@ -1,7 +1,6 @@
 package com.capsule.agentkey.agent.subtask;
 
 import com.capsule.agentkey.agent.run.PlanStep;
-import com.capsule.agentkey.agent.run.RunBudget;
 import com.capsule.agentkey.diagnostics.DiagnosticsResult;
 import com.capsule.agentkey.dto.ApprovalPreview;
 import com.capsule.agentkey.entity.AgentRunEvent;
@@ -35,21 +34,18 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
     private final String subtaskId;
     private final AgentRunService runService;
     private final ReActAgentService.StreamCallback parentCallback;
-    private final RunBudget budget;
 
     private final StringBuilder summary = new StringBuilder();
     private volatile ReActAgentService.Completion completion;
 
     public SubtaskStreamCallback(Long parentRunId, Long childRunId, String subtaskId,
                                  AgentRunService runService,
-                                 ReActAgentService.StreamCallback parentCallback,
-                                 RunBudget budget) {
+                                 ReActAgentService.StreamCallback parentCallback) {
         this.parentRunId = parentRunId;
         this.childRunId = childRunId;
         this.subtaskId = subtaskId;
         this.runService = runService;
         this.parentCallback = parentCallback;
-        this.budget = budget;
     }
 
     /** 子 Run 最近一次完成判定；未被调用时为 null */
@@ -101,9 +97,6 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
             } catch (Exception e) {
                 log.warn("记录子 Run 用量失败 [runId={}]: {}", childRunId, e.getMessage());
             }
-        }
-        if (budget != null) {
-            budget.addTokens(promptTokens + completionTokens);
         }
     }
 

@@ -15,9 +15,75 @@ class AgentPolicyTest {
         assertEquals("deepseek-chat", policy.model());
         assertEquals(AgentPolicy.Reasoning.STANDARD, policy.reasoning());
         assertEquals(AgentPolicy.Permission.MANUAL, policy.permission());
+        assertEquals(AgentPolicy.ReasoningEffort.AUTO, policy.reasoningEffort());
         assertEquals(AgentPolicy.Permission.MANUAL, AgentPolicy.Permission.from("EXECUTE"));
         assertEquals(AgentPolicy.Permission.MANUAL, AgentPolicy.Permission.from("WRITE"));
         assertEquals(AgentPolicy.Permission.MANUAL, AgentPolicy.Permission.from("unknown"));
+    }
+
+    @Test
+    void 推理强度只保留四个档位且大小写与空白可容错() {
+        assertEquals(AgentPolicy.ReasoningEffort.AUTO, AgentPolicy.ReasoningEffort.from(null));
+        assertEquals(AgentPolicy.ReasoningEffort.AUTO, AgentPolicy.ReasoningEffort.from(" "));
+        assertEquals(AgentPolicy.ReasoningEffort.LOW, AgentPolicy.ReasoningEffort.from("low"));
+        assertEquals(AgentPolicy.ReasoningEffort.MEDIUM, AgentPolicy.ReasoningEffort.from(" Medium "));
+        assertEquals(AgentPolicy.ReasoningEffort.HIGH, AgentPolicy.ReasoningEffort.from("HIGH"));
+        // 非法值不猜档位，回落到自动，避免把未知输入伪装成用户明确选择
+        assertEquals(AgentPolicy.ReasoningEffort.AUTO, AgentPolicy.ReasoningEffort.from("ULTRA"));
+    }
+
+    @Test
+    void 推理强度映射到内部执行预算() {
+        assertEquals(null, AgentPolicy.ReasoningEffort.AUTO.executionProfile());
+        assertEquals(AgentPolicy.Reasoning.FAST, AgentPolicy.ReasoningEffort.LOW.executionProfile());
+        assertEquals(AgentPolicy.Reasoning.STANDARD, AgentPolicy.ReasoningEffort.MEDIUM.executionProfile());
+        assertEquals(AgentPolicy.Reasoning.DEEP, AgentPolicy.ReasoningEffort.HIGH.executionProfile());
+    }
+
+    @Test
+    void 未指定推理强度时使用标准执行预算() {
+        AgentPolicyResolver resolver = new AgentPolicyResolver("deepseek-chat", "deepseek-chat,deepseek-reasoner");
+
+        AgentPolicy policy = resolver.resolve("deepseek-chat", null, "MANUAL");
+
+        assertEquals(AgentPolicy.ReasoningEffort.AUTO, policy.reasoningEffort());
+        assertEquals(AgentPolicy.Reasoning.STANDARD, policy.reasoning());
+    }
+
+    @Test
+    void 指定推理强度时由强度决定内部执行预算() {
+        AgentPolicyResolver resolver = new AgentPolicyResolver("deepseek-chat", "deepseek-chat,deepseek-reasoner");
+
+        AgentPolicy low = resolver.resolve("deepseek-chat", "LOW", "MANUAL");
+        AgentPolicy medium = resolver.resolve("deepseek-chat", "MEDIUM", "MANUAL");
+        AgentPolicy high = resolver.resolve("deepseek-chat", "HIGH", "MANUAL");
+
+        assertEquals(AgentPolicy.Reasoning.FAST, low.reasoning());
+        assertEquals(AgentPolicy.Reasoning.STANDARD, medium.reasoning());
+        assertEquals(AgentPolicy.Reasoning.DEEP, high.reasoning());
+        assertEquals(AgentPolicy.ReasoningEffort.HIGH, high.reasoningEffort());
+    }
+
+    @Test
+    void 显式自动档不继承旧执行档位而使用标准预算() {
+        AgentPolicyResolver resolver = new AgentPolicyResolver("deepseek-chat", "deepseek-chat,deepseek-reasoner");
+
+        AgentPolicy policy = resolver.resolve("deepseek-chat", "AUTO", "MANUAL");
+
+        assertEquals(AgentPolicy.ReasoningEffort.AUTO, policy.reasoningEffort());
+        assertEquals(AgentPolicy.Reasoning.STANDARD, policy.reasoning());
+    }
+
+    @Test
+    void 非法推理强度回落到自动并保持可执行() {
+        AgentPolicyResolver resolver = new AgentPolicyResolver("deepseek-chat", "deepseek-chat,deepseek-reasoner");
+
+        AgentPolicy policy = resolver.resolve("unknown-model", "ULTRA", "AUTO");
+
+        assertEquals(AgentPolicy.ReasoningEffort.AUTO, policy.reasoningEffort());
+        assertEquals(AgentPolicy.Reasoning.STANDARD, policy.reasoning());
+        assertEquals("deepseek-chat", policy.model());
+        assertEquals(AgentPolicy.Permission.AUTO, policy.permission());
     }
 
     @Test

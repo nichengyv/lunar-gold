@@ -40,9 +40,23 @@ public class ChatSession {
     @Column(length = 60)
     private String model;
 
-    /** 推理档位：FAST / STANDARD / DEEP；为空按 STANDARD 处理 */
+    /**
+     * 会话使用的模型服务提供方；为空按用户已配置 Key 回落。
+     * 与 model 一起决定请求打到哪家 base-url、用哪把 Key。
+     */
+    @Column(length = 32)
+    private String provider;
+
+    /** 内部执行档位：FAST / STANDARD / DEEP；为空按 STANDARD 处理。只决定轮次与上下文预算，不代表模型原生推理强度 */
     @Column(length = 20)
-    private String reasoning;
+    private String executionProfile;
+
+    /**
+     * 用户选择的推理强度：AUTO / LOW / MEDIUM / HIGH；为空按 AUTO 处理。
+     * 与 executionProfile 相互独立：前者表达「请求模型想多深」，后者是服务端自动管理的执行预算。
+     */
+    @Column(length = 20)
+    private String reasoningEffort;
 
     /** 工作权限：READ_ONLY / WRITE / EXECUTE；为空按 EXECUTE 处理 */
     @Column(length = 20)

@@ -94,7 +94,7 @@ export function classifyFailure(errorText?: string, completion?: CompletionInfo 
       class: 'retryable',
       label: '可重试',
       hint: reason === 'MAX_TOOL_ROUNDS'
-        ? '已达到工具轮次上限，可以重试或切换到深度推理。'
+        ? '已达到工具轮次上限，可以重试，或把推理强度调高后重新描述任务。'
         : '网络波动或模型临时不可用，可以直接重试这一轮。',
       primaryAction: 'retry'
     };

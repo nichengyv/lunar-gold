@@ -332,16 +332,19 @@
                 >
                   <Icon name="cpu" :size="11" /> 配置模型
                 </router-link>
-                <!-- 推理档位 -->
+                <!-- 推理强度：模型原生参数，页面上唯一的推理控件 -->
                 <el-dropdown class="pill-dropdown" trigger="click" @command="onReasoningChange">
-                  <span class="chat-pill chat-pill-btn" :title="`调整推理档位：${reasoningLabel}`">
+                  <span class="chat-pill chat-pill-btn" :title="reasoningTitle">
                     <Icon name="sparkles" :size="11" /> {{ reasoningLabel }}
                   </span>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="FAST">快速</el-dropdown-item>
-                      <el-dropdown-item command="STANDARD">标准</el-dropdown-item>
-                      <el-dropdown-item command="DEEP">深度</el-dropdown-item>
+                      <el-dropdown-item
+                        v-for="opt in effortOptions"
+                        :key="opt.value"
+                        :command="opt.value"
+                        :disabled="opt.value !== 'AUTO' && !effortSupported"
+                      >{{ opt.label }}</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -403,7 +406,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { ElMessage } from 'element-plus';
-import { isBatchApprovable, useChatStore } from '../stores/chat';
+import { isBatchApprovable, normalizeReasoningEffort, useChatStore } from '../stores/chat';
 import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
 import * as workspaceApi from '../api/workspace';
@@ -425,7 +428,8 @@ import ApprovalCard from '../components/ApprovalCard.vue';
 import AskUserCard from '../components/AskUserCard.vue';
 import Icon from '../components/Icon.vue';
 import type { DocumentInfo } from '../types/api';
-import type { PermissionLevel, PlanSnapshot, ReasoningLevel, SubtaskUpdate } from '../types/chat';
+import type { PermissionLevel, PlanSnapshot, ReasoningEffort, SubtaskUpdate } from '../types/chat';
+import { REASONING_EFFORT_OPTIONS } from '../types/chat';
 
 /** P5-09：历史加载失败时也能直接带走诊断，不用先去设置页 */
 function exportDiagnostics() {
@@ -482,8 +486,7 @@ function registerMessageEl(id: number, el: Element | ComponentPublicInstance | n
 }
 
 // ——— P5-12-1：空态 ———
-//会话头三个可切换参数：模型 / 推理档位 / 工作权限（选择对后续消息生效，并随请求下发）
-const REASONING_LABELS: Record<ReasoningLevel, string> = { FAST: '快速', STANDARD: '标准', DEEP: '深度' };
+//会话头三个可切换参数：模型 / 推理强度 / 工作权限（选择对后续消息生效，并随请求下发）
 const PERMISSION_LABELS: Record<PermissionLevel, string> = {
   MANUAL: '手动审批',
   AUTO: '自动审批',
@@ -491,14 +494,49 @@ const PERMISSION_LABELS: Record<PermissionLevel, string> = {
   READ_ONLY: '只读'
 };
 
-const reasoningLabel = computed(() => REASONING_LABELS[chat.reasoning] ?? '标准');
 const permissionLabel = computed(() => PERMISSION_LABELS[chat.permission] ?? '手动审批');
 
-function onModelChange(model: string) {
-  chat.model = model;
+// ——— 推理强度：只有模型原生支持时才放出低/中/高 ———
+// 模型目录：全部从后端 /api/settings/models 拉取；拉不到时显示空列表让界面提示先配 Key
+const FALLBACK_MODELS: ModelInfo[] = [];
+const modelOptions = ref<ModelInfo[]>(FALLBACK_MODELS);
+
+function reasoningLabelOf(effort: ReasoningEffort): string {
+  return REASONING_EFFORT_OPTIONS.find((o) => o.value === effort)?.label ?? '自动';
 }
-function onReasoningChange(reasoning: string) {
-  chat.reasoning = reasoning as ReasoningLevel;
+
+const currentModelInfo = computed(() => modelOptions.value.find((m) => m.id === chat.model));
+// 模型目录里查不到（未配 Key / 列表未加载）时不武断禁用；真正发参数时后端会明确报错，不静默改档
+const effortSupported = computed(() => currentModelInfo.value?.supportsReasoningEffort !== false);
+const effortOptions = computed(() => (
+  effortSupported.value ? REASONING_EFFORT_OPTIONS : REASONING_EFFORT_OPTIONS.slice(0, 1)
+));
+const reasoningLabel = computed(() => (
+  effortSupported.value ? reasoningLabelOf(chat.reasoningEffort) : '自动'
+));
+const reasoningTitle = computed(() => (
+  effortSupported.value
+    ? `推理强度：${reasoningLabel.value}（请求模型使用相应强度）`
+    : '当前模型不支持推理强度，只能使用自动；更换模型后可选择低 / 中 / 高'
+));
+
+// 切会话 / 切模型后可能出现「当前档位已不可用」：静默回到自动，避免继续发一个发不出去的档位
+watch(effortSupported, (supported) => {
+  if (!supported && chat.reasoningEffort !== 'AUTO') chat.reasoningEffort = 'AUTO';
+});
+
+function onModelChange(model: string) {
+  const previous = chat.reasoningEffort;
+  const info = modelOptions.value.find((m) => m.id === model);
+  // provider 与模型一起切换：多厂商下同名模型可能出现在多家服务
+  chat.setModel(model, info?.provider);
+  if (info?.supportsReasoningEffort === false && previous !== 'AUTO') {
+    chat.reasoningEffort = 'AUTO';
+    ElMessage.warning('当前模型不支持推理强度，已切换为自动');
+  }
+}
+function onReasoningChange(effort: string) {
+  chat.reasoningEffort = normalizeReasoningEffort(effort);
 }
 function onPermissionChange(permission: string) {
   chat.setPermission(permission as PermissionLevel);
@@ -513,14 +551,17 @@ interface SlashCommand {
   run: (args: string) => void;
 }
 
-// 模型目录：全部从后端 /api/settings/models 拉取；拉不到时显示空列表让界面提示先配 Key
-const FALLBACK_MODELS: ModelInfo[] = [];
-const modelOptions = ref<ModelInfo[]>(FALLBACK_MODELS);
-
 async function loadModelOptions() {
   try {
     const list = await settingsApi.listModels();
     modelOptions.value = list.filter((m) => m.available);
+    // 当前模型不在可用列表（只配了代理/新厂商，或旧会话记的是别家模型）时切到第一个可用模型，
+    // 否则请求会带着一个该服务不存在的模型名发出去
+    if (modelOptions.value.length > 0
+        && !modelOptions.value.some((m) => m.id === chat.model)) {
+      const first = modelOptions.value[0];
+      chat.setModel(first.id, first.provider);
+    }
   } catch {
     // 后端未就绪：保持空列表，不阻塞聊天页
   }
@@ -562,13 +603,13 @@ const SLASH_COMMANDS: SlashCommand[] = [
         return;
       }
       const aliased = MODEL_ALIASES[key] ?? key;
-      const model = modelOptions.value.find((m) => m.id.toLowerCase() === aliased)?.id;
-      if (!model) {
+      const info = modelOptions.value.find((m) => m.id.toLowerCase() === aliased);
+      if (!info) {
         ElMessage.warning(`未知模型「${args}」，可用 ${availableIds}`);
         return;
       }
-      chat.model = model;
-      ElMessage.success(`已切换到 ${model}`);
+      chat.setModel(info.id, info.provider);
+      ElMessage.success(`已切换到 ${info.id}`);
     }
   },
   {

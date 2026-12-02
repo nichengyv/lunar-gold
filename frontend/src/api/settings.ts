@@ -1,11 +1,14 @@
 import http, { unwrap } from './http';
 import type { ApiResponse } from '../types/api';
+import type { ReasoningEffort } from '../types/chat';
 
 // ========== 设置中心相关接口 ==========
 
 export interface ChatDefaults {
   model: string;
-  reasoning: 'FAST' | 'STANDARD' | 'DEEP';
+  /** 默认模型所属 provider；为空时后端按已配置 Key 自动回落 */
+  provider?: string;
+  reasoningEffort: ReasoningEffort;
   permission: 'MANUAL' | 'AUTO' | 'FULL' | 'READ_ONLY';
 }
 
@@ -24,11 +27,28 @@ export interface ModelInfo {
   provider: string;
   /** 是否当前可用（有配置好的 API Key） */
   available: boolean;
+  /** 是否原生支持推理强度参数；未知模型后端一律返回 false */
+  supportsReasoningEffort?: boolean;
+  /** 可选推理强度档位；不支持时只有 AUTO */
+  reasoningEfforts?: ReasoningEffort[];
 }
 
 /** 可切换的模型列表：后端优先用已存 Key 实时拉取 provider 实际可用模型，失败回退静态目录 */
 export function listModels(): Promise<ModelInfo[]> {
   return http.get<never, ApiResponse<ModelInfo[]>>('/api/settings/models').then(unwrap);
+}
+
+/** 内置 provider 清单：Key 页据此给出 provider 建议与 base-url 提示 */
+export interface ProviderInfo {
+  provider: string;
+  /** 内置聊天地址（含版本段）；null 表示该服务不支持 OpenAI 兼容聊天 */
+  chatBaseUrl: string | null;
+  modelsUrl: string | null;
+  chatCompatible: boolean;
+}
+
+export function listProviders(): Promise<ProviderInfo[]> {
+  return http.get<never, ApiResponse<ProviderInfo[]>>('/api/settings/providers').then(unwrap);
 }
 
 export interface HealthInfo {

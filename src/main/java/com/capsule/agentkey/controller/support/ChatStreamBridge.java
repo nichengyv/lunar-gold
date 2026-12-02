@@ -53,6 +53,8 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     private final Long userId;
     private final AgentPolicy policy;
     private final String apiKey;
+    /** 多厂商：本轮目标 base-url；辅助模型调用（记忆提炼）复用同一个服务 */
+    private final String baseUrl;
     private final ChatService chatService;
     private final SessionMemoryExtractionService memoryService;
     private final AgentRunService agentRunService;
@@ -97,6 +99,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                             Long userId,
                             AgentPolicy policy,
                             String apiKey,
+                            String baseUrl,
                             ChatService chatService,
                             SessionMemoryExtractionService memoryService,
                             AgentRunService agentRunService,
@@ -110,6 +113,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         this.userId = userId;
         this.policy = policy;
         this.apiKey = apiKey;
+        this.baseUrl = baseUrl;
         this.chatService = chatService;
         this.memoryService = memoryService;
         this.agentRunService = agentRunService;
@@ -621,7 +625,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                 }
                 // 批次 B2：会话级自动记忆——每次助手消息后判断是否到了触发点
                 try {
-                    memoryService.onAssistantMessage(chatSessionId, userId, apiKey, policy.model());
+                    memoryService.onAssistantMessage(chatSessionId, userId, apiKey, policy.model(), baseUrl);
                 } catch (Exception ignore) {
                     // 提炼失败不影响主流程，Service 内部已经 log
                 }

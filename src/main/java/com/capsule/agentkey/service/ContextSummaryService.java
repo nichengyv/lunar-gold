@@ -34,7 +34,7 @@ public class ContextSummaryService {
     private final ObjectMapper mapper = new ObjectMapper();
 
     /** 摘要压缩用的模型，与普通对话默认模型一致 */
-    @Value("${llm.chat.model:deepseek-chat}")
+    @Value("${deepseek.model:deepseek-chat}")
     private String summaryModel;
 
     @Value("${context.summary.enabled:true}")
@@ -74,6 +74,15 @@ public class ContextSummaryService {
      * @param policy  推理档位：保留窗口与模型可见的历史条数对齐，避免压掉还会展示的原文
      */
     public String refresh(String apiKey, Long sessionId, List<ChatMessage> history,
+                          AgentPolicy policy) {
+        return refresh(apiKey, null, sessionId, history, policy);
+    }
+
+    /**
+     * 多厂商版：baseUrl 与主对话一致，避免摘要调用打到默认厂商。
+     * baseUrl 为空时沿用全局 agent.spring-ai.base-url（旧调用方/测试）。
+     */
+    public String refresh(String apiKey, String baseUrl, Long sessionId, List<ChatMessage> history,
                           AgentPolicy policy) {
         if (!enabled || sessionId == null || history == null || history.isEmpty()) {
             return "";
@@ -115,7 +124,7 @@ public class ContextSummaryService {
         }
 
         try {
-            String merged = summarize(apiKey, oldSummary, transcript);
+            String merged = summarize(apiKey, baseUrl, oldSummary, transcript);
             if (merged.isBlank()) {
                 log.warn("会话摘要返回为空，保留旧摘要 [sessionId={}]", sessionId);
                 return oldSummary;
@@ -171,7 +180,7 @@ public class ContextSummaryService {
      * 调主模型（非流式）把旧摘要与新增对话合并成一段新的要点摘要。
      * 第四十九批删旧后统一走 Spring AI 调用。
      */
-    private String summarize(String apiKey, String oldSummary, String transcript) throws Exception {
+    private String summarize(String apiKey, String baseUrl, String oldSummary, String transcript) throws Exception {
         List<ObjectNode> messages = new ArrayList<>();
 
         ObjectNode system = mapper.createObjectNode();
@@ -192,6 +201,8 @@ public class ContextSummaryService {
                 + "\n\n请输出合并后的最新摘要（按目标/已完成/关键结论/待办四段，纯文本，不要额外标题）：");
         messages.add(user);
 
-        return springAiClient.callSync(apiKey, summaryModel, messages).trim();
+        return springAiClient.callSync(apiKey, summaryModel, messages,
+                com.capsule.agentkey.client.ModelCallOptions.ofEffort(
+                        com.capsule.agentkey.client.ModelCallOptions.AUTO, baseUrl)).trim();
     }
 }

@@ -78,7 +78,7 @@ class RunDisconnectIntegrationTest {
                 AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO);
 
         ChatStreamBridge bridge = new ChatStreamBridge(channel, RUN_ID, "turn-1", SESSION_ID, USER_ID,
-                policy, "test-key", chatService, memoryService, runService, MAPPER, 100_000L, 60L);
+                policy, "test-key", null, chatService, memoryService, runService, MAPPER, 100_000L, 60L);
         bridge.beginTurn();
 
         ReActAgentService agent = agent(new ScriptedAgentClient(

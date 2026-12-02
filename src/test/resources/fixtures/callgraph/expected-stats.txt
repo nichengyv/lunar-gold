@@ -1,0 +1,7 @@
+types=6
+methods=19
+calls=24
+edges=15
+externalCalls=2
+unresolvedCalls=7
+parseErrors=0

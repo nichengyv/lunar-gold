@@ -8,7 +8,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class WorkspaceFileServiceTest {
@@ -47,6 +49,26 @@ class WorkspaceFileServiceTest {
 
         assertThrows(BusinessException.class,
                 () -> service.writeFile(workspace.toString(), "outside-dir/new.txt", "blocked"));
+    }
+
+    @Test
+    void 单链目录合并成一级包二级包() throws Exception {
+        Files.createDirectories(workspace.resolve("src/main/java/com/demo"));
+        Files.writeString(workspace.resolve("src/main/java/com/demo/App.java"), "class App {}");
+        Files.createDirectories(workspace.resolve("src/main/resources"));
+
+        // 默认逐级展示
+        assertEquals("com", service.listDir(workspace.toString(), "src/main/java").get(0).name());
+
+        // compact 时单链合并成一行，路径仍指向最深一层，方便继续展开
+        var compact = service.listDir(workspace.toString(), "src/main/java", true);
+        assertEquals(1, compact.size());
+        assertEquals("com.demo", compact.get(0).name());
+        assertEquals("src/main/java/com/demo", compact.get(0).relativePath());
+        assertTrue(compact.get(0).isDirectory());
+
+        // 有多个子项的目录不合并
+        assertEquals("main", service.listDir(workspace.toString(), "src", true).get(0).name());
     }
 
     private boolean createLink(Path link, Path target) {

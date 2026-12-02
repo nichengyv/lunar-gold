@@ -4,6 +4,7 @@ import com.capsule.agentkey.agent.run.PlanEvidenceService;
 import com.capsule.agentkey.agent.run.RunCheckpoint;
 import com.capsule.agentkey.client.AgentClient;
 import com.capsule.agentkey.client.AgentStreamCallback;
+import com.capsule.agentkey.client.ModelCallOptions;
 import com.capsule.agentkey.client.ProviderCircuitBreaker;
 import com.capsule.agentkey.client.SpringAiAgentClient;
 import com.capsule.agentkey.config.AgentDiagnosticsProperties;
@@ -1489,7 +1490,7 @@ public class LongSessionLiveRunner {
         @Override
         public StreamResult streamChat(String apiKey, String model, List<ObjectNode> messages,
                                        List<ToolCallback> toolCallbacks, String memorySummary,
-                                       AgentStreamCallback callback) {
+                                       ModelCallOptions options, AgentStreamCallback callback) {
             Long runId = armedRunId;
             if (runId != null && injectedRunId == null
                     && runs.service.loadCheckpoint(runId).isPresent()) {
@@ -1497,17 +1498,18 @@ public class LongSessionLiveRunner {
                 armedRunId = null;
                 throw new SimulatedProcessCrash("simulated process crash after checkpoint: runId=" + runId);
             }
-            return delegate.streamChat(apiKey, model, messages, toolCallbacks, memorySummary, callback);
+            return delegate.streamChat(apiKey, model, messages, toolCallbacks, memorySummary, options, callback);
         }
 
         @Override
-        public String callSync(String apiKey, String model, List<ObjectNode> messages) {
-            return delegate.callSync(apiKey, model, messages);
+        public String callSync(String apiKey, String model, List<ObjectNode> messages, ModelCallOptions options) {
+            return delegate.callSync(apiKey, model, messages, options);
         }
 
         @Override
-        public String callVision(String apiKey, String model, String instruction, List<String> imageDataUrls) {
-            return delegate.callVision(apiKey, model, instruction, imageDataUrls);
+        public String callVision(String apiKey, String model, String instruction,
+                                 List<String> imageDataUrls, ModelCallOptions options) {
+            return delegate.callVision(apiKey, model, instruction, imageDataUrls, options);
         }
     }
 
@@ -1531,21 +1533,22 @@ public class LongSessionLiveRunner {
         }
         @Override public StreamResult streamChat(String apiKey, String model, List<ObjectNode> messages,
                                                  List<ToolCallback> toolCallbacks, String memorySummary,
-                                                 AgentStreamCallback callback) {
+                                                 ModelCallOptions options, AgentStreamCallback callback) {
             modelCalls.incrementAndGet();
             if (memorySummary != null && !memorySummary.isBlank()) {
                 summaryInjectedCalls.incrementAndGet();
                 maxSummaryChars.accumulateAndGet(memorySummary.length(), Math::max);
             }
-            return delegate.streamChat(apiKey, model, messages, toolCallbacks, memorySummary, callback);
+            return delegate.streamChat(apiKey, model, messages, toolCallbacks, memorySummary, options, callback);
         }
-        @Override public String callSync(String apiKey, String model, List<ObjectNode> messages) {
+        @Override public String callSync(String apiKey, String model, List<ObjectNode> messages, ModelCallOptions options) {
             modelCalls.incrementAndGet();
-            return delegate.callSync(apiKey, model, messages);
+            return delegate.callSync(apiKey, model, messages, options);
         }
-        @Override public String callVision(String apiKey, String model, String instruction, List<String> imageDataUrls) {
+        @Override public String callVision(String apiKey, String model, String instruction,
+                                           List<String> imageDataUrls, ModelCallOptions options) {
             modelCalls.incrementAndGet();
-            return delegate.callVision(apiKey, model, instruction, imageDataUrls);
+            return delegate.callVision(apiKey, model, instruction, imageDataUrls, options);
         }
     }
 
@@ -1556,6 +1559,11 @@ public class LongSessionLiveRunner {
             this.evalBaseUrl = baseUrl.replaceAll("/+$", "") + "/v1";
         }
         @Override public ChatModel create(String apiKey, String model) {
+            return create(apiKey, model, null);
+        }
+
+        @Override public ChatModel create(String apiKey, String model, String baseUrl) {
+            // 评测固定打评测专用地址，忽略多厂商覆盖地址
             return OpenAiChatModel.builder().options(OpenAiChatOptions.builder().model(model).apiKey(apiKey)
                             .baseUrl(evalBaseUrl)
                             .streamOptions(OpenAiChatOptions.StreamOptions.builder().includeUsage(true).build()).build())

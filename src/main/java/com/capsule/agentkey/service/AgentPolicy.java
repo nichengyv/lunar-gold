@@ -1,15 +1,67 @@
 package com.capsule.agentkey.service;
 
 /**
- * 单次对话的运行参数：模型 + 推理档位 + 工作权限。
+ * 单次对话的运行参数：模型 + 执行档位 + 工作权限 + 推理强度。
  *
- * 推理档位不只是"想得久一点"：它同时决定工具循环上限和历史消息预算——
+ * 执行档位（{@link Reasoning}）不只是"想得久一点"：它同时决定工具循环上限和历史消息预算——
  * 快速档省钱但只能处理一两步简单任务，深度档给多步任务更多轮次和更长上下文。
+ * 它是服务端内部预算，不是模型原生推理强度，也不出现在用户控件里。
+ *
+ * 推理强度（{@link ReasoningEffort}）才是用户可选项，表达"请模型想多深"；
+ * 首批由 {@link AgentPolicyResolver} 解析并随请求下发，具体原生参数透传见 RE-02。
  *
  * 工作权限决定审批方式：手动审批每次写/执行都确认，自动审批写文件自动通过，
  * 完全权限全部自动通过。只读档仅兼容旧会话。
  */
-public record AgentPolicy(String model, Reasoning reasoning, Permission permission) {
+public record AgentPolicy(String model, Reasoning reasoning, Permission permission,
+                          ReasoningEffort reasoningEffort) {
+
+    /** 兼容未携带推理强度的调用方：等价于「自动」 */
+    public AgentPolicy(String model, Reasoning reasoning, Permission permission) {
+        this(model, reasoning, permission, ReasoningEffort.AUTO);
+    }
+
+    /**
+     * 用户可见的推理强度：唯一控件，只有四种取值。
+     *
+     * AUTO 表示交给供应商默认行为；其余三档只有模型确实支持原生推理参数时才允许选择，
+     * 能力判定与参数透传在 RE-02 落地，这里先固定值域与内部执行预算映射。
+     */
+    public enum ReasoningEffort {
+        AUTO("自动", null),
+        LOW("低", Reasoning.FAST),
+        MEDIUM("中", Reasoning.STANDARD),
+        HIGH("高", Reasoning.DEEP);
+
+        private final String label;
+        private final Reasoning executionProfile;
+
+        ReasoningEffort(String label, Reasoning executionProfile) {
+            this.label = label;
+            this.executionProfile = executionProfile;
+        }
+
+        public String label() {
+            return label;
+        }
+
+        /** AUTO 未指定内部档位，由调用方回落到会话/旧请求值，避免覆盖历史行为 */
+        public Reasoning executionProfile() {
+            return executionProfile;
+        }
+
+        public static ReasoningEffort from(String raw) {
+            if (raw != null) {
+                String v = raw.trim().toUpperCase(java.util.Locale.ROOT);
+                for (ReasoningEffort e : values()) {
+                    if (e.name().equals(v)) {
+                        return e;
+                    }
+                }
+            }
+            return AUTO;
+        }
+    }
 
     /**
      * 推理档位：统一映射工具轮次与历史预算，前端只传档位名。
@@ -157,6 +209,6 @@ public record AgentPolicy(String model, Reasoning reasoning, Permission permissi
     }
 
     public static AgentPolicy defaults(String model) {
-        return new AgentPolicy(model, Reasoning.STANDARD, Permission.MANUAL);
+        return new AgentPolicy(model, Reasoning.STANDARD, Permission.MANUAL, ReasoningEffort.AUTO);
     }
 }

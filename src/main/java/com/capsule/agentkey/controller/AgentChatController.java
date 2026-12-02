@@ -142,22 +142,27 @@ public class AgentChatController {
             effectiveProjectId = projectService.resolveProjectId(userId, request.getProjectId());
         }
 
-        //运行参数以会话已存值为基线，请求显式传值则覆盖（用户在会话头切换模型/档位/权限）；
+        //运行参数以会话已存值为基线，请求显式传值则覆盖（用户在会话头切换模型/推理强度/权限）；
         //老会话没有存权限时继承项目默认，项目未配置按可执行处理
         String baseModel = existingSession != null ? existingSession.getModel() : null;
-        String baseReasoning = existingSession != null ? existingSession.getReasoning() : null;
+        String baseReasoningEffort = existingSession != null ? existingSession.getReasoningEffort() : null;
         String basePermission = existingSession != null ? existingSession.getPermission() : null;
         if (basePermission == null) {
             basePermission = projectService.getOwned(userId, effectiveProjectId).getDefaultPermission();
         }
         final AgentPolicy policy = policyResolver.resolve(
                 request.getModel() != null ? request.getModel() : baseModel,
-                request.getReasoning() != null ? request.getReasoning() : baseReasoning,
+                request.getReasoningEffort() != null ? request.getReasoningEffort() : baseReasoningEffort,
                 request.getPermission() != null ? request.getPermission() : basePermission);
+        // 多厂商路由：请求显式选择优先；否则沿用会话已存 provider；旧会话/旧客户端按已配置 Key 回落
+        String requestedProvider = request.getProvider() != null && !request.getProvider().isBlank()
+                ? request.getProvider()
+                : (existingSession != null ? existingSession.getProvider() : null);
+        final String provider = apiKeyService.resolveProvider(userId, requestedProvider);
 
         if (existingSession != null) {
             //把本次选择写回会话，切回旧会话时下拉框仍显示当时的配置
-            chatService.applyAgentPolicy(existingSession.getId(), userId, policy);
+            chatService.applyAgentPolicy(existingSession.getId(), userId, policy, provider);
         } else {
             String title;
             if (prompt != null && !prompt.isEmpty()) {
@@ -167,7 +172,7 @@ public class AgentChatController {
             } else {
                 title = "文件分析";
             }
-            ChatSession session = chatService.createSession(userId, effectiveProjectId, title, policy);
+            ChatSession session = chatService.createSession(userId, effectiveProjectId, title, policy, provider);
             finalSessionId = session.getId();
         }
         final Long chatSessionId = finalSessionId;
@@ -180,6 +185,7 @@ public class AgentChatController {
             Map<String, Object> runRequest = new LinkedHashMap<>();
             runRequest.put("prompt", prompt == null ? "" : prompt);
             runRequest.put("model", policy.model());
+            runRequest.put("provider", provider);
             runRequest.put("turnId", turnId);
             // P6-01：客户端发起的运行落审计字段；Web / 云端发起时不写该字段
             String clientId = com.capsule.agentkey.security.CurrentClient.clientIdOrNull();
@@ -245,10 +251,13 @@ public class AgentChatController {
         }
 
         final String realApiKey;
+        final String modelBaseUrl;
         try {
-            realApiKey = apiKeyService.getDecryptedKey(userId, "DEEPSEEK");
+            // 多厂商：Key 与目标 base-url 都按本轮 provider 解析，不再固定 DeepSeek
+            realApiKey = apiKeyService.getDecryptedKey(userId, provider);
+            modelBaseUrl = apiKeyService.chatBaseUrl(userId, provider);
         } catch (Exception e) {
-            //用户未配置 Key：通过 SSE 通道下发错误事件后正常关闭，前端按协议处理即可
+            //用户未配置 Key / 该 provider 无法路由：通过 SSE 通道下发错误事件后正常关闭
             try {
                 agentRunService.failIfActive(runId, "API_KEY_MISSING", e.getMessage());
             } catch (Exception persisted) {
@@ -267,7 +276,7 @@ public class AgentChatController {
         generationRegistry.register(chatSessionId, channel.cancelFlag());
 
         ChatStreamBridge bridge = new ChatStreamBridge(
-                channel, runId, turnId, chatSessionId, userId, policy, realApiKey,
+                channel, runId, turnId, chatSessionId, userId, policy, realApiKey, modelBaseUrl,
                 chatService, memoryService, agentRunService, mapper,
                 maxTokensPerRun, maxSecondsPerRun);
 
@@ -291,7 +300,7 @@ public class AgentChatController {
                         if (!images.isEmpty()) {
                             channel.sendQuietly("thinking", "{\"thought\":\"正在识别截图…\"}");
                             try {
-                                imageContext = visionService.describeImages(realApiKey, images, prompt);
+                                imageContext = visionService.describeImages(realApiKey, modelBaseUrl, images, prompt);
                                 //补发收尾事件：否则前端思考链会一直停在「正在识别截图…」
                                 channel.sendQuietly("thinking",
                                         imageContext.isBlank()
@@ -315,7 +324,7 @@ public class AgentChatController {
                 //失败只降级为不注入摘要，不影响本轮回答
                 String contextSummary = "";
                 try {
-                    contextSummary = contextSummaryService.refresh(realApiKey, chatSessionId, finalHistory, policy);
+                    contextSummary = contextSummaryService.refresh(realApiKey, modelBaseUrl, chatSessionId, finalHistory, policy);
                 } catch (Exception e) {
                     log.warn("生成会话摘要失败，跳过摘要注入: {}", e.getMessage());
                 }
@@ -332,7 +341,7 @@ public class AgentChatController {
                     log.warn("解析点名会话失败，跳过引用: {}", e.getMessage());
                 }
 
-                agentService.execute(realApiKey, policy, prompt, finalHistory, userId, projectId, runId, chatSessionId, turnId, useRag, finalFileContext,
+                agentService.execute(realApiKey, modelBaseUrl, policy, prompt, finalHistory, userId, projectId, runId, chatSessionId, turnId, useRag, finalFileContext,
                         imageContext,
                         contextSummary,
                         sessionReferenceContext,
@@ -393,10 +402,13 @@ public class AgentChatController {
             basePermission = projectService.getOwned(userId, projectId).getDefaultPermission();
         }
         final AgentPolicy policy = policyResolver.resolve(
-                session.getModel(), session.getReasoning(), basePermission);
+                session.getModel(), session.getReasoningEffort(), basePermission);
+        final String resumeProvider = apiKeyService.resolveProvider(userId, session.getProvider());
         final String apiKey;
+        final String resumeBaseUrl;
         try {
-            apiKey = apiKeyService.getDecryptedKey(userId, "DEEPSEEK");
+            apiKey = apiKeyService.getDecryptedKey(userId, resumeProvider);
+            resumeBaseUrl = apiKeyService.chatBaseUrl(userId, resumeProvider);
         } catch (Exception e) {
             throw new BusinessException("模型密钥不可用，无法续跑");
         }
@@ -404,7 +416,7 @@ public class AgentChatController {
         response.setHeader("X-Accel-Buffering", "no");
         ChatSseChannel channel = ChatSseChannel.open(userId);
         ChatStreamBridge bridge = new ChatStreamBridge(
-                channel, runId, finalTurnId, sessionId, userId, policy, apiKey,
+                channel, runId, finalTurnId, sessionId, userId, policy, apiKey, resumeBaseUrl,
                 chatService, memoryService, agentRunService, mapper,
                 maxTokensPerRun, maxSecondsPerRun);
         final com.capsule.agentkey.agent.run.RunCheckpoint finalCheckpoint = checkpoint;
@@ -420,7 +432,7 @@ public class AgentChatController {
                 channel.send("session_id", String.valueOf(finalSessionId));
                 channel.sendQuietly("run_id", String.valueOf(runId));
                 channel.sendQuietly("turn_id", finalTurnId);
-                agentService.resume(apiKey, policy, runId, userId, finalProjectId, finalSessionId,
+                agentService.resume(apiKey, resumeBaseUrl, policy, runId, userId, finalProjectId, finalSessionId,
                         finalTurnId, finalPrompt, finalCheckpoint, channel.cancelFlag(), bridge);
             } catch (Exception e) {
                 bridge.fail(e, "续跑执行异常");

@@ -115,6 +115,14 @@ public class WorkspaceFileService {
 
     /** 列出工作区目录内容（非递归） */
     public List<FileNode> listDir(String workspaceRoot, String relativePath) {
+        return listDir(workspaceRoot, relativePath, false);
+    }
+
+    /**
+     * 列出目录内容；{@code compact} 为 true 时按 IDE 习惯合并「单链目录」：
+     * 目录下只有一个子目录时一路合并，名称变成「一级包.二级包」，路径指向最深的那个目录。
+     */
+    public List<FileNode> listDir(String workspaceRoot, String relativePath, boolean compact) {
         Path root = Paths.get(workspaceRoot);
         Path dir = resolveInWorkspace(root, relativePath);
         if (!Files.isDirectory(dir)) {
@@ -139,7 +147,7 @@ public class WorkspaceFileService {
                             // 相对于工作区的路径，方便前端再次请求
                             root.relativize(p).toString().replace('\\', '/')
                     );
-                    nodes.add(node);
+                    nodes.add(compact && attr.isDirectory() ? compactDir(root, node) : node);
                 } catch (IOException | BusinessException e) {
                     // 单个文件读属性失败或真实路径越界时跳过，不影响整个列表
                     log.debug("跳过无法安全读取属性的文件: {}", p);
@@ -152,6 +160,52 @@ public class WorkspaceFileService {
         nodes.sort(Comparator.comparing(FileNode::isDirectory).reversed()
                 .thenComparing(FileNode::name, String.CASE_INSENSITIVE_ORDER));
         return nodes;
+    }
+
+    private static final int MAX_COMPACT_DEPTH = 12;
+
+    /** 目录下唯一的子目录（跳过被忽略的目录）；子项多于一个或不是目录时返回 null */
+    private Path singleChildDir(Path root, Path dir) {
+        Path only = null;
+        try (Stream<Path> stream = Files.list(dir)) {
+            Iterator<Path> it = stream.iterator();
+            while (it.hasNext()) {
+                Path child = it.next();
+                if (SKIPPED_DIRS.contains(child.getFileName().toString())) continue;
+                if (only != null) return null;
+                only = child;
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        if (only == null || !Files.isDirectory(only)) return null;
+        try {
+            // 子目录同样不能是越界软链接
+            resolveInWorkspace(root, root.relativize(only).toString());
+        } catch (BusinessException e) {
+            return null;
+        }
+        return only;
+    }
+
+    private FileNode compactDir(Path root, FileNode node) {
+        StringBuilder label = new StringBuilder(node.name());
+        FileNode current = node;
+        for (int depth = 0; depth < MAX_COMPACT_DEPTH; depth++) {
+            Path next = singleChildDir(root, root.resolve(current.relativePath()));
+            if (next == null) break;
+            String relative = root.relativize(next).toString().replace('\\', '/');
+            long modified;
+            try {
+                modified = Files.getLastModifiedTime(next).toMillis();
+            } catch (IOException e) {
+                modified = current.modifiedTime();
+            }
+            label.append('.').append(next.getFileName().toString());
+            current = new FileNode(next.getFileName().toString(), true, -1L, modified, relative);
+        }
+        if (current == node) return node;
+        return new FileNode(label.toString(), true, -1L, current.modifiedTime(), current.relativePath());
     }
 
     /** 读取工作区文件内容（文本，带大小上限） */

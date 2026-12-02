@@ -30,7 +30,8 @@ public class ApiKeyController {
         if (provider == null || plainKey == null) {
             throw new BusinessException("provider 和 apiKey 不能为空");
         }
-        apiKeyService.saveApiKey(CurrentUser.requireId(), provider, plainKey, alias);
+        // baseUrl 可选：留空走内置厂商地址，填写后用于代理网关 / 私有化部署
+        apiKeyService.saveApiKey(CurrentUser.requireId(), provider, plainKey, alias, body.get("baseUrl"));
         return ApiResponse.success(null);
     }
 
@@ -42,6 +43,7 @@ public class ApiKeyController {
             map.put("id", k.getId());
             map.put("provider", k.getProvider());
             map.put("alias", k.getKeyAlias());
+            map.put("baseUrl", k.getBaseUrl());
             map.put("createTime", k.getCreateTime());
             return map;
         }).collect(Collectors.toList());
@@ -56,11 +58,11 @@ public class ApiKeyController {
 
     /**
      * 测试 API Key 是否可用：保存前让用户先验证，避免聊天时才发现 Key 错了。
-     * 请求体：{ provider, apiKey }——只用于测试，不入库。
+     * 请求体：{ provider, apiKey, baseUrl? }——只用于测试，不入库。
      */
     @PostMapping("/test")
     public ApiResponse<Void> testKey(@RequestBody Map<String, String> body) {
-        apiKeyService.testConnection(body.get("provider"), body.get("apiKey"));
+        apiKeyService.testConnection(body.get("provider"), body.get("apiKey"), body.get("baseUrl"));
         return ApiResponse.success(null);
     }
 }

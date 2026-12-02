@@ -1,0 +1,106 @@
+package com.capsule.agentkey.service;
+
+import com.capsule.agentkey.client.ProviderCatalog;
+import com.capsule.agentkey.entity.UserApiKey;
+import com.capsule.agentkey.exception.BusinessException;
+import com.capsule.agentkey.repository.UserApiKeyRepository;
+import com.capsule.agentkey.util.AesUtil;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+
+import java.util.List;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.*;
+
+/** Key 保存与多厂商路由解析：base-url 落库、provider 回落与聊天地址优先级 */
+class ApiKeyServiceTest {
+
+    private UserApiKeyRepository repo;
+    private AesUtil aesUtil;
+    private ApiKeyService service;
+
+    @BeforeEach
+    void setUp() {
+        repo = mock(UserApiKeyRepository.class);
+        aesUtil = mock(AesUtil.class);
+        service = new ApiKeyService(repo, aesUtil, new ProviderCatalog());
+    }
+
+    private UserApiKey key(String provider, String baseUrl) {
+        UserApiKey key = new UserApiKey();
+        key.setUserId(1L);
+        key.setProvider(provider);
+        key.setEncryptedKey("enc");
+        key.setBaseUrl(baseUrl);
+        return key;
+    }
+
+    @Test
+    void 保存时归一化provider与baseUrl() throws Exception {
+        when(aesUtil.encrypt("sk-test")).thenReturn("enc");
+
+        service.saveApiKey(1L, " mygateway ", "sk-test", "代理", " https://proxy.example.com/v1/ ");
+
+        ArgumentCaptor<UserApiKey> captor = ArgumentCaptor.forClass(UserApiKey.class);
+        verify(repo).save(captor.capture());
+        UserApiKey saved = captor.getValue();
+        assertEquals("MYGATEWAY", saved.getProvider());
+        assertEquals("https://proxy.example.com/v1", saved.getBaseUrl());
+        assertEquals("enc", saved.getEncryptedKey());
+    }
+
+    @Test
+    void 未知provider未填baseUrl时拒绝保存() {
+        assertThrows(BusinessException.class,
+                () -> service.saveApiKey(1L, "MYGATEWAY", "sk-test", "代理", null));
+        verify(repo, never()).save(any());
+    }
+
+    @Test
+    void 请求未指定provider时有DeepSeekKey优先DeepSeek() {
+        when(repo.findByUserId(1L)).thenReturn(List.of(
+                key("SILICONFLOW", null), key("DEEPSEEK", null)));
+
+        assertEquals("DEEPSEEK", service.resolveProvider(1L, null));
+    }
+
+    @Test
+    void 请求未指定provider且只配了一家时用该家() {
+        when(repo.findByUserId(1L)).thenReturn(List.of(key("SILICONFLOW", null)));
+
+        assertEquals("SILICONFLOW", service.resolveProvider(1L, null));
+    }
+
+    @Test
+    void 请求显式provider时归一化返回() {
+        assertEquals("MYGATEWAY", service.resolveProvider(1L, " mygateway "));
+    }
+
+    @Test
+    void 聊天地址优先使用Key上的自定义baseUrl() {
+        when(repo.findByUserIdAndProvider(1L, "DEEPSEEK"))
+                .thenReturn(Optional.of(key("DEEPSEEK", "https://proxy.example.com/v1")));
+
+        assertEquals("https://proxy.example.com/v1", service.chatBaseUrl(1L, "DEEPSEEK"));
+    }
+
+    @Test
+    void 未配置自定义地址时回落到内置地址() {
+        when(repo.findByUserIdAndProvider(1L, "DEEPSEEK"))
+                .thenReturn(Optional.of(key("DEEPSEEK", null)));
+
+        assertEquals("https://api.deepseek.com/v1", service.chatBaseUrl(1L, "DEEPSEEK"));
+    }
+
+    @Test
+    void 未配置Key时聊天地址回落内置地址() {
+        when(repo.findByUserIdAndProvider(anyLong(), any())).thenReturn(Optional.empty());
+
+        assertEquals("https://api.openai.com/v1", service.chatBaseUrl(1L, "OPENAI"));
+    }
+}

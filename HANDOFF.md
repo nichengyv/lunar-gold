@@ -12,6 +12,7 @@
 | 架构实现 | [docs/architecture/README.md](docs/architecture/README.md) |
 | 启动、环境变量、排障 | [docs/operations.md](docs/operations.md) |
 | 已完成工作归档 | [docs/COMPLETED_WORK.md](docs/COMPLETED_WORK.md) |
+| 待开工：思考强度与子智能体（分析与方案） | [docs/analysis-reasoning-effort-and-subagents.md](docs/analysis-reasoning-effort-and-subagents.md) |
 | 文档索引与书写规则 | [docs/README.md](docs/README.md) |
 
 ## 现在就重要的三条

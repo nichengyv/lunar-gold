@@ -119,6 +119,9 @@ class ChatStatsBenchmarkTest {
         ReflectionTestUtils.setField(service, "sessionRepo", sessionRepo);
         ReflectionTestUtils.setField(service, "messageRepo", messageRepo);
         ReflectionTestUtils.setField(service, "mapper", mapper);
+        // RE-03：统计会推导推理强度线路参数，注入只含内置元数据的注册表
+        ReflectionTestUtils.setField(service, "capabilityRegistry",
+                new com.capsule.agentkey.client.ModelCapabilityRegistry(null));
         return service;
     }
 

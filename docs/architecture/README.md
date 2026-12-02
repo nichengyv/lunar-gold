@@ -72,6 +72,7 @@ Lunar Gold（金月）是**本地优先、可控、可验证的 AI 编程工作�
 | 08 | 数据与持久化 | 迁移、实体关系、Run/Event/审批存储 | `db/migration`、`entity/` | [08-data-persistence.md](08-data-persistence.md) |
 | 09 | 安全与沙箱 | 认证授权、跨租户隔离、文件/命令/MCP 约束 | `SecurityConfig`、`CommandService` | [09-security.md](09-security.md) |
 | 10 | 质量与评测 | 单测、组件评测、Runtime 评测、基线与双门禁 | `src/test/.../eval`、`eval/` | [10-quality-evaluation.md](10-quality-evaluation.md) |
+| 11 | 方法级调用图（M4 设计） | 方法/调用边抽取、追踪接口、数据边与跨端桥接边界 | 设计稿，未实现 | [11-method-call-graph.md](11-method-call-graph.md) |
 
 ---
 

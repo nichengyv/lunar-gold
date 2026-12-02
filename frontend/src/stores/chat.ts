@@ -25,7 +25,7 @@ import type {
   ApprovalHistoryItem,
   PermissionLevel,
   PlanSnapshot,
-  ReasoningLevel,
+  ReasoningEffort,
   RunUsage,
   TaskStageKey,
   UserQuestion
@@ -123,6 +123,12 @@ function projectDefaultPermission(): PermissionLevel {
   return normalizePermission(useProjectStore().currentProject?.defaultPermission);
 }
 
+/** 推理强度归一：只认四档，空值或历史脏值一律按自动，绝不猜测成某个具体档位 */
+export function normalizeReasoningEffort(raw: string | null | undefined): ReasoningEffort {
+  if (raw === 'LOW' || raw === 'MEDIUM' || raw === 'HIGH' || raw === 'AUTO') return raw;
+  return 'AUTO';
+}
+
 /**
  * P5-10-2：批量允许的保守白名单，与后端保持一致。
  * 只覆盖写/编辑文件（含 MCP 同名工具）；命令、删除、移动、建目录和高危操作仍逐个确认。
@@ -161,13 +167,16 @@ export const useChatStore = defineStore('chat', {
     draftChips: loadDraftChips(),
     // 会话头可切换的运行参数：新会话沿用当前选择，切回旧会话时恢复该会话已存的配置
     model: '' as string,
-    reasoning: 'STANDARD' as ReasoningLevel,
+    // 模型所属 provider：与 model 一起决定请求打哪家服务；空表示由后端按已配置 Key 回落
+    provider: '' as string,
+    reasoningEffort: 'AUTO' as ReasoningEffort,
     permission: 'MANUAL' as PermissionLevel,
     // 全局默认值（设置页"对话默认"tab 修改这里）
     // 新会话启动时用 default 字段，用户不改就沿用；改了就覆盖 default
     // 为空表示尚未配置，界面应提示用户先在「模型服务」添加 API Key
     defaultModel: '' as string,
-    defaultReasoning: 'STANDARD' as ReasoningLevel,
+    defaultProvider: '' as string,
+    defaultReasoningEffort: 'AUTO' as ReasoningEffort,
     defaultPermission: 'MANUAL' as PermissionLevel
   }),
 
@@ -257,12 +266,14 @@ export const useChatStore = defineStore('chat', {
       try {
         const d = await settingsApi.getDefaults();
         if (d.model) this.defaultModel = d.model;
-        if (d.reasoning) this.defaultReasoning = d.reasoning as ReasoningLevel;
+        if (d.provider) this.defaultProvider = d.provider;
+        if (d.reasoningEffort) this.defaultReasoningEffort = d.reasoningEffort;
         if (d.permission) this.defaultPermission = d.permission as PermissionLevel;
         // 同时更新当前会话（如果还没开始发消息）
         if (this.messages.length === 0) {
           this.model = this.defaultModel;
-          this.reasoning = this.defaultReasoning;
+          this.provider = this.defaultProvider;
+          this.reasoningEffort = this.defaultReasoningEffort;
           this.permission = projectDefaultPermission() || this.defaultPermission;
         }
       } catch {
@@ -408,7 +419,8 @@ export const useChatStore = defineStore('chat', {
       files.changeSetRunFilter = null;
       // 新会话：参数继承全局默认值（设置页可改）
       this.model = this.defaultModel;
-      this.reasoning = this.defaultReasoning;
+      this.provider = this.defaultProvider;
+      this.reasoningEffort = this.defaultReasoningEffort;
       // 权限取项目级默认（优先），没有则用全局默认
       this.permission = projectDefaultPermission() || this.defaultPermission;
     },
@@ -417,6 +429,19 @@ export const useChatStore = defineStore('chat', {
     syncDefaultPermission() {
       if (this.currentSessionId != null) return;
       this.permission = projectDefaultPermission();
+    },
+
+    /** 会话头切换模型：同时记住模型所属 provider，否则多厂商下会打到错误的服务 */
+    setModel(model: string, provider?: string) {
+      this.model = model;
+      if (provider !== undefined) this.provider = provider;
+      const sessionId = this.currentSessionId;
+      if (sessionId == null) return;
+      const info = this.findSession(sessionId);
+      if (info) {
+        info.model = model;
+        info.provider = this.provider;
+      }
     },
 
     /** 会话头切换权限：同步本地缓存并立即落库，否则切走再切回会恢复成旧值 */
@@ -446,11 +471,12 @@ export const useChatStore = defineStore('chat', {
       this.currentSessionId = sessionId;
       // P5-10-2：历史按会话隔离，切会话先清掉旧数据，等追踪页按需重拉
       useApprovalStore().clearHistory();
-      // 恢复该会话已存的运行参数；老会话没存过则回落到默认档
+      // 恢复该会话已存的运行参数；老会话没存过则回落到默认值
       const info = this.findSession(sessionId) || this.sessions.find((s) => s.id === sessionId);
       if (info) {
         this.model = info.model || 'deepseek-chat';
-        this.reasoning = (info.reasoning as ReasoningLevel) || 'STANDARD';
+        this.provider = info.provider || '';
+        this.reasoningEffort = normalizeReasoningEffort(info.reasoningEffort ?? this.defaultReasoningEffort);
         this.permission = normalizePermission(info.permission);
       }
       this.pendingChips = (useMessagesStore().sessionAttachments[sessionId] || []).map((a) => ({
@@ -891,7 +917,8 @@ export const useChatStore = defineStore('chat', {
       const currentInfo = this.currentSessionId != null ? this.findSession(this.currentSessionId) : undefined;
       if (currentInfo) {
         currentInfo.model = this.model;
-        currentInfo.reasoning = this.reasoning;
+        currentInfo.provider = this.provider;
+        currentInfo.reasoningEffort = this.reasoningEffort;
         currentInfo.permission = this.permission;
       }
 
@@ -931,9 +958,10 @@ export const useChatStore = defineStore('chat', {
             // 当前项目：后端据此决定检索哪个项目的资料
             projectId: useProjectStore().currentProjectId ?? undefined,
             attachmentIds,
-            // 会话头当前选择的模型 / 推理档位 / 工作权限，每轮都随请求下发
+            // 会话头当前选择的模型 / provider / 推理强度 / 工作权限，每轮都随请求下发
             model: this.model,
-            reasoning: this.reasoning,
+            provider: this.provider,
+            reasoningEffort: this.reasoningEffort,
             permission: this.permission
           },
           {

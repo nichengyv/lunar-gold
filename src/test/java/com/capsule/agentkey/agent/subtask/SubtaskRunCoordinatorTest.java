@@ -3,6 +3,7 @@ package com.capsule.agentkey.agent.subtask;
 import com.capsule.agentkey.agent.run.PlanEvidenceService;
 import com.capsule.agentkey.agent.run.PlanStep;
 import com.capsule.agentkey.agent.run.RunCheckpoint;
+import com.capsule.agentkey.agent.run.RunBudget;
 import com.capsule.agentkey.agent.run.RunContext;
 import com.capsule.agentkey.entity.AgentRun;
 import com.capsule.agentkey.entity.AgentRun.RunState;
@@ -162,7 +163,11 @@ class SubtaskRunCoordinatorTest {
     @Test
     void 已成功的子Run复用时不再重复执行() {
         when(runService.createSubtask(anyLong(), any(), any(), any(), anyString(), anyString()))
-                .thenAnswer(inv -> new AgentRunService.CreateResult(child(88L, RunState.SUCCEEDED), false));
+                .thenAnswer(inv -> {
+                    AgentRun succeeded = child(88L, RunState.SUCCEEDED);
+                    succeeded.setResultJson("{\"subtaskId\":\"s1\",\"status\":\"SUCCEEDED\",\"summary\":\"已保存的原始摘要\"}");
+                    return new AgentRunService.CreateResult(succeeded, false);
+                });
         build(recordingRunner(), 4);
 
         List<SubtaskResult> results = delegate(List.of(spec("s1")), new AtomicBoolean(false));
@@ -170,7 +175,37 @@ class SubtaskRunCoordinatorTest {
         assertTrue(executed.isEmpty());
         assertEquals(SubtaskResult.SUCCEEDED, results.get(0).status());
         assertEquals("REUSED", results.get(0).reason());
+        assertEquals("已保存的原始摘要", results.get(0).message());
         verify(runService, never()).addSubtaskUsageToParent(anyLong(), anyLong());
+    }
+
+    @Test
+    void 已成功子Run缺少结果时安全失败() {
+        when(runService.createSubtask(anyLong(), any(), any(), any(), anyString(), anyString()))
+                .thenReturn(new AgentRunService.CreateResult(child(89L, RunState.SUCCEEDED), false));
+        build(recordingRunner(), 4);
+
+        List<SubtaskResult> results = delegate(List.of(spec("s1")), new AtomicBoolean(false));
+
+        assertTrue(executed.isEmpty());
+        assertEquals(SubtaskResult.FAILED, results.get(0).status());
+        assertEquals("SUBTASK_RESULT_MISSING", results.get(0).reason());
+    }
+
+    @Test
+    void 成功终态保存失败时不返回成功且不启动后续任务() {
+        Mockito.doThrow(new IllegalStateException("数据库不可用"))
+                .when(runService).succeedIfActive(eq(100L), anyString());
+        build(recordingRunner(), 4);
+
+        List<SubtaskResult> results = delegate(List.of(spec("s1"), spec("s2")),
+                new AtomicBoolean(false));
+
+        assertEquals(List.of("s1"), executed);
+        assertEquals(SubtaskResult.FAILED, results.get(0).status());
+        assertEquals("SUBTASK_PERSISTENCE_FAILED", results.get(0).reason());
+        verify(runService).failIfActive(eq(100L), eq("SUBTASK_PERSISTENCE_FAILED"), anyString());
+        verify(runService).addSubtaskUsageToParent(1L, 100L);
     }
 
     @Test
@@ -180,6 +215,19 @@ class SubtaskRunCoordinatorTest {
         delegate(List.of(spec("s1")), new AtomicBoolean(false));
 
         verify(runService).addSubtaskUsageToParent(1L, 100L);
+    }
+
+    @Test
+    void 子任务用量在共享预算中只扣一次() {
+        RunBudget budget = new RunBudget(100, 0);
+        SubtaskStreamCallback callback = new SubtaskStreamCallback(
+                1L, 100L, "s1", runService, null);
+
+        callback.onUsage(10, 5);
+        budget.addTokens(15); // AgentOrchestrator 是共享预算的唯一扣减点
+
+        assertEquals(15, budget.usedTokens());
+        verify(runService).recordUsage(100L, 10, 5);
     }
 
     @Test

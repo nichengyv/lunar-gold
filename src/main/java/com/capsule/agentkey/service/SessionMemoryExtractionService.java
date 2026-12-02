@@ -75,6 +75,15 @@ public class SessionMemoryExtractionService {
      * @param model     主对话用的模型（提炼也复用）
      */
     public void onAssistantMessage(Long sessionId, Long userId, String apiKey, String model) {
+        onAssistantMessage(sessionId, userId, apiKey, model, null);
+    }
+
+    /**
+     * 多厂商版：baseUrl 与主对话一致，避免记忆提炼打到默认厂商。
+     * baseUrl 为空时沿用全局 agent.spring-ai.base-url（旧调用方/测试）。
+     */
+    public void onAssistantMessage(Long sessionId, Long userId, String apiKey, String model,
+                                   String baseUrl) {
         if (sessionId == null || userId == null || apiKey == null || model == null) {
             return;
         }
@@ -93,7 +102,7 @@ public class SessionMemoryExtractionService {
             final long targetCount = assistantCount;
             CompletableFuture.runAsync(() -> {
                 try {
-                    extractAndStore(sessionId, userId, apiKey, model, targetCount);
+                    extractAndStore(sessionId, userId, apiKey, model, targetCount, baseUrl);
                 } catch (Exception e) {
                     // 提炼失败只 log，不影响主对话
                     log.warn("会话记忆提炼失败 [sessionId={}, assistantCount={}]: {}",
@@ -105,7 +114,8 @@ public class SessionMemoryExtractionService {
         }
     }
 
-    private void extractAndStore(Long sessionId, Long userId, String apiKey, String model, long assistantCount) {
+    private void extractAndStore(Long sessionId, Long userId, String apiKey, String model,
+                                 long assistantCount, String baseUrl) {
         // ① 拉历史（只拉 USER + ASSISTANT，跳过工具调用内部消息避免噪音）
         List<ChatMessage> all = messageRepo.findBySessionIdOrderByCreateTimeAsc(sessionId);
         StringBuilder historyText = new StringBuilder();
@@ -145,7 +155,9 @@ public class SessionMemoryExtractionService {
         userMsg.put("content", String.format(EXTRACT_INSTRUCTION, historyText));
         messages.add(userMsg);
 
-        String facts = agentClient.callSync(apiKey, model, messages);
+        String facts = agentClient.callSync(apiKey, model, messages,
+                com.capsule.agentkey.client.ModelCallOptions.ofEffort(
+                        com.capsule.agentkey.client.ModelCallOptions.AUTO, baseUrl));
         if (facts == null || facts.isBlank()) {
             log.debug("LLM 返回空事实，跳过存储 [sessionId={}]", sessionId);
             return;

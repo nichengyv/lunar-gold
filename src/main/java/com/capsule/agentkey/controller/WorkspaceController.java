@@ -59,13 +59,14 @@ public class WorkspaceController {
 
     // ==================== 工作区文件操作 ====================
 
-    /** 列出工作区目录 */
+    /** 列出工作区目录；compact=true 时合并单链目录（IDE 风格的「一级包.二级包」） */
     @GetMapping("/files")
     public ApiResponse<List<WorkspaceFileService.FileNode>> listFiles(
             @PathVariable Long projectId,
-            @RequestParam(required = false, defaultValue = "") String path) {
+            @RequestParam(required = false, defaultValue = "") String path,
+            @RequestParam(required = false, defaultValue = "false") boolean compact) {
         String root = requireWorkspaceRoot(projectId);
-        return ApiResponse.success(workspaceFileService.listDir(root, path));
+        return ApiResponse.success(workspaceFileService.listDir(root, path, compact));
     }
 
     /** 读取工作区文件 */

@@ -11,6 +11,10 @@ import java.util.List;
  * ReAct 编排、摘要、视觉等上层服务只面向本接口编程，不绑定 Spring AI 具体实现。
  * 评测时可注入 {@code ScriptedAgentClient} 回放固定工具调用，真实链路仍用
  * {@code SpringAiAgentClient}，二者可互换。
+ * <p>
+ * RE-02：每个方法都提供带 {@link ModelCallOptions} 的主签名（决定能否透传原生参数），
+ * 以及不带 options 的便捷重载（等价于 {@code ModelCallOptions.none()}，即 AUTO）。
+ * 摘要/视觉等辅助任务用便捷重载，主循环用带 options 的签名透传推理强度。
  */
 public interface AgentClient {
 
@@ -18,16 +22,35 @@ public interface AgentClient {
     record StreamResult(Throwable error, boolean sentChunk) {}
 
     /**
-     * 流式对话。文本按 delta 回调 onChunk，工具调用累积完成后回调 onToolCalls，
+     * 流式对话（带调用选项）。文本按 delta 回调 onChunk，工具调用累积完成后回调 onToolCalls，
      * 结束回调 onComplete，异常回调 onError。
      */
     StreamResult streamChat(String apiKey, String model, List<ObjectNode> messages,
                             List<ToolCallback> toolCallbacks, String memorySummary,
-                            AgentStreamCallback callback);
+                            ModelCallOptions options, AgentStreamCallback callback);
 
-    /** 非流式文本调用，供摘要等辅助任务使用；失败直接抛出。 */
-    String callSync(String apiKey, String model, List<ObjectNode> messages);
+    /** 便捷重载：等价于 {@code streamChat(..., ModelCallOptions.none(), callback)} */
+    default StreamResult streamChat(String apiKey, String model, List<ObjectNode> messages,
+                                    List<ToolCallback> toolCallbacks, String memorySummary,
+                                    AgentStreamCallback callback) {
+        return streamChat(apiKey, model, messages, toolCallbacks, memorySummary,
+                ModelCallOptions.none(), callback);
+    }
 
-    /** 多模态转写，图片以 data URL 传入；失败直接抛出。 */
-    String callVision(String apiKey, String model, String instruction, List<String> imageDataUrls);
+    /** 非流式文本调用（带调用选项），供摘要等辅助任务使用；失败直接抛出。 */
+    String callSync(String apiKey, String model, List<ObjectNode> messages, ModelCallOptions options);
+
+    /** 便捷重载：等价于 {@code callSync(..., ModelCallOptions.none())} */
+    default String callSync(String apiKey, String model, List<ObjectNode> messages) {
+        return callSync(apiKey, model, messages, ModelCallOptions.none());
+    }
+
+    /** 多模态转写（带调用选项），图片以 data URL 传入；失败直接抛出。 */
+    String callVision(String apiKey, String model, String instruction,
+                      List<String> imageDataUrls, ModelCallOptions options);
+
+    /** 便捷重载：等价于 {@code callVision(..., ModelCallOptions.none())} */
+    default String callVision(String apiKey, String model, String instruction, List<String> imageDataUrls) {
+        return callVision(apiKey, model, instruction, imageDataUrls, ModelCallOptions.none());
+    }
 }

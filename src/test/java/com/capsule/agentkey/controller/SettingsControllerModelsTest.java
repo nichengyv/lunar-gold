@@ -1,5 +1,6 @@
 package com.capsule.agentkey.controller;
 
+import com.capsule.agentkey.client.ModelCapabilityRegistry;
 import com.capsule.agentkey.entity.UserApiKey;
 import com.capsule.agentkey.repository.UserSettingRepository;
 import com.capsule.agentkey.service.ApiKeyService;
@@ -36,7 +37,8 @@ class SettingsControllerModelsTest {
     void setUp() {
         apiKeyService = mock(ApiKeyService.class);
         controller = new SettingsController(mock(UserSettingRepository.class), apiKeyService,
-                mock(WebSearchSettingsService.class));
+                mock(WebSearchSettingsService.class), new ModelCapabilityRegistry(null),
+                new com.capsule.agentkey.client.ProviderCatalog());
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(USER_ID, null, List.of()));
     }
@@ -74,6 +76,25 @@ class SettingsControllerModelsTest {
                 "账号没有 deepseek-chat 时不能再把它列为可选模型");
         assertTrue(models.stream().filter(m -> "DEEPSEEK".equals(m.get("provider")))
                 .allMatch(m -> Boolean.TRUE.equals(m.get("available"))));
+    }
+
+    @Test
+    void 模型条目带上推理强度能力() throws Exception {
+        when(apiKeyService.listByUserId(USER_ID)).thenReturn(List.of(deepSeekKey()));
+        when(apiKeyService.listRemoteModels(USER_ID, "DEEPSEEK"))
+                .thenReturn(List.of("deepseek-chat", "third-party-model"));
+
+        List<Map<String, Object>> models = body();
+        Map<String, Object> supported = models.stream()
+                .filter(m -> "deepseek-chat".equals(m.get("id"))).findFirst().orElseThrow();
+        Map<String, Object> unknown = models.stream()
+                .filter(m -> "third-party-model".equals(m.get("id"))).findFirst().orElseThrow();
+
+        assertEquals(Boolean.TRUE, supported.get("supportsReasoningEffort"));
+        assertEquals(List.of("AUTO", "LOW", "MEDIUM", "HIGH"), supported.get("reasoningEfforts"));
+        // 未知模型不猜能力：只允许自动，避免前端放出实际发不出去的档位
+        assertEquals(Boolean.FALSE, unknown.get("supportsReasoningEffort"));
+        assertEquals(List.of("AUTO"), unknown.get("reasoningEfforts"));
     }
 
     @Test

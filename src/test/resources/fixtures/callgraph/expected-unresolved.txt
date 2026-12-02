@@ -1,0 +1,7 @@
+m:com.demo.catalog.impl.CatalogServiceImpl#find(String) -> equals @19
+m:com.demo.catalog.impl.CatalogServiceImpl#find(String) -> filter @19
+m:com.demo.catalog.impl.CatalogServiceImpl#find(String) -> findFirst @20
+m:com.demo.catalog.impl.CatalogServiceImpl#find(String) -> orElseGet @21
+m:com.demo.catalog.web.CatalogController#broken(String) -> toString @25
+m:com.demo.catalog.web.ReportBuilder#logAll(String[]) -> forEach @19
+m:com.demo.catalog.web.ReportBuilder.Formatter#format(String) -> name @34

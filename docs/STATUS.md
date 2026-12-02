@@ -1,19 +1,19 @@
 # Lunar Gold（金月）· 项目状态速查
 
 > 进入项目先读这一页；细节按「文档导航」跳转，本文只保留当前状态与产品边界。
-> 更新日期：2026-11-30；基线提交 `eb6e0af`（master）。0.1.4 于 2026-11-24 发布（tag `v0.1.4`，GitHub Release 已公开）：插件中心/插件管理器、安装包内置 Node 运行时、橙色主题、拖拽上传、R8a 任务边界与停止原因等。R8b～R8e、联网搜索产品化、P8-01 收口已提交。**2026-11-30**：完成 L1/L2/L3 新口径 30 例基线（三层各 10/10），并新立项 R9 定位与差异化建设（见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md)）。
-> 后端 **765 tests / 0 failure / 18 skipped**（`mvn clean test`，2026-11-28）；前端 `vue-tsc` 通过、Vitest 117 例、Playwright 3 条通过。真实模型门禁：**新口径 30 例（L1/L2/L3 各 10）三层均 10/10、95% 下界 0.7225**，见 [TESTING.md](TESTING.md) §4.0；评测已降为发版前 smoke（L4～L8 未跑）。
+> 更新日期：2026-12-02；基线提交 `eb6e0af`（master）。0.1.4 于 2026-11-24 发布（tag `v0.1.4`，GitHub Release 已公开）：插件中心/插件管理器、安装包内置 Node 运行时、橙色主题、拖拽上传、R8a 任务边界与停止原因等。R8b～R8e、联网搜索产品化、P8-01 收口已提交。**2026-11-30**：完成 L1/L2/L3 新口径 30 例基线（三层各 10/10），并新立项 R9 定位与差异化建设（见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md)）。**2026-12-02**：完成 B28 多厂商 API 适配——Key 可配置自定义 base-url，模型列表从各厂商 `/models` 实时读取，聊天/摘要/截图/记忆按会话 provider 路由。
+> 后端 **860 tests**（`mvn -o test`，2026-12-02；RS-01 + RE-01 + RE-02 + RE-03 + B28 后）：842 通过、18 skipped、0 failure/0 error。真实模型 smoke 已用代理 base-url 跑通：`/api/settings/models` 返回 193 个实时模型，会话以 `provider=DEEPSEEK + base_url=代理地址` 完成对话并落库。前端 `vue-tsc` 通过、Vitest 126 例通过、Playwright 3 条通过。真实模型门禁：**新口径 30 例（L1/L2/L3 各 10）三层均 10/10、95% 下界 0.7225**，见 [TESTING.md](TESTING.md) §4.0；评测已降为发版前 smoke（L4～L8 未跑）。
 
 ## 一句话定位
 
-Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面端是首个完整客户端。Phase 0～7 已收口，R8「会话状态与上下文治理」代码已交付；长任务评测 L1～L3 新口径 30 例已全部达标。**当前主线：R9 定位与差异化建设**（方案已定、未开工，见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md)）。
+Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面端是首个完整客户端。Phase 0～7 已收口，R8「会话状态与上下文治理」代码已交付；长任务评测 L1～L3 新口径 30 例已全部达标。**当前主线：R9 定位与差异化建设**（M1 已开工，见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md)）。
 
-## 当前主线：R9 定位与差异化建设（方案已定，未开工）
+## 当前主线：R9 定位与差异化建设（M1 进行中）
 
 | 里程碑 | 内容 | 状态 |
 |---|---|---|
 | M0 | 文档收敛 + 评测降为发版前 smoke | 已完成（2026-11-30） |
-| M1 | 架构图一期：依赖图 + 语义缩放 + 架构简报 | 未开始 |
+| M1 | 架构图一期：依赖图 + 语义缩放 + 架构简报 | 进行中：依赖图 + 架构简报 + 只读接口已落地（16 例单测）；语义缩放 UI、简报注入 A/B 待做 |
 | M2 | 首启体验：demo 仓库 + 一键任务 + 撤回演示 | 未开始 |
 | M3 | 撤回完整性：`run_command` 副作用纳入撤回与变更版本 | 未开始 |
 | M4 | 架构图二期：方法级调用图 | 未开始 |
@@ -52,6 +52,7 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 - 上一任务未完成时，聊天页输入区上方显示「上一任务未完成：<目标>」横幅并可「清除」；运行中不显示，清除后旧 Run 不再注入任务态
 - 提示词按场景自动选择：无工作区或纯知识问答走 `qa`，涉及代码/文件/执行意图走 `coding`；`scenario-detect.enabled=false` 可一键回退到全走 coding
 - 联网搜索为 BYOK：在「设置 → 模型服务」保存 Tavily Key 并打开开关（默认关闭）；只有「开关开启 + Key 可用」时模型才看得到 `web_search` / `fetch_webpage`
+- 模型服务为 BYOK 多厂商：内置 DeepSeek / OpenAI / 智谱 / Moonshot / 硅基流动 / Ollama / Anthropic / Tavily，也可填任意 OpenAI 兼容 base-url；模型列表来自该 provider `/models` 实时返回，会话与默认值记住 provider。Anthropic 原生 `/v1/messages` 不支持直接聊天（需兼容网关），推理参数 / 视觉 / 上下文窗口无法从 `/models` 自动识别，未知模型只开放「自动」
 - 执行中可调用 `ask_user_question` 向用户提问（仅 root agent；卡片默认不设等待上限，靠停止/取消退出，可用 `AGENT_ASK_USER_MAX_WAIT_SECONDS` 配置；断线可还原卡片；推荐项由智能体标注）
 - 崩溃后仅 `RUNNING` 可手动续跑；工具副作用按 at-least-once 语义可能重复执行
 - 尚未支持自动续跑；子智能体默认关闭，仅根 Run 可委派且深度固定为 1
@@ -73,6 +74,8 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 | 上下文组装 | `ContextPipeline`（单一入口）+ `ContextAssembler` + `ContextCondenser` + `TaskStateProjector`（`agent/context`） |
 | 提示词与场景 | `PromptCatalog` + `PromptScenarioSelector`（`service`）、`AgentPromptProperties` |
 | 联网搜索 | `WebSearchSettingsService` + `SearchTool`（未 ready 时从工具列表移除） |
+| 模型调用与推理强度 | `SpringAiAgentClient` + `ModelCapabilityRegistry`（`client`）；编排层传 `ModelCallOptions` |
+| 多厂商路由 | `ProviderCatalog`（内置地址/鉴权）+ `ApiKeyService.resolveProvider/chatBaseUrl`；地址经 `RunContext.modelBaseUrl` 下发到 `SpringAiChatModelConfig.create(apiKey, model, baseUrl)` |
 
 ## 已知边界
 
@@ -89,6 +92,7 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 | 任务态 | `TaskState` 只读投影（`TaskStateProjector`）；仅当存在 pending/in_progress 步骤或上轮 `CANCELLED/FAILED` 时注入；前端横幅可清除（V29 游标），清除后旧 Run 不再投影 |
 | 提示词场景 | `PromptScenarioSelector` 自动判定 qa/coding；意图词表与总开关在 `AgentPromptProperties`，可用 `AGENT_PROMPT_CODING_HINTS` 覆盖 |
 | 联网搜索 | Tavily BYOK，默认关闭；用户 `TAVILY` Key 优先，`TAVILY_API_KEY` 仅兜底；未 ready 时工具不暴露给模型 |
+| 推理强度 | 单一用户控件「自动 / 低 / 中 / 高」（聊天页 `reasoningEffort`，设置页为默认值），映射到模型原生参数：请求/会话 effort → `ModelCallOptions` → `ModelCapabilityRegistry` 查表 → Spring AI `extraBody`；内置 DeepSeek 家族（`reasoning_effort`：low/medium/high），未知模型只允许 `AUTO`，可用 `agent.model-capability.overrides.<model>` 声明能力；指定了但模型不支持时显式报错，不静默降级。模型目录接口返回 `supportsReasoningEffort` / `reasoningEfforts`，不支持时界面只留「自动」并说明。会话诊断记录请求值与实际线路参数（`providerAccepted` 与 reasoning token 尚未落库） |
 | 窗口裁剪 | `agent.context.pipeline.enforce-token-budget=false` 默认关闭；开启后历史超 80% 窗口按 16% 整组保留，最新 turn 必留 |
 | 项目指令文件 | 自动读取工作区根目录 `AGENTS.md` / `CLAUDE.md` / `.cursorrules` / `.github/copilot-instructions.md`；单文件 8000 字符、总量 20000 字符，超出截断；不递归、不跟随符号链接；优先级低于应用内显式规则 |
 

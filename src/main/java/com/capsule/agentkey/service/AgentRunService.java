@@ -241,6 +241,23 @@ public class AgentRunService {
     }
 
     /**
+     * 重建续跑时已消耗的父子共享 token。
+     *
+     * <p>父 Run 保存的是已汇总用量，checkpoint 保存父自身在最近断点的用量，
+     * child Run 则实时保存各自用量。前者可能漏掉崩溃时仍在执行的 child，后者可能早于
+     * 最近一次父模型调用，因此取两种完整视图的最大值，而不是相加导致重复计算。
+     */
+    @Transactional(readOnly = true)
+    public long resumeTokenUsage(Long runId, long checkpointTokens) {
+        long persisted = runRepo.findById(runId).map(AgentRun::getTotalTokens).orElse(0L);
+        long childTokens = runRepo.findByParentRunIdOrderByIdAsc(runId).stream()
+                .mapToLong(child -> child.getPromptTokens() + child.getCompletionTokens())
+                .sum();
+        long snapshot = Math.max(0, checkpointTokens) + childTokens;
+        return Math.max(persisted, snapshot);
+    }
+
+    /**
      * 把一个子 Run 的用量汇总进父 Run。
      *
      * <p>只在子 Run 到达终态后调用一次：会话用量查询只统计顶层 Run，

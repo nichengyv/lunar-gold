@@ -1,11 +1,11 @@
 <template>
   <div class="app">
-    <aside class="sidebar" :class="{ open: sidebarOpen, collapsed: sidebarCollapsed, 'is-explorer': isExplorerMode }">
+    <aside class="sidebar" :class="{ open: sidebarOpen, collapsed: sidebarCollapsed }">
       <div class="sidebar-header">
         <Icon name="logo" :size="22" />
         <span class="brand-text">Lunar Gold</span>
       </div>
-      <nav v-if="!isExplorerMode" class="sidebar-nav">
+      <nav class="sidebar-nav">
         <router-link
           v-for="item in navItems"
           :key="item.page"
@@ -20,22 +20,30 @@
         </router-link>
       </nav>
 
-      <button v-if="!isExplorerMode" class="new-session-btn" title="新建工作区" @click="onCreateWorkspace">
+      <button class="new-session-btn" title="新建工作区" @click="onCreateWorkspace">
         <Icon name="plus" :size="14" /> <span class="new-session-text">新建工作区</span>
       </button>
 
-      <!-- 工作区区域：任务列表 / 资源管理器，同一层级切换 -->
+      <!-- 工作区区域：任务列表；项目文件在独立的资源管理器悬浮窗里 -->
       <div class="ws-section">
         <div class="ws-section-header">
-          <span class="ws-section-plain">{{ isExplorerMode ? '资源管理器' : '任务' }}</span>
-          <div v-if="sideTab === 'sessions'" class="ws-section-actions">
+          <span class="ws-section-plain">任务</span>
+          <div class="ws-section-actions">
+            <button
+              v-if="hasLocalWorkspace"
+              class="ws-action"
+              title="项目资源管理器"
+              aria-label="项目资源管理器"
+              @click="explorerOpen = true"
+            >
+              <Icon name="folder" :size="14" />
+            </button>
             <button class="ws-action" title="搜索工作区/任务" aria-label="搜索工作区或任务" @click="wsSearchOpen = !wsSearchOpen">
               <Icon name="search" :size="14" />
             </button>
           </div>
         </div>
 
-        <template v-if="sideTab === 'sessions'">
         <div v-if="wsSearchOpen" class="ws-search">
           <div class="ws-search-box">
             <Icon name="search" :size="13" class="ws-search-icon" />
@@ -153,23 +161,6 @@
             {{ wsKeyword ? '没有匹配的工作区或任务' : '还没有工作区，点右上角 ＋ 新建' }}
           </div>
         </div>
-        </template>
-
-        <!-- 资源管理器：与「会话」同级，点文件在右侧专用页面打开编辑 -->
-        <template v-else-if="sideTab === 'files' && hasLocalWorkspace">
-          <WorkspaceFileTree
-            v-if="project.currentProject?.workspacePath"
-            :project-id="project.currentProjectId"
-            :workspace-path="project.currentProject.workspacePath"
-            :active-path="editingPath"
-            @open-file="onOpenFile"
-            @open-settings="openWorkspaceSettings"
-          />
-          <div v-else class="ws-file-empty">
-            <p>当前工作区未绑定文件夹</p>
-            <button class="ws-file-empty-btn" @click="openWorkspaceSettings">设置工作区</button>
-          </div>
-        </template>
       </div>
       <!-- 桌面端本地单用户，没有账号与登出概念，不展示用户信息 -->
       <div v-if="meta.mode !== 'DESKTOP'" class="sidebar-footer">
@@ -189,16 +180,15 @@
           <span class="page-title">{{ pageTitle }}</span>
         </div>
         <div class="topbar-right">
-          <!-- 主侧栏：在「导航栏」与「项目结构资源管理器」之间切换 -->
+          <!-- 项目资源管理器：独立悬浮窗，文件树、预览与链路都在里面 -->
           <button
             v-if="hasLocalWorkspace"
             class="icon-btn"
-            :class="{ active: isExplorerMode }"
-            :title="isExplorerMode ? '返回导航栏' : '打开工作区资源管理器'"
-            :aria-label="isExplorerMode ? '返回导航栏' : '打开工作区资源管理器'"
-            @click="toggleExplorer"
+            title="项目资源管理器"
+            aria-label="项目资源管理器"
+            @click="explorerOpen = true"
           >
-            <Icon name="panel-left" :size="16" />
+            <Icon name="folder" :size="16" />
           </button>
           <!-- 任务详情侧边栏：打开/收起右侧工作台 -->
           <button
@@ -331,6 +321,15 @@
       @close="closeTaskDock"
       @toggle-fullscreen="dockFullscreen = !dockFullscreen"
     />
+
+    <ProjectExplorerDialog
+      :open="explorerOpen"
+      :project-id="project.currentProjectId"
+      :workspace-path="project.currentProject?.workspacePath"
+      @close="explorerOpen = false"
+      @open-in-editor="onOpenFileInEditor"
+      @open-settings="openWorkspaceSettings"
+    />
   </div>
 </template>
 
@@ -346,10 +345,10 @@ import { useThemeStore } from '../stores/theme';
 import { formatDateTime, formatRelativeTime } from '../utils/format';
 import * as workspaceApi from '../api/workspace';
 import * as agentApi from '../api/agent';
-import WorkspaceFileTree from '../components/WorkspaceFileTree.vue';
 import WorkbenchDock from '../components/WorkbenchDock.vue';
+import ProjectExplorerDialog from '../components/ProjectExplorerDialog.vue';
 import Icon from '../components/Icon.vue';
-import type { FileNode, MessageSearchHit, ProjectInfo } from '../types/api';
+import type { MessageSearchHit, ProjectInfo } from '../types/api';
 
 const route = useRoute();
 const router = useRouter();
@@ -474,21 +473,8 @@ let contentSearchSeq = 0;
 // 展开的工作区 id 集合（点击工作区行展开/收起）
 const expanded = reactive<Record<number, boolean>>({});
 
-// 侧栏两个同级面板：会话列表 / 资源管理器
-const sideTab = ref<'sessions' | 'files'>('sessions');
-/** 资源管理器模式：顶栏按钮唤出，替代原来的「任务/文件」切换按钮 */
-const isExplorerMode = computed(() => hasLocalWorkspace.value && sideTab.value === 'files');
-
-/** 主侧栏按钮：导航栏 ↔ 资源管理器；收起状态下先展开 */
-function toggleExplorer() {
-  if (sidebarCollapsed.value) {
-    sidebarCollapsed.value = false;
-    localStorage.setItem(COLLAPSE_KEY, '0');
-    autoCollapsed = false;
-  }
-  sideTab.value = sideTab.value === 'files' ? 'sessions' : 'files';
-  sidebarOpen.value = true;
-}
+/** 项目资源管理器悬浮窗：侧栏与顶栏按钮都唤出同一个窗 */
+const explorerOpen = ref(false);
 
 /** 收起工作台前先确认：编辑器里的未保存内容会随挂载一起消失 */
 async function closeTaskDock() {
@@ -514,14 +500,10 @@ async function toggleTaskDock() {
   }
   await closeTaskDock();
 }
-/** 编辑器里当前激活的文件，用于资源管理器里高亮 */
-const editingPath = computed(() => chat.activeFilePath);
-
-/** 资源管理器里点文件：在对话区右侧工作台打开（已开过的 tab 直接切过去） */
-function onOpenFile(node: FileNode) {
-  chat.openFile(node.relativePath);
+/** 资源管理器里「在编辑器中打开」：在对话区右侧工作台打开（已开过的 tab 直接切过去） */
+function onOpenFileInEditor(path: string) {
+  chat.openFile(path);
   if (route.name !== 'chat') router.push({ name: 'chat' });
-  else closeSidebarOnMobile();
 }
 
 //工作区设置弹窗状态
@@ -1045,24 +1027,6 @@ async function onLogout() {
 
 /* 网页端不展示工作区行，会话列表去掉缩进 */
 .ws-sessions.flat { padding-left: 0; }
-
-.ws-file-empty {
-    padding: 24px 12px;
-    text-align: center;
-    color: var(--text-secondary);
-    font-size: var(--fs-sm);
-}
-.ws-file-empty p { margin: 0 0 10px; }
-.ws-file-empty-btn {
-    border: 1px solid var(--border);
-    background: var(--surface);
-    color: var(--primary);
-    border-radius: var(--radius-sm);
-    padding: 5px 12px;
-    font-size: var(--fs-xs);
-    cursor: pointer;
-}
-.ws-file-empty-btn:hover { background: var(--surface-hover); }
 
 /* 折叠态只作用于桌面端；<768px 时侧栏是 fixed 浮层，走 .open 逻辑 */
 @media (min-width: 769px) {

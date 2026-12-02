@@ -2,6 +2,7 @@ package com.capsule.agentkey.agent.stream;
 
 import com.capsule.agentkey.client.AgentClient;
 import com.capsule.agentkey.client.AgentStreamCallback;
+import com.capsule.agentkey.client.ModelCallOptions;
 import com.capsule.agentkey.exception.TokenBudgetExceededException;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -80,19 +81,21 @@ class StreamPublisherTest {
             @Override
             public StreamResult streamChat(String apiKey, String model, List<ObjectNode> messages,
                                            List<org.springframework.ai.tool.ToolCallback> toolCallbacks,
-                                           String memorySummary, AgentStreamCallback callback) {
+                                           String memorySummary, ModelCallOptions options,
+                                           AgentStreamCallback callback) {
                 script.accept(callback);
                 return new StreamResult(null, true);
             }
 
             @Override
-            public String callSync(String apiKey, String model, List<ObjectNode> messages) {
+            public String callSync(String apiKey, String model, List<ObjectNode> messages,
+                                   ModelCallOptions options) {
                 throw new UnsupportedOperationException();
             }
 
             @Override
             public String callVision(String apiKey, String model, String instruction,
-                                     List<String> imageDataUrls) {
+                                     List<String> imageDataUrls, ModelCallOptions options) {
                 throw new UnsupportedOperationException();
             }
         };

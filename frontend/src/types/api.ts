@@ -51,9 +51,10 @@ export interface SessionInfo {
   title?: string;
   projectId?: number;
   updateTime?: string;
-  /** 会话已存的运行参数：模型 / 推理档位 / 工作权限 */
+  /** 会话已存的运行参数：模型 / provider / 推理强度 / 工作权限 */
   model?: string;
-  reasoning?: string;
+  provider?: string;
+  reasoningEffort?: string;
   permission?: string;
   /** P5-12-2：该会话最近一轮的状态（RUNNING / WAITING_APPROVAL / SUCCEEDED / FAILED / CANCELLED），无记录时为空 */
   lastRunState?: string;
@@ -127,6 +128,8 @@ export interface KeyInfo {
   id: number;
   provider: string;
   alias?: string;
+  /** 自定义 OpenAI 兼容 base-url；为空表示使用内置厂商地址 */
+  baseUrl?: string;
   createTime?: string;
 }
 
@@ -376,6 +379,12 @@ export interface SessionStats {
     uniqueFilesChanged: number;
     totalDurationMs: number;
     reasoningPolicy: string;
+    /** 本轮请求的推理强度：AUTO / LOW / MEDIUM / HIGH */
+    reasoningEffort?: string;
+    /** 实际发给供应商的原生参数名；自动档或模型不支持时为空（确实没发参数） */
+    reasoningWireParameter?: string | null;
+    /** 实际发送的参数值；未发参数时为空 */
+    reasoningWireValue?: string | null;
     permission: string;
     startedAt: string | null;
     lastActiveAt: string | null;

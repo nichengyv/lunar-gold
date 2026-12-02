@@ -47,6 +47,16 @@ public class VisionService {
     public String describeImages(String apiKey,
                                  List<ChatAttachmentService.ImageInput> images,
                                  String userPrompt) throws IOException {
+        return describeImages(apiKey, null, images, userPrompt);
+    }
+
+    /**
+     * 多厂商版：baseUrl 与主对话一致，避免截图转写打到默认厂商。
+     * baseUrl 为空时沿用全局 agent.spring-ai.base-url（旧调用方/测试）。
+     */
+    public String describeImages(String apiKey, String baseUrl,
+                                 List<ChatAttachmentService.ImageInput> images,
+                                 String userPrompt) throws IOException {
         if (!visionEnabled || images == null || images.isEmpty()) {
             return "";
         }
@@ -54,7 +64,9 @@ public class VisionService {
         //UserMessage + Media 走多模态调用（第四十八批接入，第四十九批删旧后唯一路径）
         String instruction = buildInstruction(userPrompt);
         List<String> dataUrls = images.stream().map(ChatAttachmentService.ImageInput::dataUrl).toList();
-        String text = springAiClient.callVision(apiKey, visionModel, instruction, dataUrls).trim();
+        String text = springAiClient.callVision(apiKey, visionModel, instruction, dataUrls,
+                com.capsule.agentkey.client.ModelCallOptions.ofEffort(
+                        com.capsule.agentkey.client.ModelCallOptions.AUTO, baseUrl)).trim();
         if (text.isBlank()) {
             log.warn("视觉模型返回空内容 [model={}]", visionModel);
             return "";

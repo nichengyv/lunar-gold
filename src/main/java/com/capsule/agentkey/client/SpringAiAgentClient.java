@@ -1,6 +1,7 @@
 package com.capsule.agentkey.client;
 
 import com.capsule.agentkey.config.SpringAiChatModelConfig;
+import com.capsule.agentkey.exception.BusinessException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
@@ -16,6 +17,7 @@ import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.tool.ToolCallback;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.stereotype.Component;
 import org.springframework.util.MimeType;
@@ -54,15 +56,26 @@ public class SpringAiAgentClient implements AgentClient {
 
     private final SpringAiChatModelConfig modelConfig;
     private final ProviderCircuitBreaker circuitBreaker;
+    private final ModelCapabilityRegistry capabilityRegistry;
 
     /** 辅助调用（摘要/视觉）超时兜底：虚拟线程等待，避免阻塞请求线程 */
     private static final ExecutorService SYNC_EXECUTOR =
             Executors.newVirtualThreadPerTaskExecutor();
 
+    /** Spring 注入用：带完整能力注册表（多构造器场景下显式标注，避免歧义） */
+    @Autowired
     public SpringAiAgentClient(SpringAiChatModelConfig modelConfig,
-                               ProviderCircuitBreaker circuitBreaker) {
+                               ProviderCircuitBreaker circuitBreaker,
+                               ModelCapabilityRegistry capabilityRegistry) {
         this.modelConfig = modelConfig;
         this.circuitBreaker = circuitBreaker;
+        this.capabilityRegistry = capabilityRegistry;
+    }
+
+    /** 兼容旧构造（单测用）：使用内置默认能力，不带配置覆盖 */
+    public SpringAiAgentClient(SpringAiChatModelConfig modelConfig,
+                               ProviderCircuitBreaker circuitBreaker) {
+        this(modelConfig, circuitBreaker, ModelCapabilityRegistry.defaults());
     }
 
     /**
@@ -79,8 +92,8 @@ public class SpringAiAgentClient implements AgentClient {
     @Override
     public StreamResult streamChat(String apiKey, String model, List<ObjectNode> messages,
                            List<ToolCallback> toolCallbacks, String memorySummary,
-                           AgentStreamCallback callback) {
-        String provider = modelConfig.providerId();
+                           ModelCallOptions options, AgentStreamCallback callback) {
+        String provider = modelConfig.providerId(options == null ? null : options.baseUrl());
         List<String> candidates = new ArrayList<>();
         candidates.add(model);
         candidates.addAll(modelConfig.fallbackModelsFor(model));
@@ -103,7 +116,7 @@ public class SpringAiAgentClient implements AgentClient {
                     break;
                 }
                 StreamResult result = doStream(apiKey, candidate, messages, toolCallbacks,
-                        memorySummary, callback);
+                        memorySummary, options, callback);
                 if (result.error() == null) {
                     circuitBreaker.recordSuccess(provider);
                     if (c != 0 || attempt > 1) {
@@ -181,7 +194,7 @@ public class SpringAiAgentClient implements AgentClient {
 
     private StreamResult doStream(String apiKey, String model, List<ObjectNode> messages,
                                   List<ToolCallback> toolCallbacks, String memorySummary,
-                                  AgentStreamCallback callback) {
+                                  ModelCallOptions options, AgentStreamCallback callback) {
         AtomicReference<Throwable> streamError = new AtomicReference<>();
         AtomicBoolean sentChunk = new AtomicBoolean(false);
 
@@ -189,8 +202,10 @@ public class SpringAiAgentClient implements AgentClient {
         // 这里按 id 累积；id 缺失的后续分片归到最近一个调用上。
         Map<String, ObjectNode> toolCallAcc = new LinkedHashMap<>();
         try {
-            ChatModel chatModel = modelConfig.create(apiKey, model);
-            Prompt prompt = new Prompt(toSpringAiMessages(messages), buildOptions(model, toolCallbacks));
+            ChatModel chatModel = modelConfig.create(apiKey, model,
+                    options == null ? null : options.baseUrl());
+            Prompt prompt = new Prompt(toSpringAiMessages(messages),
+                    buildOptions(model, toolCallbacks, options));
             // 包装 callback：onChunk 触发时标记 sentChunk
             AgentStreamCallback wrapped = new AgentStreamCallback() {
                 @Override public void onChunk(String c) { sentChunk.set(true); callback.onChunk(c); }
@@ -233,10 +248,12 @@ public class SpringAiAgentClient implements AgentClient {
      * 失败直接抛出，由调用方沿用原有降级策略（摘要失败则跳过注入）。
      */
     @Override
-    public String callSync(String apiKey, String model, List<ObjectNode> messages) {
-        ChatModel chatModel = modelConfig.create(apiKey, model);
-        Prompt prompt = new Prompt(toSpringAiMessages(messages),
-                OpenAiChatOptions.builder().model(model).build());
+    public String callSync(String apiKey, String model, List<ObjectNode> messages, ModelCallOptions options) {
+        ChatModel chatModel = modelConfig.create(apiKey, model,
+                options == null ? null : options.baseUrl());
+        OpenAiChatOptions.Builder builder = optionsBuilder(model, options);
+        applyEffort(builder, model, options);
+        Prompt prompt = new Prompt(toSpringAiMessages(messages), builder.build());
         return withTimeout(() -> extractText(chatModel.call(prompt)));
     }
 
@@ -245,7 +262,8 @@ public class SpringAiAgentClient implements AgentClient {
      * 转成 Spring AI 的 UserMessage + Media，由 OpenAI 协议适配层编码成 image_url。
      */
     @Override
-    public String callVision(String apiKey, String model, String instruction, List<String> imageDataUrls) {
+    public String callVision(String apiKey, String model, String instruction,
+                             List<String> imageDataUrls, ModelCallOptions options) {
         List<Media> media = new ArrayList<>();
         if (imageDataUrls != null) {
             for (String url : imageDataUrls) {
@@ -256,10 +274,25 @@ public class SpringAiAgentClient implements AgentClient {
             }
         }
         UserMessage userMessage = UserMessage.builder().text(instruction).media(media).build();
-        ChatModel chatModel = modelConfig.create(apiKey, model);
-        Prompt prompt = new Prompt(List.of(userMessage),
-                OpenAiChatOptions.builder().model(model).build());
+        ChatModel chatModel = modelConfig.create(apiKey, model,
+                options == null ? null : options.baseUrl());
+        OpenAiChatOptions.Builder builder = optionsBuilder(model, options);
+        applyEffort(builder, model, options);
+        Prompt prompt = new Prompt(List.of(userMessage), builder.build());
         return withTimeout(() -> extractText(chatModel.call(prompt)));
+    }
+
+    /**
+     * 构造单次调用选项：模型名 + 目标 base-url。
+     * Spring AI 合并 prompt 选项与模型默认选项时，未设置字段沿用默认值；
+     * 这里显式带上 base-url，保证非流式辅助调用也打到用户配置的服务。
+     */
+    private OpenAiChatOptions.Builder optionsBuilder(String model, ModelCallOptions options) {
+        OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder().model(model);
+        if (options != null && options.baseUrl() != null && !options.baseUrl().isBlank()) {
+            builder.baseUrl(options.baseUrl().trim().replaceAll("/+$", ""));
+        }
+        return builder;
     }
 
     /**
@@ -399,13 +432,42 @@ public class SpringAiAgentClient implements AgentClient {
      * Spring AI 2 只负责解析定义并转换为 OpenAI 协议，不执行工具；
      * 实际调用仍由自研 ReAct 循环和 ToolRegistry.dispatch 完成。
      */
-    private OpenAiChatOptions buildOptions(String model, List<ToolCallback> toolCallbacks) {
-        OpenAiChatOptions.Builder builder = OpenAiChatOptions.builder()
-                .model(model);
+    private OpenAiChatOptions buildOptions(String model, List<ToolCallback> toolCallbacks,
+                                           ModelCallOptions options) {
+        OpenAiChatOptions.Builder builder = optionsBuilder(model, options);
         if (toolCallbacks != null && !toolCallbacks.isEmpty()) {
             builder.toolCallbacks(toolCallbacks).toolChoice("auto");
         }
+        applyEffort(builder, model, options);
         return builder.build();
+    }
+
+    /**
+     * RE-02：按能力注册表把推理强度翻译成供应商原生参数。
+     * <ul>
+     *   <li>AUTO / 未指定 → 不发参数，完全交给模型默认；</li>
+     *   <li>指定了且模型支持 → 写入 {@code extraBody} 原生字段透传；</li>
+     *   <li>指定了但模型不支持（或该档位无映射）→ 显式抛错，绝不静默降级成 AUTO。</li>
+     * </ul>
+     */
+    private void applyEffort(OpenAiChatOptions.Builder builder, String model, ModelCallOptions options) {
+        if (options == null || !options.effortSpecified()) {
+            return;
+        }
+        String level = options.effectiveEffort();
+        ModelCapability capability = capabilityRegistry.lookup(model);
+        if (!capability.supportsReasoningEffort()) {
+            throw new BusinessException("当前模型「" + model + "」不支持指定推理强度「" + level
+                    + "」，请改选「自动」或更换支持推理强度的模型");
+        }
+        String nativeValue = capability.nativeEffort(level).orElseThrow(() ->
+                new BusinessException("当前模型「" + model + "」不支持推理强度档位「" + level
+                        + "」，请改选「自动」或其他档位"));
+        log.info("透传推理强度：model={} effort={} -> {}={}",
+                model, level, capability.reasoningEffortParam(), nativeValue);
+        Map<String, Object> extraBody = new LinkedHashMap<>();
+        extraBody.put(capability.reasoningEffortParam(), nativeValue);
+        builder.extraBody(extraBody);
     }
 
     /**

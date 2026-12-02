@@ -60,6 +60,19 @@ class ScriptedAgentLoopTest {
                 "小项目验证很快，保持逐轮验证");
     }
 
+    @Test
+    void 共享剩余预算转换为当前Run的累计token上限() {
+        com.capsule.agentkey.agent.run.RunBudget budget =
+                new com.capsule.agentkey.agent.run.RunBudget(100, 0);
+        budget.addTokens(40);
+
+        assertEquals(100, AgentOrchestrator.turnTokenLimit(budget, 100, 40));
+        budget.addTokens(10);
+        assertEquals(90, AgentOrchestrator.turnTokenLimit(budget, 100, 40),
+                "child 新消耗的 10 token 必须缩小父 Run 的累计上限");
+        assertEquals(123, AgentOrchestrator.turnTokenLimit(null, 123, 40));
+    }
+
     // ------------------------------------------------------------------
     // 计划：update_plan 写入 RunContext，收尾时未完成步骤标 aborted
     // ------------------------------------------------------------------
@@ -304,6 +317,66 @@ class ScriptedAgentLoopTest {
         assertTrue(sent.stream().anyMatch(m -> "tool".equals(m.path("role").asText())),
                 "续跑必须保留断点里的工具结果");
         assertEquals(3, sent.size(), "不得重新拼历史消息或重复注入上下文");
+    }
+
+    @Test
+    void 续跑恢复断点中的token预算() {
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofText("0123456789")));
+        Capture capture = new Capture();
+        ReActAgentService agent = newAgent(client, capture, List.of());
+        AgentRunService runService = mock(AgentRunService.class);
+        when(runService.resumeTokenUsage(557L, 20L)).thenReturn(90L);
+        ReflectionTestUtils.setField(agent, "agentRunService", runService);
+        ReflectionTestUtils.setField(agent, "maxTokensPerRun", 100L);
+
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.capsule.agentkey.agent.run.RunCheckpoint checkpoint =
+                new com.capsule.agentkey.agent.run.RunCheckpoint();
+        checkpoint.setPromptTokens(15);
+        checkpoint.setCompletionTokens(5);
+        checkpoint.setMessages(List.of(
+                mapper.createObjectNode().put("role", "user").put("content", "继续")));
+
+        try {
+            IllegalStateException error = assertThrows(IllegalStateException.class, () -> agent.resume(
+                    "test-key",
+                    new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
+                    557L, USER_ID, PROJECT_ID, SESSION_ID, "turn-resume-budget",
+                    "原始任务", checkpoint, new AtomicBoolean(false), capture));
+            assertInstanceOf(com.capsule.agentkey.exception.TokenBudgetExceededException.class,
+                    error.getCause());
+        } finally {
+            agent.shutdownReadOnlyToolPool();
+        }
+    }
+
+    @Test
+    void 续跑恢复断点中的执行时间预算() {
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofText("不应再调用模型")));
+        Capture capture = new Capture();
+        ReActAgentService agent = newAgent(client, capture, List.of());
+        ReflectionTestUtils.setField(agent, "agentRunService", mock(AgentRunService.class));
+        ReflectionTestUtils.setField(agent, "maxSecondsPerRun", 1L);
+
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.capsule.agentkey.agent.run.RunCheckpoint checkpoint =
+                new com.capsule.agentkey.agent.run.RunCheckpoint();
+        checkpoint.setElapsedMs(2_000);
+        checkpoint.setMessages(List.of(
+                mapper.createObjectNode().put("role", "user").put("content", "继续")));
+
+        try {
+            agent.resume("test-key",
+                    new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
+                    558L, USER_ID, PROJECT_ID, SESSION_ID, "turn-resume-time",
+                    "原始任务", checkpoint, new AtomicBoolean(false), capture);
+        } finally {
+            agent.shutdownReadOnlyToolPool();
+        }
+
+        assertEquals(0, client.modelCalls(), "断点执行时间已超限，不得重新获得完整时间预算");
     }
 
     // ------------------------------------------------------------------

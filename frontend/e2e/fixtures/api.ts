@@ -213,7 +213,7 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
       return route.fulfill({ json: ok('const demo = 1;\n') });
     }
     if (path === '/api/settings/defaults') {
-      return route.fulfill({ json: ok({ model: 'e2e-model', reasoning: 'STANDARD', permission: 'WRITE' }) });
+      return route.fulfill({ json: ok({ model: 'e2e-model', reasoningEffort: 'AUTO', permission: 'WRITE' }) });
     }
     if (path === '/api/agent/metrics/experience' && method === 'GET') {
       return route.fulfill({

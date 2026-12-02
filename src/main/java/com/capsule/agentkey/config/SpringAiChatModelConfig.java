@@ -78,6 +78,25 @@ public class SpringAiChatModelConfig {
         return baseUrl;
     }
 
+    /** 多厂商：按本轮目标地址做熔断隔离；地址为空时等同全局默认 */
+    public String providerId(String targetBaseUrl) {
+        return normalizeBaseUrl(targetBaseUrl) == null ? baseUrl : normalizeBaseUrl(targetBaseUrl);
+    }
+
+    /**
+     * base-url 归一化：去尾部斜杠，兼容直接粘贴完整 chat/completions 地址。
+     *
+     * @return null 表示使用全局默认地址
+     */
+    private static String normalizeBaseUrl(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String url = raw.trim().replaceAll("/+$", "");
+        url = url.replaceFirst("/(chat/completions|completions)$", "");
+        return url.isBlank() ? null : url;
+    }
+
     /** 给定模型名，返回显式配置的 fallback 备选模型（已排除自身） */
     public List<String> fallbackModelsFor(String model) {
         return fallbackModels.stream()
@@ -102,15 +121,26 @@ public class SpringAiChatModelConfig {
     }
 
     /**
-     * @param apiKey 用户已存的 DEEPSEEK 密钥（明文，仅存在于本次请求内存中）
+     * @param apiKey 用户已存的密钥（明文，仅存在于本次请求内存中）
      * @param model  本轮使用的模型名
      */
     public ChatModel create(String apiKey, String model) {
+        return create(apiKey, model, null);
+    }
+
+    /**
+     * 多厂商：按本轮目标 base-url 现构建 ChatModel。
+     *
+     * @param targetBaseUrl 用户配置或内置的 OpenAI 兼容地址；为空沿用全局 agent.spring-ai.base-url
+     */
+    public ChatModel create(String apiKey, String model, String targetBaseUrl) {
+        String normalized = normalizeBaseUrl(targetBaseUrl);
+        String effectiveBaseUrl = normalized == null ? baseUrl : normalized;
         return OpenAiChatModel.builder()
                 .options(OpenAiChatOptions.builder()
                         .model(model)
                         .apiKey(apiKey)
-                        .baseUrl(baseUrl)
+                        .baseUrl(effectiveBaseUrl)
                         .build())
                 .toolCallingManager(ToolCallingManager.builder().build())
                 .observationRegistry(observationRegistry)

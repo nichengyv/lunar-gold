@@ -33,6 +33,7 @@
           <thead>
             <tr>
               <th>提供商</th>
+              <th>Base URL</th>
               <th>别名</th>
               <th>创建时间</th>
               <th style="width: 80px">操作</th>
@@ -41,6 +42,7 @@
           <tbody>
             <tr v-for="k in keys" :key="k.id">
               <td><span class="key-badge">{{ k.provider }}</span></td>
+              <td class="base-url-cell">{{ k.baseUrl || '内置地址' }}</td>
               <td>{{ k.alias || '-' }}</td>
               <td>{{ formatDateTime(k.createTime) }}</td>
               <td>
@@ -63,15 +65,21 @@
             list="provider-suggestions"
           >
           <datalist id="provider-suggestions">
-            <option value="DEEPSEEK"></option>
-            <option value="SILICONFLOW"></option>
-            <option value="OPENAI"></option>
-            <option value="ANTHROPIC"></option>
-            <option value="OLLAMA"></option>
-            <option value="TAVILY"></option>
+            <option v-for="p in providerOptions" :key="p" :value="p"></option>
           </datalist>
           <small style="color: var(--text-muted); display: block; margin-top: 4px">
-            自由输入 provider 名称；保存后在「对话」页可从该 provider 已存 Key 对应的可用模型里选择
+            可自由输入 provider 名称；保存后在「对话」页可从该 provider 已存 Key 对应的可用模型里选择
+          </small>
+        </div>
+        <div class="form-row">
+          <label>Base URL（可选）</label>
+          <input
+            v-model.trim="baseUrl"
+            type="text"
+            placeholder="https://xxx/v1（留空使用内置地址）"
+          >
+          <small style="color: var(--text-muted); display: block; margin-top: 4px">
+            代理网关 / 私有化部署 / 任意 OpenAI 兼容服务填这里；DeepSeek 等内置厂商可留空
           </small>
         </div>
         <div class="form-row">
@@ -104,6 +112,9 @@ const keys = ref<KeyInfo[]>([]);
 const loadError = ref('');
 const providerInput = ref<HTMLInputElement | null>(null);
 const provider = ref('DEEPSEEK');
+const baseUrl = ref('');
+/** provider 建议来自后端内置目录，避免前后端各维护一份名单 */
+const providerOptions = ref<string[]>(['DEEPSEEK', 'SILICONFLOW', 'OPENAI', 'ANTHROPIC', 'OLLAMA', 'TAVILY']);
 const apiKey = ref('');
 const alias = ref('');
 const status = ref('');
@@ -125,8 +136,17 @@ const webSearchStatus = computed(() => {
 });
 
 onMounted(async () => {
-  await Promise.all([loadKeys(), loadWebSearch()]);
+  await Promise.all([loadKeys(), loadWebSearch(), loadProviders()]);
 });
+
+async function loadProviders() {
+  try {
+    const list = await settingsApi.listProviders();
+    if (list.length > 0) providerOptions.value = list.map((p) => p.provider);
+  } catch {
+    // 目录接口不可用时沿用内置名单，不阻塞 Key 管理
+  }
+}
 
 async function loadKeys() {
   try {
@@ -180,10 +200,16 @@ async function onSave() {
   }
   saving.value = true;
   try {
-    await keysApi.saveKey({ provider: provider.value, apiKey: apiKey.value, alias: alias.value || provider.value });
+    await keysApi.saveKey({
+      provider: provider.value,
+      apiKey: apiKey.value,
+      alias: alias.value || provider.value,
+      baseUrl: baseUrl.value || undefined
+    });
     setStatus('保存成功');
     apiKey.value = '';
     alias.value = '';
+    baseUrl.value = '';
     await Promise.all([loadKeys(), loadWebSearch()]);
   } catch (e) {
     setStatus((e as Error).message, true);
@@ -200,7 +226,7 @@ async function onTest() {
   setStatus('正在测试...');
   testing.value = true;
   try {
-    await keysApi.testKey({ provider: provider.value, apiKey: apiKey.value });
+    await keysApi.testKey({ provider: provider.value, apiKey: apiKey.value, baseUrl: baseUrl.value || undefined });
     setStatus('连接成功，Key 可用');
   } catch (e) {
     setStatus((e as Error).message, true);
@@ -264,5 +290,14 @@ async function onDelete(id: number) {
 .web-search-actions a {
   color: var(--accent, #3b82f6);
   text-decoration: none;
+}
+
+.base-url-cell {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 </style>

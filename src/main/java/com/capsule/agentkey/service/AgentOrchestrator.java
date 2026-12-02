@@ -11,6 +11,7 @@ import com.capsule.agentkey.agent.run.RunContext;
 import com.capsule.agentkey.agent.stream.StreamPublisher;
 import com.capsule.agentkey.agent.tool.ToolExecutor;
 import com.capsule.agentkey.client.AgentClient;
+import com.capsule.agentkey.client.ModelCallOptions;
 import com.capsule.agentkey.service.ReActAgentService.Completion;
 import com.capsule.agentkey.service.ReActAgentService.CompletionStatus;
 import com.capsule.agentkey.service.ReActAgentService.StreamCallback;
@@ -295,9 +296,8 @@ public class AgentOrchestrator {
                 messages.add(hint);
             }
 
-            long turnMaxTokens = budget == null
-                    ? limits.maxTokensPerRun()
-                    : budget.remainingTokens(limits.maxTokensPerRun());
+            long localUsedTokens = promptTokensTotal.get() + completionTokensTotal.get();
+            long turnMaxTokens = turnTokenLimit(budget, limits.maxTokensPerRun(), localUsedTokens);
             StreamPublisher.UsageSink usageSink = (promptTokens, completionTokens) -> {
                 callback.onUsage(promptTokens, completionTokens);
                 if (budget != null) {
@@ -310,6 +310,7 @@ public class AgentOrchestrator {
             StreamPublisher.Turn turn = streamPublisher.stream(
                     springAiClient, invocation.apiKey(), policy.model(),
                     modelMessages, tools, advisorSummary,
+                    ModelCallOptions.ofEffort(policy.reasoningEffort().name(), runContext.modelBaseUrl()),
                     callback::onChunk, usageSink,
                     promptTokensTotal, completionTokensTotal, turnMaxTokens);
             String streamedText = turn.text();
@@ -755,7 +756,9 @@ public class AgentOrchestrator {
                 prepareContext(contextAssembler, messages, round,
                         initialContextStats, initialMessageCount, contextBudget, contextReportSink,
                         advisorSummary), List.of(),
-                advisorSummary, callback::onChunk, callback::onUsage,
+                advisorSummary,
+                ModelCallOptions.ofEffort(policy.reasoningEffort().name(), runContext.modelBaseUrl()),
+                callback::onChunk, callback::onUsage,
                 promptTokensTotal, completionTokensTotal, limits.maxTokensPerRun());
         // 批次 B 修复：finalizePlan 必须在 onComplete 之前推 plan 事件，
         // 因为 onComplete 发 SSE done 后前端就停止处理后续事件了
@@ -763,6 +766,19 @@ public class AgentOrchestrator {
         callback.onCompletion(new Completion(CompletionStatus.INCOMPLETE, "MAX_TOOL_ROUNDS",
                 "已达到最大工具调用轮次，任务尚未确认完成。", workspaceChanged));
         callback.onComplete();
+    }
+
+    /**
+     * StreamPublisher 比较的是当前 Run 的累计 token，因此把共享预算的剩余量
+     * 转换为当前 Run 的累计上限。其他 Run 已消耗的 token 会缩小这个上限。
+     */
+    static long turnTokenLimit(com.capsule.agentkey.agent.run.RunBudget budget,
+                               long fallbackMax, long localUsedTokens) {
+        if (budget == null) {
+            return fallbackMax;
+        }
+        long remaining = budget.remainingTokens(fallbackMax);
+        return remaining > 0 ? Math.max(0, localUsedTokens) + remaining : 0;
     }
 
 

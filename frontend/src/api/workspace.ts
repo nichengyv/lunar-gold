@@ -18,11 +18,11 @@ export function pickFolder(): Promise<string | null> {
     .then(unwrap);
 }
 
-/** 列出工作区目录 */
-export function listWorkspaceFiles(projectId: number, path = ''): Promise<FileNode[]> {
+/** 列出工作区目录；compact 时后端把单链目录合并成「一级包.二级包」一行 */
+export function listWorkspaceFiles(projectId: number, path = '', compact = false): Promise<FileNode[]> {
   return http
     .get<never, ApiResponse<FileNode[]>>(`/api/projects/${projectId}/workspace/files`, {
-      params: { path }
+      params: { path, compact }
     })
     .then(unwrap);
 }

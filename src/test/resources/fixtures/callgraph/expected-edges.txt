@@ -1,0 +1,15 @@
+m:com.demo.catalog.CatalogService#featured() -> m:com.demo.catalog.Product#of(String) @8 conf=1.0 args=1
+m:com.demo.catalog.Product#of(String) -> m:com.demo.catalog.Product#<init>(String) @16 conf=1.0 args=1
+m:com.demo.catalog.impl.CatalogServiceImpl#fallback(String) -> m:com.demo.catalog.Product#of(String) @25 conf=1.0 args=1
+m:com.demo.catalog.impl.CatalogServiceImpl#find(String) -> m:com.demo.catalog.Product#name() @19 conf=1.0 args=0
+m:com.demo.catalog.impl.CatalogServiceImpl#find(String) -> m:com.demo.catalog.impl.CatalogServiceImpl#fallback(String) @21 conf=1.0 args=1
+m:com.demo.catalog.web.CatalogController#broken(String) -> m:com.demo.catalog.web.CatalogController#source(String) @25 conf=1.0 args=1
+m:com.demo.catalog.web.CatalogController#broken(String) -> m:com.demo.catalog.web.CatalogController#unknown(Object) @25 conf=1.0 args=1
+m:com.demo.catalog.web.CatalogController#promo(CatalogServiceImpl) -> m:com.demo.catalog.CatalogService#featured() @21 conf=0.8 args=0
+m:com.demo.catalog.web.CatalogController#show(String) -> m:com.demo.catalog.CatalogService#find(String) @16 conf=1.0 args=1
+m:com.demo.catalog.web.CatalogController#show(String) -> m:com.demo.catalog.Product#name() @17 conf=1.0 args=0
+m:com.demo.catalog.web.ReportBuilder#build() -> m:com.demo.catalog.Product#of(String) @11 conf=1.0 args=1
+m:com.demo.catalog.web.ReportBuilder#build() -> m:com.demo.catalog.Product#name() @12 conf=1.0 args=0
+m:com.demo.catalog.web.ReportBuilder#logAll(String[]) -> m:com.demo.catalog.web.ReportBuilder#log(String) @17 conf=1.0 args=1
+m:com.demo.catalog.web.ReportBuilder#logAll(String[]) -> m:com.demo.catalog.web.ReportBuilder#log(String) @19 conf=0.6 args=-1
+m:com.demo.catalog.web.ReportBuilder.Formatter#format(String) -> m:com.demo.catalog.CatalogService#find(String) @34 conf=1.0 args=1

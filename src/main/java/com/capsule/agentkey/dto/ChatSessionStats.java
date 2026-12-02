@@ -48,8 +48,14 @@ public class ChatSessionStats {
         private int uniqueFilesChanged;
         /** 会话总耗时（ms，最后一条 assistant 消息的 trace.durationMs 累加） */
         private long totalDurationMs;
-        /** 推理档位 */
+        /** 推理档位（服务端内部执行预算，不代表模型原生推理强度） */
         private String reasoningPolicy;
+        /** 本轮请求的推理强度：AUTO / LOW / MEDIUM / HIGH */
+        private String reasoningEffort;
+        /** 实际发给供应商的原生参数名；自动档或模型不支持时为 null（表示没发参数） */
+        private String reasoningWireParameter;
+        /** 实际发送的参数值；未发参数时为 null */
+        private String reasoningWireValue;
         /** 工作权限 */
         private String permission;
         /** 会话开始时间（ISO） */

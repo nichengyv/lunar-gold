@@ -3,6 +3,7 @@ package com.capsule.agentkey.service;
 import com.capsule.agentkey.agent.run.PlanStep;
 import com.capsule.agentkey.agent.run.RunContext;
 import com.capsule.agentkey.client.AgentClient;
+import com.capsule.agentkey.client.ModelCallOptions;
 import com.capsule.agentkey.agent.context.ContextPipeline;
 import com.capsule.agentkey.agent.context.TaskState;
 import com.capsule.agentkey.agent.context.TaskStateProjector;
@@ -538,11 +539,26 @@ public class ReActAgentService {
                         Long userId, Long projectId, Long runId, Long sessionId, String turnId,
                         boolean useRag, String fileContext, String imageContext, String contextSummary,
                         String sessionReferenceContext, AtomicBoolean cancelRequested, StreamCallback callback) {
+        execute(apiKey, null, policy, userPrompt, history, userId, projectId, runId, sessionId, turnId,
+                useRag, fileContext, imageContext, contextSummary, sessionReferenceContext,
+                cancelRequested, callback);
+    }
+
+    /**
+     * 多厂商版执行入口：baseUrl 为本轮目标服务的 OpenAI 兼容地址（null 用全局默认）。
+     * 地址写进 RunContext，主循环、摘要与子 Run 都从这里取，避免每层重复传参。
+     */
+    public void execute(String apiKey, String baseUrl, AgentPolicy policy, String userPrompt,
+                        List<ChatMessage> history,
+                        Long userId, Long projectId, Long runId, Long sessionId, String turnId,
+                        boolean useRag, String fileContext, String imageContext, String contextSummary,
+                        String sessionReferenceContext, AtomicBoolean cancelRequested, StreamCallback callback) {
         // R1：runId / plan / 取消标记等 Run 级状态收敛到 RunContext，
         // WorkspaceContext 只作为工具线程视图（dispatch 签名不变）。
         // 计划变更会通过回调同步落 agent_run.plan_json 并追加 PLAN_UPDATED 事件。
         RunContext runContext = createRunContext(runId, userId, projectId, sessionId,
                 turnId, cancelRequested);
+        runContext.setModelBaseUrl(baseUrl);
         WorkspaceContext.set(runContext);
         // 记录本轮起始权限；运行中用户在会话里改档位会覆盖这里，下一次工具调用即刻生效
         permissionTracker.put(sessionId, policy.permission());
@@ -640,7 +656,7 @@ public class ReActAgentService {
                     apiKey, policy, messages, tools, advisorSummary, workspacePath,
                     userId, projectId, sessionId, cancelRequested, callback,
                     approvalUi(callback, userId, projectId),
-                    buildContextAssembler(apiKey, policy.model(), runId),
+                    buildContextAssembler(apiKey, policy.model(), runId, baseUrl),
                     runId, null, checkpointSink(runId),
                     coordinator,
                     new com.capsule.agentkey.agent.run.RunBudget(maxTokensPerRun, maxSecondsPerRun),
@@ -674,6 +690,11 @@ public class ReActAgentService {
             com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator.Request request) {
         RunContext runContext = createRunContext(request.childRunId(), request.userId(),
                 request.projectId(), request.sessionId(), null, request.cancelRequested());
+        // 子 Run 复用父 Run 的目标地址：子任务与父任务共用同一把 Key 与同一家服务
+        WorkspaceContext parentContext = WorkspaceContext.get();
+        if (parentContext != null) {
+            runContext.setModelBaseUrl(parentContext.runContext().modelBaseUrl());
+        }
         // 子任务的验收契约写入子 RunContext，让子 Run 自己的 RunTermination 也能核对
         if (runContext.plan().isEmpty()) {
             runContext.updatePlan(List.of(new PlanStep(request.spec().objective(), "in_progress",
@@ -861,10 +882,20 @@ public class ReActAgentService {
                        Long sessionId, String turnId, String prompt,
                        com.capsule.agentkey.agent.run.RunCheckpoint checkpoint,
                        AtomicBoolean cancelRequested, StreamCallback callback) {
+        resume(apiKey, null, policy, runId, userId, projectId, sessionId, turnId, prompt,
+                checkpoint, cancelRequested, callback);
+    }
+
+    /** 多厂商版续跑：baseUrl 与首次执行一致，避免重启后落到默认厂商 */
+    public void resume(String apiKey, String baseUrl, AgentPolicy policy, Long runId, Long userId,
+                       Long projectId, Long sessionId, String turnId, String prompt,
+                       com.capsule.agentkey.agent.run.RunCheckpoint checkpoint,
+                       AtomicBoolean cancelRequested, StreamCallback callback) {
         if (checkpoint == null || checkpoint.getMessages() == null || checkpoint.getMessages().isEmpty()) {
             throw new IllegalArgumentException("断点消息为空，无法续跑");
         }
         RunContext runContext = createRunContext(runId, userId, projectId, sessionId, turnId, cancelRequested);
+        runContext.setModelBaseUrl(baseUrl);
         WorkspaceContext.set(runContext);
         permissionTracker.put(sessionId, policy.permission());
         String safePrompt = prompt == null ? "" : prompt;
@@ -894,14 +925,24 @@ public class ReActAgentService {
             } catch (Exception e) {
                 log.warn("MCP Root 注入失败，降级为不注入: {}", e.getMessage());
             }
+            long checkpointTokens = Math.max(0, checkpoint.getPromptTokens())
+                    + Math.max(0, checkpoint.getCompletionTokens());
+            long restoredTokens = checkpointTokens;
+            if (agentRunService != null) {
+                restoredTokens = Math.max(restoredTokens,
+                        agentRunService.resumeTokenUsage(runId, checkpointTokens));
+            }
+            com.capsule.agentkey.agent.run.RunBudget resumeBudget =
+                    new com.capsule.agentkey.agent.run.RunBudget(maxTokensPerRun, maxSecondsPerRun,
+                            restoredTokens, checkpoint.getElapsedMs());
             orchestrator().run(new AgentOrchestrator.Invocation(
                     apiKey, policy, messages, tools, "", workspacePath,
                     userId, projectId, sessionId, cancelRequested, callback,
                     approvalUi(callback, userId, projectId),
-                    buildContextAssembler(apiKey, policy.model(), runId),
+                    buildContextAssembler(apiKey, policy.model(), runId, baseUrl),
                     runId, checkpoint, checkpointSink(runId),
                     coordinator,
-                    new com.capsule.agentkey.agent.run.RunBudget(maxTokensPerRun, maxSecondsPerRun),
+                    resumeBudget,
                     null, messages.size(), contextBudget(policy), contextReportSink(runId)));
         } catch (Exception e) {
             log.error("ReAct 续跑异常", e);
@@ -1039,7 +1080,7 @@ public class ReActAgentService {
      * 检索只读取本地消息与计划，不调用摘要模型或 embedding。
      */
     private com.capsule.agentkey.agent.context.ContextAssembler buildContextAssembler(
-            String apiKey, String model, Long runId) {
+            String apiKey, String model, Long runId, String baseUrl) {
         if (!planInjectionEnabled && !condenseEnabled && !retrievalEnabled) {
             return null;
         }
@@ -1049,7 +1090,7 @@ public class ReActAgentService {
             condenser = new com.capsule.agentkey.agent.context.ContextCondenser(
                     new com.capsule.agentkey.agent.context.ContextCondenser.Settings(
                             condenseWindowChars, summarizeAt, condenseKeepRecentMessages),
-                    transcript -> summarizeWithModel(apiKey, model, transcript));
+                    transcript -> summarizeWithModel(apiKey, model, transcript, baseUrl));
         }
         com.capsule.agentkey.agent.context.RunHistoryRetriever retriever = null;
         if (retrievalEnabled) {
@@ -1082,7 +1123,7 @@ public class ReActAgentService {
     }
 
     /** P7-09 第三层：把较早历史交给非流式模型生成摘要；异常由调用方捕获并降级 */
-    private String summarizeWithModel(String apiKey, String model, String transcript) {
+    private String summarizeWithModel(String apiKey, String model, String transcript, String baseUrl) {
         ObjectNode system = mapper.createObjectNode();
         system.put("role", "system");
         system.put("content", "你是对话摘要器。把用户提供的较早对话压缩成一段简洁摘要，"
@@ -1091,7 +1132,8 @@ public class ReActAgentService {
         ObjectNode user = mapper.createObjectNode();
         user.put("role", "user");
         user.put("content", transcript);
-        return springAiClient.callSync(apiKey, model, List.of(system, user));
+        return springAiClient.callSync(apiKey, model, List.of(system, user),
+                ModelCallOptions.ofEffort(ModelCallOptions.AUTO, baseUrl));
     }
 
     private ContextPipeline.Assembly buildMessages(Long userId, Long projectId, Long sessionId,

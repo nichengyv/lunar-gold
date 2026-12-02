@@ -39,7 +39,7 @@ class ChatStreamBridgeTest {
 
     private ChatStreamBridge newBridge(ChatSseChannel channel) {
         return new ChatStreamBridge(channel, 99L, "turn-1", 10L, 1L, mock(AgentPolicy.class),
-                "test-key", chatService, memoryService, agentRunService, new ObjectMapper(), 100_000L, 600L);
+                "test-key", null, chatService, memoryService, agentRunService, new ObjectMapper(), 100_000L, 600L);
     }
 
     @Test
