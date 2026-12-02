@@ -1,7 +1,7 @@
 # 推理强度与子智能体实施规划（部分完成）
 
-> 更新日期：2026-12-01。
-> 状态：**RS-01、RE-01、RE-02、RE-03 已完成；SA-01～SA-03 与 G1 未开始**；子智能体仍默认关闭。
+> 更新日期：2026-12-02。
+> 状态：**RS-01、RE-01、RE-02、RE-03、SA-01、SA-02 已完成（SA-01/SA-02 离线验证，开关默认关闭）；SA-03 与 G1 未开始**；子智能体仍默认关闭。
 > 关联文档：[POSITIONING_PLAN.md](POSITIONING_PLAN.md)（项目排期）、[STATUS.md](STATUS.md)（当前能力边界）、[architecture/01-agent-runtime.md](architecture/01-agent-runtime.md)、[architecture/02-model-gateway.md](architecture/02-model-gateway.md)、[architecture/05-api-sse.md](architecture/05-api-sse.md)、[architecture/06-frontend.md](architecture/06-frontend.md)、[TESTING.md](TESTING.md)。
 > 本文是这两项能力的实施规划唯一事实源；其他文档只保留状态与指针，不复制任务细节。
 
@@ -75,8 +75,8 @@
 | RE-01 推理数据模型与配置 | 已完成 | `ReasoningEffort` 值域与内部执行预算映射、请求/会话持久化、迁移 V30；旧 `reasoning` 字段仍兼容 | — |
 | RE-02 模型能力与原生参数透传 | 已完成 | 能力注册表（内置+配置覆盖）、强类型 ModelCallOptions、Spring AI extraBody 原生透传、不支持显式报错；父子 effort 一致 | RE-03 UI 与观测 |
 | RE-03 单一推理强度 UI 与观测 | 已完成 | 聊天页与设置页统一为「自动/低/中/高」；旧 `reasoning` 前后端同批删除；能力查询扩展 `/api/settings/models`；会话诊断记录请求值与实际线路参数 | 无（`providerAccepted` 与 reasoning token 未落库，见完成记录） |
-| SA-01 子任务角色与验收契约 | 未开始 | — | Explore / Review、只读权限、证据报告、失败策略 |
-| SA-02 子任务事件与前端时间线 | 未开始 | — | 同一 SSE 复用、断线恢复、活动状态与详情展示 |
+| SA-01 子任务角色与验收契约 | 已完成（离线，开关默认关） | role 派生权限（Explore/Review→只读、Implement 继承且禁提权）、REQUIRED/OPTIONAL 失败隔离、REPORT 验收（非空摘要）、contextBrief 注入；874 测试全绿 | model/reasoningEffort 覆盖、toolProfile、timeout（后置）；并行见 SA-03 |
+| SA-02 子任务事件与前端时间线 | 已完成（离线，开关默认关） | 引用式 `subtask_event`（childRunId + child seq + 类型，不复制载荷、不落父表）、状态条展示角色/目标/耗时并可展开 child 事件、断线恢复保留角色与起止时间 | 真实 UI 展开、取消与窄窗口验收归 G1（需开开关 + 真实模型） |
 | SA-03 只读子任务并行 | 未开始 | — | 有界调度、上下文传播、取消、超时与结果汇总 |
 | G1 灰度与真实模型 smoke | 未开始 | — | 小样本质量/成本/时延对照，决定是否默认开放只读委派 |
 
@@ -226,7 +226,11 @@
 - 定向回归：64 tests / 0 failure / 0 error / 0 skipped；后端全量：821 tests / 0 failure / 0 error / 18 skipped。
 - 修改文件、预算公式与修复前复现证据见[子 Run 预算与恢复一致性修复](lessons/subtask-run-budget-recovery.md)；真实模型验收仍归 G1。
 
-### SA-01 子任务角色与验收契约（未开始）
+### SA-01 子任务角色与验收契约（已完成，离线验证；开关默认关闭）
+
+**已落地**：`role`（EXPLORE / REVIEW → 派生 `READ_ONLY`；IMPLEMENT → 继承父权限，父为只读时拒绝提权 `SUBTASK_PERMISSION_ESCALATION`，不启动子 Run）、`failurePolicy`（REQUIRED 失败即停；OPTIONAL 失败记录并继续，明细回灌父模型但不阻断委派 `allAccepted`）、`acceptance.report`（只读调查类验收＝子 Run 正常完成＋非空报告摘要，空摘要判 `SUBTASK_REPORT_EMPTY`；不走 artifact/verify 核对，不被解释为构建通过）、`contextBrief`（注入子提示词，不复制父历史）。只读强制发生在工具列表过滤层（子 Run 按派生 policy 过滤可用工具，写工具根本不进入子模型的工具清单）；父子共享 sessionId，暂不覆写 `SessionPermissionTracker`（并行时的权限隔离在 SA-03 解决）。深度固定 1，子 Run 不能再委派。
+
+**本批明确后置**：`model` / `reasoningEffort` 覆盖（默认继承父值，已对齐）、`toolProfile`、`timeout` 独立字段、只读子任务并行（SA-03）。子智能体仍默认 `agent.subtasks.enabled=false`，仅离线测试验证，未灰度。
 
 #### 首批角色
 
@@ -268,7 +272,7 @@ REPORT 适用于只读调查，结构化结果至少包含：
 - 首批仍不支持子任务继续派生，深度固定为 1。
 - 暂不实现完整会话 fork；先验证精选 `contextBrief` 是否足够，避免复制无关历史与放大 token。
 
-### SA-02 子任务事件与前端时间线（未开始）
+### SA-02 子任务事件与前端时间线（已完成，离线验证；开关默认关闭）
 
 #### 事件设计
 
@@ -286,6 +290,15 @@ REPORT 适用于只读调查，结构化结果至少包含：
 - 失败、跳过、取消和等待审批不能共用同一种视觉状态。
 - 结果摘要不简单截取流式文本前缀，应读取结构化 `SubtaskResult`。
 - UI 实现后使用内置浏览器实际检查展开、失败、取消、重连与窄窗口布局，不能只做类型检查。
+
+#### 完成记录
+
+- 后端：`SubtaskUpdate` 增加 `role/objective/startedAt/finishedAt`；新增 `SubtaskEventRef` 与 `StreamCallback.onSubtaskEvent`；父 SSE 只下发引用（childRunId + child seq + eventType），不复制 child 载荷、不写父事件表；提权拒绝、父取消与时间预算跳过也补发终态，避免状态条停在执行中。
+- 前端：`subtask` 按 subtaskId 合并（审批/询问缺省字段保留角色与目标）；`subtask_event` 只推进游标与计数；状态条展示角色、目标、状态与耗时，展开后按 childRunId 增量拉取工具调用 / 计划 / 验证 / 诊断事件；重连恢复保留角色与起止时间。
+- 完成后回看：子任务快照随助手消息 `trace.subtasks` 落库，历史加载时还原；运行结束或刷新页面后仍能展开查看 child 事件，不再只存在于内存。
+- 测试：后端全量 881 tests（唯一失败为 `ProviderOutageAcceptanceTest` 的重试计数波动，与本次改动无关，单独重跑 6/6 通过）；前端 `vue-tsc --noEmit` 与 130 tests 全绿。
+- 真实链路冒烟：EXPLORE 子任务 3.6s 通过（约 50k token/被取消样本、短任务样本各一），刷新页面后仍显示「已通过 · 4s」并可展开工具事件；取消路径显示「已取消」，父消息提示子任务未通过验收。
+- **未做**：窄窗口布局与断线重连的真实交互仍需在 G1 打开开关后用真实模型集中验收；串行委派、取消与刷新回看已完成实测。
 
 ### SA-03 只读子任务并行（未开始）
 

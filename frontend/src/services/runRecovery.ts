@@ -128,11 +128,26 @@ export function replayRunEvents(events: RunEventItem[]): RecoveredRun {
         childRunId: payload.childRunId ? Number(payload.childRunId) : undefined,
         subtaskId,
         status: payload.status,
-        message: payload.message
+        message: payload.message,
+        role: payload.role ?? undefined,
+        objective: payload.objective ?? undefined,
+        startedAt: payload.startedAt ? Number(payload.startedAt) : undefined,
+        finishedAt: payload.finishedAt ? Number(payload.finishedAt) : undefined
       };
       const index = subtasks.findIndex((item) => item.subtaskId === subtaskId);
-      if (index >= 0) subtasks[index] = update;
-      else subtasks.push(update);
+      if (index >= 0) {
+        // 审批 / 询问类子事件可能不带角色与目标，缺省时沿用上一条
+        const prev = subtasks[index];
+        subtasks[index] = {
+          ...update,
+          role: update.role ?? prev.role,
+          objective: update.objective ?? prev.objective,
+          startedAt: update.startedAt ?? prev.startedAt,
+          finishedAt: update.finishedAt ?? prev.finishedAt
+        };
+      } else {
+        subtasks.push(update);
+      }
     }
   }
 

@@ -32,6 +32,8 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
     private final Long parentRunId;
     private final Long childRunId;
     private final String subtaskId;
+    private final SubtaskSpec spec;
+    private final long startedAt;
     private final AgentRunService runService;
     private final ReActAgentService.StreamCallback parentCallback;
 
@@ -41,9 +43,17 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
     public SubtaskStreamCallback(Long parentRunId, Long childRunId, String subtaskId,
                                  AgentRunService runService,
                                  ReActAgentService.StreamCallback parentCallback) {
+        this(parentRunId, childRunId, subtaskId, null, 0L, runService, parentCallback);
+    }
+
+    public SubtaskStreamCallback(Long parentRunId, Long childRunId, String subtaskId,
+                                 SubtaskSpec spec, long startedAt, AgentRunService runService,
+                                 ReActAgentService.StreamCallback parentCallback) {
         this.parentRunId = parentRunId;
         this.childRunId = childRunId;
         this.subtaskId = subtaskId;
+        this.spec = spec;
+        this.startedAt = startedAt;
         this.runService = runService;
         this.parentCallback = parentCallback;
     }
@@ -145,7 +155,7 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
         }
         if (parentCallback != null) {
             parentCallback.onSubtask(SubtaskUpdate.approval(parentRunId, childRunId, subtaskId,
-                    approvalId, tool, preview, risk, expiresAt));
+                    approvalId, tool, preview, risk, expiresAt, spec, startedAt));
         }
     }
 
@@ -160,7 +170,7 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
         }
         if (parentCallback != null) {
             parentCallback.onSubtask(SubtaskUpdate.approvalResolved(parentRunId, childRunId,
-                    subtaskId, approvalId, decision, source, batchId));
+                    subtaskId, approvalId, decision, source, batchId, spec, startedAt));
         }
     }
 
@@ -176,7 +186,7 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
         }
         if (parentCallback != null) {
             parentCallback.onSubtask(SubtaskUpdate.question(parentRunId, childRunId, subtaskId,
-                    questionId, question, header, options, multiSelect));
+                    questionId, question, header, options, multiSelect, spec, startedAt));
         }
     }
 
@@ -195,7 +205,12 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
             return;
         }
         try {
-            runService.appendEvent(childRunId, type, payload);
+            int seq = runService.appendEvent(childRunId, type, payload);
+            // SA-02：只把「有新事件」的引用转给父流，完整载荷留在 child 事件表
+            if (parentCallback != null && seq > 0) {
+                parentCallback.onSubtaskEvent(new SubtaskEventRef(parentRunId, childRunId,
+                        subtaskId, seq, type.name(), System.currentTimeMillis()));
+            }
         } catch (Exception e) {
             log.debug("写入子 Run 事件失败 [runId={}, type={}]: {}", childRunId, type, e.getMessage());
         }

@@ -16,6 +16,7 @@ import type {
   RunUsage,
   SourceRef,
   StreamPayload,
+  SubtaskEventRef,
   SubtaskUpdate,
   UserQuestion,
   VerifyInfo
@@ -45,6 +46,8 @@ export interface StreamHooks {
   onUserQuestion?: (question: UserQuestion) => void;
   /** R7c：串行子智能体状态更新 */
   onSubtask?: (update: SubtaskUpdate) => void;
+  /** SA-02：子任务内部事件游标（不含正文，正文由 child Run 事件接口拉取） */
+  onSubtaskEvent?: (ref: SubtaskEventRef) => void;
   onContent?: (fullText: string, chunk: string) => void;
   onSources?: (sources: SourceRef[]) => void;
   onFileChange?: (change: FileChange) => void;
@@ -179,6 +182,13 @@ async function consumeStream(
       case 'subtask':
         try {
           hooks.onSubtask?.(JSON.parse(data) as SubtaskUpdate);
+        } catch {
+          /* 忽略解析失败 */
+        }
+        break;
+      case 'subtask_event':
+        try {
+          hooks.onSubtaskEvent?.(JSON.parse(data) as SubtaskEventRef);
         } catch {
           /* 忽略解析失败 */
         }

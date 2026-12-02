@@ -136,12 +136,44 @@ async function runStream(
         onUserQuestion: (q) => {
           question.ask(q);
         },
-        // R7c：子智能体状态——同一 subtaskId 只保留最新一条
+        // R7c / SA-02：子智能体状态——同一 subtaskId 只保留最新一条；
+        // 审批 / 询问类事件不带角色与目标，缺省字段沿用上一条，避免覆盖掉角色信息
         onSubtask: (update) => {
           if (!aiMsg.subtasks) aiMsg.subtasks = [];
           const index = aiMsg.subtasks.findIndex((item) => item.subtaskId === update.subtaskId);
-          if (index >= 0) aiMsg.subtasks[index] = update;
-          else aiMsg.subtasks.push(update);
+          if (index < 0) {
+            aiMsg.subtasks.push({ ...update });
+            return;
+          }
+          const prev = aiMsg.subtasks[index];
+          aiMsg.subtasks[index] = {
+            ...prev,
+            ...update,
+            role: update.role ?? prev.role,
+            objective: update.objective ?? prev.objective,
+            startedAt: update.startedAt ?? prev.startedAt,
+            finishedAt: update.finishedAt ?? prev.finishedAt,
+            eventSeq: update.eventSeq ?? prev.eventSeq,
+            eventCount: update.eventCount ?? prev.eventCount
+          };
+        },
+        // SA-02：子任务内部事件只更新游标与计数，展开面板据此增量拉取 child 事件
+        onSubtaskEvent: (ref) => {
+          if (!aiMsg.subtasks) aiMsg.subtasks = [];
+          const target = aiMsg.subtasks.find((item) => item.subtaskId === ref.subtaskId);
+          if (!target) {
+            // 事件先于状态到达：先建占位，等状态事件补齐角色与目标
+            aiMsg.subtasks.push({
+              type: 'status',
+              subtaskId: ref.subtaskId,
+              childRunId: ref.childRunId,
+              eventSeq: ref.seq,
+              eventCount: 1
+            });
+            return;
+          }
+          target.eventSeq = ref.seq;
+          target.eventCount = (target.eventCount ?? 0) + 1;
         },
         // 同一文件被多次改动时只保留最新一条，避免面板里重复堆叠
         onFileChange: (change: FileChange) => {

@@ -25,14 +25,15 @@ class SubtaskSpecTest {
     void 解析合法子任务并保留验收契约() throws Exception {
         List<SubtaskSpec> specs = parse("""
                 {"subtasks":[
-                  {"id":"s1","objective":"实现登录","acceptance":{"artifacts":[
+                  {"id":"s1","objective":"实现登录","role":"IMPLEMENT","acceptance":{"artifacts":[
                      {"path":"src/Login.java","expectedContains":["class Login"]}]}},
-                  {"id":"s2","objective":"补测试","acceptance":{"requireVerify":true}}
+                  {"id":"s2","objective":"补测试","role":"IMPLEMENT","acceptance":{"requireVerify":true}}
                 ]}
                 """, 4);
 
         assertEquals(2, specs.size());
         assertEquals("s1", specs.get(0).id());
+        assertEquals(SubtaskSpec.Role.IMPLEMENT, specs.get(0).role());
         assertEquals("src/Login.java", specs.get(0).acceptance().artifacts().get(0).path());
         assertTrue(specs.get(1).acceptance().requireVerify());
         assertTrue(specs.get(0).describeAcceptance().contains("src/Login.java"));
@@ -64,8 +65,8 @@ class SubtaskSpecTest {
     void id重复被拒绝() {
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> parse("""
                 {"subtasks":[
-                  {"id":"s1","objective":"a","acceptance":{"requireVerify":true}},
-                  {"id":"s1","objective":"b","acceptance":{"requireVerify":true}}
+                  {"id":"s1","objective":"a","role":"IMPLEMENT","acceptance":{"requireVerify":true}},
+                  {"id":"s1","objective":"b","role":"IMPLEMENT","acceptance":{"requireVerify":true}}
                 ]}
                 """, 4));
         assertTrue(ex.getMessage().contains("重复"));
@@ -103,10 +104,70 @@ class SubtaskSpecTest {
     @Test
     void 验收契约是不可为空的对象() throws Exception {
         List<SubtaskSpec> specs = parse("""
-                {"subtasks":[{"id":"s1","objective":"a","acceptance":{"requireVerify":true}}]}
+                {"subtasks":[{"id":"s1","objective":"a","role":"IMPLEMENT","acceptance":{"requireVerify":true}}]}
                 """, 1);
         PlanStep.Acceptance acceptance = specs.get(0).acceptance();
         assertEquals(0, acceptance.artifacts().size());
         assertTrue(acceptance.requireVerify());
+    }
+
+    @Test
+    void 只读角色用report验收通过且role与失败策略有默认值() throws Exception {
+        List<SubtaskSpec> specs = parse("""
+                {"subtasks":[{"id":"s1","objective":"调查登录流程","acceptance":{"report":true}}]}
+                """, 4);
+        assertEquals(SubtaskSpec.Role.EXPLORE, specs.get(0).role());
+        assertTrue(specs.get(0).acceptance().report());
+        assertEquals(SubtaskSpec.FailurePolicy.REQUIRED, specs.get(0).failurePolicy());
+        assertTrue(specs.get(0).describeAcceptance().contains("调查报告"));
+    }
+
+    @Test
+    void 只读角色不能用artifacts或requireVerify验收() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+                {"subtasks":[{"id":"s1","objective":"a","role":"REVIEW",
+                  "acceptance":{"artifacts":[{"path":"a.txt","expectedContains":["x"]}]}}]}
+                """, 4));
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+                {"subtasks":[{"id":"s1","objective":"a","role":"EXPLORE",
+                  "acceptance":{"requireVerify":true}}]}
+                """, 4));
+    }
+
+    @Test
+    void IMPLEMENT角色不能用report验收() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+                {"subtasks":[{"id":"s1","objective":"a","role":"IMPLEMENT","acceptance":{"report":true}}]}
+                """, 4));
+    }
+
+    @Test
+    void 非法role与failurePolicy被拒绝() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+                {"subtasks":[{"id":"s1","objective":"a","role":"HACK","acceptance":{"report":true}}]}
+                """, 4));
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+                {"subtasks":[{"id":"s1","objective":"a","failurePolicy":"MAYBE","acceptance":{"report":true}}]}
+                """, 4));
+    }
+
+    @Test
+    void 解析contextBrief与OPTIONAL失败策略() throws Exception {
+        List<SubtaskSpec> specs = parse("""
+                {"subtasks":[{"id":"s1","objective":"a","role":"REVIEW",
+                  "contextBrief":"用户在登录页点击提交","failurePolicy":"OPTIONAL",
+                  "acceptance":{"report":true}}]}
+                """, 4);
+        assertEquals(SubtaskSpec.Role.REVIEW, specs.get(0).role());
+        assertEquals("用户在登录页点击提交", specs.get(0).contextBrief());
+        assertEquals(SubtaskSpec.FailurePolicy.OPTIONAL, specs.get(0).failurePolicy());
+    }
+
+    @Test
+    void 超长contextBrief被拒绝() {
+        String longBrief = "x".repeat(SubtaskSpec.MAX_CONTEXT_BRIEF_LENGTH + 1);
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+                {"subtasks":[{"id":"s1","objective":"a","contextBrief":"%s","acceptance":{"report":true}}]}
+                """.formatted(longBrief), 4));
     }
 }

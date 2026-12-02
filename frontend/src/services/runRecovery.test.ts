@@ -46,6 +46,32 @@ describe('replayRunEvents', () => {
     });
   });
 
+  it('SA-02：恢复角色、目标与起止时间，子事件缺省时保留旧值', () => {
+    const recovered = replayRunEvents([
+      event('SUBTASK', {
+        type: 'status', childRunId: 7, subtaskId: 's1', status: 'RUNNING',
+        role: 'Explore', objective: '摸清入口', startedAt: 1000
+      }, 1),
+      event('SUBTASK', {
+        type: 'approval', childRunId: 7, subtaskId: 's1', status: 'WAITING_APPROVAL'
+      }, 2),
+      event('SUBTASK', {
+        type: 'status', childRunId: 7, subtaskId: 's1', status: 'SUCCEEDED',
+        message: '通过', finishedAt: 1600
+      }, 3)
+    ]);
+
+    expect(recovered.subtasks).toHaveLength(1);
+    expect(recovered.subtasks[0]).toMatchObject({
+      subtaskId: 's1',
+      status: 'SUCCEEDED',
+      role: 'Explore',
+      objective: '摸清入口',
+      startedAt: 1000,
+      finishedAt: 1600
+    });
+  });
+
   it('取最后一个 MODEL_CHUNK 检查点并标记截断', () => {
     const recovered = replayRunEvents([
       event('MODEL_CHUNK', { text: '第一段', length: 3 }, 1),

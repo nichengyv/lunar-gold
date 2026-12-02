@@ -90,6 +90,10 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     private final AtomicReference<Map<String, Object>> traceDiagnostics = new AtomicReference<>();
     // P5-06：最近一次项目验证结果，随消息轨迹落库供历史会话与断线重放还原
     private final AtomicReference<Map<String, Object>> traceVerify = new AtomicReference<>();
+    // SA-02：子任务最新状态快照（按 subtaskId 去重、保留委派顺序），随助手消息 trace 落库，
+    // 让运行结束、刷新页面后仍能回看子任务时间线；SA-03 并行后可能被多个子任务线程写入
+    private final Map<String, Map<String, Object>> traceSubtasks =
+            java.util.Collections.synchronizedMap(new LinkedHashMap<>());
     private final AtomicReference<String> runResultJson = new AtomicReference<>();
 
     public ChatStreamBridge(ChatSseChannel channel,
@@ -345,6 +349,14 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         persisted.put("subtaskId", update.subtaskId());
         persisted.put("status", update.status());
         persisted.put("message", truncateForTrace(update.message(), 500));
+        // SA-02：角色/目标/起止时间随状态一起落库，断线重连后状态条仍能显示完整信息
+        persisted.put("role", update.role());
+        persisted.put("objective", truncateForTrace(update.objective(), 200));
+        persisted.put("startedAt", update.startedAt() > 0 ? update.startedAt() : null);
+        persisted.put("finishedAt", update.finishedAt() > 0 ? update.finishedAt() : null);
+        if (update.subtaskId() != null) {
+            traceSubtasks.put(update.subtaskId(), persisted);
+        }
         appendRunEvent(AgentRunEvent.EventType.SUBTASK, persisted);
         try {
             channel.send("subtask", mapper.writeValueAsString(update));
@@ -394,6 +406,27 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         } catch (IOException e) {
             channel.detached().set(true);
             log.error("发送 subtask 事件失败（客户端可能已断开）", e);
+        }
+    }
+
+    @Override
+    public void onSubtaskEvent(com.capsule.agentkey.agent.subtask.SubtaskEventRef ref) {
+        if (ref == null || ref.childRunId() == null) {
+            return;
+        }
+        // SA-02：只在父 SSE 传引用（childRunId + child seq + 类型），不复制 child 载荷，
+        // 也不写入父事件表——child 事件表始终是唯一事实源，重连时按 childRunId 查询补齐
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("childRunId", ref.childRunId());
+        data.put("subtaskId", ref.subtaskId());
+        data.put("seq", ref.seq());
+        data.put("eventType", ref.eventType());
+        data.put("at", ref.at());
+        try {
+            channel.send("subtask_event", mapper.writeValueAsString(data));
+        } catch (IOException e) {
+            channel.detached().set(true);
+            log.error("发送 subtask_event 事件失败（客户端可能已断开）", e);
         }
     }
 
@@ -569,6 +602,12 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                 if (diagnostics != null) trace.put("diagnostics", diagnostics);
                 Map<String, Object> verify = traceVerify.get();
                 if (verify != null) trace.put("verify", verify);
+                // SA-02：子任务时间线随轨迹落库，刷新后仍能回看角色、目标、状态与耗时
+                synchronized (traceSubtasks) {
+                    if (!traceSubtasks.isEmpty()) {
+                        trace.put("subtasks", new ArrayList<>(traceSubtasks.values()));
+                    }
+                }
                 // 第六十八批 A3：本轮 id 随轨迹落库，切回历史消息也能撤回该轮
                 trace.put("turnId", turnId);
                 // 耗时随轨迹落库，切回历史会话也能显示「已完成，用时…」

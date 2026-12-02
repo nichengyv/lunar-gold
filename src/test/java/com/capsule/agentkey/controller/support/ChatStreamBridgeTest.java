@@ -8,13 +8,17 @@ import com.capsule.agentkey.service.ChatService;
 import com.capsule.agentkey.service.ReActAgentService;
 import com.capsule.agentkey.service.SessionMemoryExtractionService;
 import com.capsule.agentkey.tool.ToolResult;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -187,6 +191,82 @@ class ChatStreamBridgeTest {
                             && Long.valueOf(700L).equals(map.get("childRunId"))));
             verify(agentRunService, never()).pauseForUserInput(anyLong(), anyString(), anyString(),
                     anyString(), any(), anyBoolean());
+        } finally {
+            channel.emitter().complete();
+        }
+    }
+
+    @Test
+    void 子任务状态落库带角色目标与起止时间() {
+        ChatSseChannel channel = ChatSseChannel.open(1L);
+        try {
+            ChatStreamBridge bridge = newBridge(channel);
+            com.capsule.agentkey.agent.subtask.SubtaskSpec spec =
+                    new com.capsule.agentkey.agent.subtask.SubtaskSpec("sub-a", "调查登录流程",
+                            com.capsule.agentkey.agent.subtask.SubtaskSpec.Role.EXPLORE, null,
+                            com.capsule.agentkey.agent.subtask.SubtaskSpec.FailurePolicy.REQUIRED,
+                            new com.capsule.agentkey.agent.run.PlanStep.Acceptance(
+                                    List.of(), false, true));
+
+            bridge.onSubtask(com.capsule.agentkey.agent.subtask.SubtaskUpdate.status(
+                    99L, 700L, spec, "SUCCEEDED", "子任务验收通过", 111L, 222L));
+
+            verify(agentRunService).appendEvent(eq(99L), eq(AgentRunEvent.EventType.SUBTASK),
+                    argThat(map -> "EXPLORE".equals(map.get("role"))
+                            && "调查登录流程".equals(map.get("objective"))
+                            && Long.valueOf(111L).equals(map.get("startedAt"))
+                            && Long.valueOf(222L).equals(map.get("finishedAt"))));
+        } finally {
+            channel.emitter().complete();
+        }
+    }
+
+    @Test
+    void 子任务摘要随助手消息trace落库() throws Exception {
+        ChatSseChannel channel = ChatSseChannel.open(1L);
+        channel.detached().set(true);
+        try {
+            ChatStreamBridge bridge = newBridge(channel);
+            bridge.beginTurn();
+            com.capsule.agentkey.agent.subtask.SubtaskSpec spec =
+                    new com.capsule.agentkey.agent.subtask.SubtaskSpec("sub-a", "调查登录流程",
+                            com.capsule.agentkey.agent.subtask.SubtaskSpec.Role.EXPLORE, null,
+                            com.capsule.agentkey.agent.subtask.SubtaskSpec.FailurePolicy.REQUIRED,
+                            new com.capsule.agentkey.agent.run.PlanStep.Acceptance(
+                                    List.of(), false, true));
+
+            bridge.onSubtask(com.capsule.agentkey.agent.subtask.SubtaskUpdate.status(
+                    99L, 700L, spec, "SUCCEEDED", "子任务验收通过", 111L, 222L));
+            bridge.onChunk("完成");
+            bridge.onCompletion(new ReActAgentService.Completion(
+                    ReActAgentService.CompletionStatus.COMPLETED, "NO_VERIFICATION_REQUIRED", "完成", false));
+            bridge.onComplete();
+
+            ArgumentCaptor<String> trace = ArgumentCaptor.forClass(String.class);
+            verify(chatService).saveMessage(eq(1L), eq(10L), eq(ChatMessage.MessageRole.ASSISTANT),
+                    eq("完成"), isNull(), trace.capture());
+            JsonNode subtasks = new ObjectMapper().readTree(trace.getValue()).get("subtasks");
+            assertNotNull(subtasks);
+            assertEquals("sub-a", subtasks.get(0).get("subtaskId").asText());
+            assertEquals("EXPLORE", subtasks.get(0).get("role").asText());
+            assertEquals(222L, subtasks.get(0).get("finishedAt").asLong());
+        } finally {
+            channel.emitter().complete();
+        }
+    }
+
+    @Test
+    void 子Run事件只发引用到SSE且不落父事件表() {
+        ChatSseChannel channel = ChatSseChannel.open(1L);
+        try {
+            ChatStreamBridge bridge = newBridge(channel);
+
+            bridge.onSubtaskEvent(new com.capsule.agentkey.agent.subtask.SubtaskEventRef(
+                    99L, 700L, "sub-a", 42, "TOOL_CALL", 123L));
+
+            // SA-02：引用事件不进父事件表，避免复制 child 载荷
+            verify(agentRunService, never()).appendEvent(anyLong(), any(), anyMap());
+            verify(agentRunService, never()).succeedIfActive(anyLong(), any());
         } finally {
             channel.emitter().complete();
         }

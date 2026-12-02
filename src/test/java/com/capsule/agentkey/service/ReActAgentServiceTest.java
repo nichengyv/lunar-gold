@@ -160,4 +160,32 @@ class ReActAgentServiceTest {
         assertEquals(3, legal.size());
         assertFalse(legal.contains("COMPLETED"), "文件变更没有 COMPLETED 状态");
     }
+
+    // —— SA-01：子任务提示词 contextBrief 注入 ——
+
+    @Test
+    void buildSubtaskPrompt注入contextBrief() {
+        ReActAgentService service = bareAgent(null);
+        var spec = new com.capsule.agentkey.agent.subtask.SubtaskSpec("s1", "调查登录流程",
+                com.capsule.agentkey.agent.subtask.SubtaskSpec.Role.EXPLORE,
+                "用户在登录页点击提交后无响应",
+                com.capsule.agentkey.agent.subtask.SubtaskSpec.FailurePolicy.OPTIONAL,
+                new PlanStep.Acceptance(List.of(), false, true));
+        String prompt = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                service, "buildSubtaskPrompt", spec);
+        assertTrue(prompt.contains("用户在登录页点击提交后无响应"));
+        assertTrue(prompt.contains("【父任务提供的上下文"));
+    }
+
+    @Test
+    void buildSubtaskPrompt无contextBrief时不渲染上下文段() {
+        ReActAgentService service = bareAgent(null);
+        var spec = new com.capsule.agentkey.agent.subtask.SubtaskSpec("s1", "调查登录流程",
+                com.capsule.agentkey.agent.subtask.SubtaskSpec.Role.EXPLORE, null,
+                com.capsule.agentkey.agent.subtask.SubtaskSpec.FailurePolicy.REQUIRED,
+                new PlanStep.Acceptance(List.of(), false, true));
+        String prompt = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
+                service, "buildSubtaskPrompt", spec);
+        assertFalse(prompt.contains("父任务提供的上下文"));
+    }
 }

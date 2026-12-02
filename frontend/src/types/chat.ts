@@ -169,6 +169,23 @@ export interface SubtaskUpdate {
   decision?: 'APPROVE' | 'REJECT';
   source?: ApprovalDecisionSource;
   batchId?: string;
+  /** SA-02：子任务角色 / 目标与起止时间（毫秒）；旧后端与审批类子事件可能缺省 */
+  role?: string;
+  objective?: string;
+  startedAt?: number;
+  finishedAt?: number;
+  /** SA-02：前端聚合的 child 事件游标与计数，用于展开面板增量刷新；后端不下发 */
+  eventSeq?: number;
+  eventCount?: number;
+}
+
+/** SA-02：子任务内部事件引用（SSE subtask_event）；只带游标，正文仍从 child Run 事件拉取 */
+export interface SubtaskEventRef {
+  childRunId: number;
+  subtaskId: string;
+  seq: number;
+  eventType: string;
+  at: number;
 }
 
 /** P5-10-2：审批决策来源；旧记录为 null，展示为来源未知。P6-05：CLIENT 表示 CLI / 扩展入口 */

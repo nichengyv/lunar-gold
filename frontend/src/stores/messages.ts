@@ -46,7 +46,8 @@ export function toUiMessage(m: HistoryMessage): UiMessage {
     durationMs: trace?.durationMs,
     completion: trace?.completion,
     diagnostics: trace?.diagnostics,
-    verify: trace?.verify
+    verify: trace?.verify,
+    subtasks: trace?.subtasks
   };
 }
 

@@ -120,6 +120,31 @@ describe('streamChat', () => {
     ]);
   });
 
+  it('SA-02：解析子任务事件游标引用', async () => {
+    const payloads = [
+      'event: subtask_event\ndata: {"childRunId":31,"subtaskId":"s1","seq":4,"eventType":"TOOL_CALL","at":1730000000000}\n\n',
+      'event: done\ndata: {}\n\n'
+    ];
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(realBody(payloads), { status: 200 })));
+
+    const refs: Array<Record<string, unknown>> = [];
+    await streamChat(
+      { message: 'hi' } as never,
+      {
+        onSubtaskEvent: (ref) => refs.push(ref as unknown as Record<string, unknown>)
+      }
+    );
+
+    expect(refs).toEqual([
+      expect.objectContaining({
+        childRunId: 31,
+        subtaskId: 's1',
+        seq: 4,
+        eventType: 'TOOL_CALL'
+      })
+    ]);
+  });
+
   it('R7c：子任务审批事件保留 childRunId 归属', async () => {
     const payloads = [
       'event: approval_required\ndata: {"approvalId":"ap-c","tool":"write_file","risk":"WRITE","runId":31,"subtaskId":"s1"}\n\n',

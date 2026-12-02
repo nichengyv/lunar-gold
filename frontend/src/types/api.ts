@@ -100,6 +100,8 @@ export interface MessageTrace {
   diagnostics?: DiagnosticsInfo;
   /** P5-06：最近一次项目验证结果 */
   verify?: VerifyInfo;
+  /** SA-02：本轮子任务状态快照（按 subtaskId 去重），用于完成后回看时间线 */
+  subtasks?: SubtaskUpdate[];
 }
 
 /** 会话历史消息（后端返回） */

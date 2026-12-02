@@ -122,12 +122,16 @@ public final class SubtaskRunCoordinator {
             if (cancelRequested != null && cancelRequested.get()) {
                 results.add(new SubtaskResult(spec.id(), null, SubtaskResult.CANCELLED,
                         "PARENT_CANCELLED", "父 Run 已取消，未启动该子任务"));
+                notifyStatus(parentCallback, parentRunId, null, spec, "CANCELLED",
+                        "父 Run 已取消，未启动该子任务", 0L, 0L);
                 notifyProgress(progressSink, results, i + 1);
                 break;
             }
             if (budget != null && budget.timeExceeded()) {
                 results.add(new SubtaskResult(spec.id(), null, SubtaskResult.FAILED,
                         "TIME_BUDGET_EXCEEDED", "父子共享时间预算已耗尽，未启动该子任务"));
+                notifyStatus(parentCallback, parentRunId, null, spec, "SKIPPED",
+                        "父子共享时间预算已耗尽，未启动该子任务", 0L, 0L);
                 notifyProgress(progressSink, results, i + 1);
                 break;
             }
@@ -136,7 +140,10 @@ public final class SubtaskRunCoordinator {
                     parentCallback, budget);
             results.add(result);
             notifyProgress(progressSink, results, i + 1);
-            if (!result.accepted()) {
+            // SA-01：OPTIONAL 子任务失败只记录、不阻断后续；REQUIRED 失败即停。
+            // 取消 / 时间预算耗尽在上方已无条件 break。
+            if (!result.accepted()
+                    && spec.failurePolicy() == SubtaskSpec.FailurePolicy.REQUIRED) {
                 break;
             }
         }
@@ -150,6 +157,16 @@ public final class SubtaskRunCoordinator {
                                      AtomicBoolean cancelRequested,
                                      ReActAgentService.StreamCallback parentCallback,
                                      RunBudget budget) {
+        long startedAt = System.currentTimeMillis();
+        if (isPermissionEscalation(policy, spec)) {
+            String message = "子任务角色 " + spec.role() + " 需要写权限，但父任务权限为 "
+                    + policy.permission().label() + "，子任务不能提权";
+            notifyStatus(parentCallback, parentRunId, null, spec, "FAILED", message,
+                    startedAt, System.currentTimeMillis());
+            return new SubtaskResult(spec.id(), null, SubtaskResult.FAILED,
+                    "SUBTASK_PERMISSION_ESCALATION", message);
+        }
+        AgentPolicy childPolicy = childPolicy(policy, spec);
         AgentRun child;
         String childDelegationId = childDelegationId(delegationId, spec.id());
         try {
@@ -203,23 +220,23 @@ public final class SubtaskRunCoordinator {
         }
 
         if (parentCallback != null) {
-            parentCallback.onSubtask(SubtaskUpdate.status(parentRunId, childRunId, spec.id(),
-                    "RUNNING", "子任务开始执行：" + spec.objective()));
+            parentCallback.onSubtask(SubtaskUpdate.status(parentRunId, childRunId, spec,
+                    "RUNNING", "子任务开始执行：" + spec.objective(), startedAt, 0L));
         }
 
         SubtaskStreamCallback childCallback = new SubtaskStreamCallback(
-                parentRunId, childRunId, spec.id(), runService, parentCallback);
+                parentRunId, childRunId, spec.id(), spec, startedAt, runService, parentCallback);
         Execution execution;
         try {
-            execution = runner.run(new Request(apiKey, policy, spec, parentRunId, childRunId,
+            execution = runner.run(new Request(apiKey, childPolicy, spec, parentRunId, childRunId,
                     userId, projectId, sessionId, workspacePath, cancelRequested,
                     parentCallback, childCallback, budget, resumeFrom));
         } catch (Exception e) {
             log.warn("子任务执行异常 [childRunId={}]: {}", childRunId, e.getMessage(), e);
             failQuietly(childRunId, "SUBTASK_EXECUTION_FAILED", e.getMessage());
             recordChildUsage(parentRunId, childRunId);
-            notifyStatus(parentCallback, parentRunId, childRunId, spec.id(), "FAILED",
-                    "子任务执行异常：" + e.getMessage());
+            notifyStatus(parentCallback, parentRunId, childRunId, spec, "FAILED",
+                    "子任务执行异常：" + e.getMessage(), startedAt, System.currentTimeMillis());
             return new SubtaskResult(spec.id(), childRunId, SubtaskResult.FAILED,
                     "SUBTASK_EXECUTION_FAILED", "子任务执行异常：" + e.getMessage());
         }
@@ -227,16 +244,17 @@ public final class SubtaskRunCoordinator {
         if (cancelRequested != null && cancelRequested.get()) {
             cancelQuietly(childRunId, "parent cancelled");
             recordChildUsage(parentRunId, childRunId);
-            notifyStatus(parentCallback, parentRunId, childRunId, spec.id(), "CANCELLED",
-                    "父 Run 已取消，子任务中止");
+            notifyStatus(parentCallback, parentRunId, childRunId, spec, "CANCELLED",
+                    "父 Run 已取消，子任务中止", startedAt, System.currentTimeMillis());
             return new SubtaskResult(spec.id(), childRunId, SubtaskResult.CANCELLED,
                     "PARENT_CANCELLED", "父 Run 已取消，子任务中止");
         }
         if (execution != null && execution.error() != null) {
             failQuietly(childRunId, "SUBTASK_EXECUTION_FAILED", execution.error().getMessage());
             recordChildUsage(parentRunId, childRunId);
-            notifyStatus(parentCallback, parentRunId, childRunId, spec.id(), "FAILED",
-                    "子任务执行异常：" + execution.error().getMessage());
+            notifyStatus(parentCallback, parentRunId, childRunId, spec, "FAILED",
+                    "子任务执行异常：" + execution.error().getMessage(),
+                    startedAt, System.currentTimeMillis());
             return new SubtaskResult(spec.id(), childRunId, SubtaskResult.FAILED,
                     "SUBTASK_EXECUTION_FAILED", "子任务执行异常：" + execution.error().getMessage());
         }
@@ -246,10 +264,27 @@ public final class SubtaskRunCoordinator {
             String detail = describeIssues(issues);
             failQuietly(childRunId, "SUBTASK_EVIDENCE_MISSING", detail);
             recordChildUsage(parentRunId, childRunId);
-            notifyStatus(parentCallback, parentRunId, childRunId, spec.id(), "FAILED",
-                    "子任务验收未通过：" + detail);
+            notifyStatus(parentCallback, parentRunId, childRunId, spec, "FAILED",
+                    "子任务验收未通过：" + detail, startedAt, System.currentTimeMillis());
             return new SubtaskResult(spec.id(), childRunId, SubtaskResult.FAILED,
                     "SUBTASK_EVIDENCE_MISSING", "子任务验收未通过：" + detail);
+        }
+
+        // SA-01：report 类验收 = 子 Run 正常完成 + 非空报告摘要。只读调查类子任务
+        // （Explore / Review）不落文件、不要求构建通过，因此不走 artifact/verify 核对；
+        // 但必须产出非空摘要，否则视为未完成调查报告。
+        if (spec.acceptance() != null && spec.acceptance().report()) {
+            String reportSummary = execution == null ? "" : execution.summary();
+            if (reportSummary == null || reportSummary.isBlank()) {
+                failQuietly(childRunId, "SUBTASK_REPORT_EMPTY", "report 验收要求非空报告摘要");
+                recordChildUsage(parentRunId, childRunId);
+                notifyStatus(parentCallback, parentRunId, childRunId, spec, "FAILED",
+                        "子任务验收未通过：report 验收要求非空报告摘要，但子 Run 未产出摘要",
+                        startedAt, System.currentTimeMillis());
+                return new SubtaskResult(spec.id(), childRunId, SubtaskResult.FAILED,
+                        "SUBTASK_REPORT_EMPTY",
+                        "子任务验收未通过：report 验收要求非空报告摘要，但子 Run 未产出摘要");
+            }
         }
 
         String summary = execution == null ? "" : execution.summary();
@@ -259,14 +294,14 @@ public final class SubtaskRunCoordinator {
             log.warn("标记子 Run 成功失败 [childRunId={}]: {}", childRunId, e.getMessage());
             failQuietly(childRunId, "SUBTASK_PERSISTENCE_FAILED", e.getMessage());
             recordChildUsage(parentRunId, childRunId);
-            notifyStatus(parentCallback, parentRunId, childRunId, spec.id(), "FAILED",
-                    "子任务结果保存失败：" + e.getMessage());
+            notifyStatus(parentCallback, parentRunId, childRunId, spec, "FAILED",
+                    "子任务结果保存失败：" + e.getMessage(), startedAt, System.currentTimeMillis());
             return new SubtaskResult(spec.id(), childRunId, SubtaskResult.FAILED,
                     "SUBTASK_PERSISTENCE_FAILED", "子任务结果保存失败：" + e.getMessage());
         }
         recordChildUsage(parentRunId, childRunId);
-        notifyStatus(parentCallback, parentRunId, childRunId, spec.id(), "SUCCEEDED",
-                "子任务验收通过");
+        notifyStatus(parentCallback, parentRunId, childRunId, spec, "SUCCEEDED",
+                "子任务验收通过", startedAt, System.currentTimeMillis());
         return new SubtaskResult(spec.id(), childRunId, SubtaskResult.SUCCEEDED,
                 "ACCEPTED", summary == null || summary.isBlank() ? "子任务验收通过" : summary);
     }
@@ -299,10 +334,11 @@ public final class SubtaskRunCoordinator {
     }
 
     private void notifyStatus(ReActAgentService.StreamCallback parentCallback, Long parentRunId,
-                              Long childRunId, String subtaskId, String status, String message) {
+                              Long childRunId, SubtaskSpec spec, String status, String message,
+                              long startedAt, long finishedAt) {
         if (parentCallback != null) {
-            parentCallback.onSubtask(SubtaskUpdate.status(parentRunId, childRunId, subtaskId,
-                    status, message));
+            parentCallback.onSubtask(SubtaskUpdate.status(parentRunId, childRunId, spec, status,
+                    message, startedAt, finishedAt));
         }
     }
 
@@ -343,9 +379,28 @@ public final class SubtaskRunCoordinator {
         }
     }
 
+    /**
+     * SA-01：按角色派生 child policy。Explore/Review 降为只读；Implement 继承父权限。
+     * 调用方须先用 {@link #isPermissionEscalation} 排除提权。
+     */
+    private static AgentPolicy childPolicy(AgentPolicy parent, SubtaskSpec spec) {
+        if (spec.role().isReadOnly()) {
+            return new AgentPolicy(parent.model(), parent.reasoning(),
+                    AgentPolicy.Permission.READ_ONLY, parent.reasoningEffort());
+        }
+        return parent;
+    }
+
+    /** SA-01：Implement 角色要求写权限；父任务为只读时构成提权，必须拒绝。 */
+    private static boolean isPermissionEscalation(AgentPolicy parent, SubtaskSpec spec) {
+        return spec.role() == SubtaskSpec.Role.IMPLEMENT && !parent.permission().canWrite();
+    }
+
     private String requestJson(SubtaskSpec spec) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("subtaskId", spec.id());
+        payload.put("role", spec.role().name());
+        payload.put("failurePolicy", spec.failurePolicy().name());
         payload.put("objective", spec.objective());
         payload.put("acceptance", spec.acceptance());
         try {

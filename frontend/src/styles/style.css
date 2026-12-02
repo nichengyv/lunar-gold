@@ -1240,6 +1240,52 @@ body {
   white-space: nowrap;
 }
 
+/* ——— SA-02：子任务时间线 ——— */
+.plan-strip-step.subtask-step { cursor: pointer; }
+.plan-strip-step.subtask-step:hover { background: var(--surface-hover); }
+.plan-strip-step.is-waiting { background: var(--surface-hover); }
+.plan-strip-step.is-waiting .plan-strip-mark { color: var(--warning); }
+.plan-strip-step.is-failed .plan-strip-mark { color: var(--danger); }
+.plan-strip-step.is-skipped { color: var(--text-tertiary); }
+.plan-strip-step.is-skipped .plan-strip-mark { color: var(--text-tertiary); }
+.subtask-role {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 10px;
+  line-height: 16px;
+}
+.subtask-meta {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.subtask-events {
+  margin: 2px 0 4px 23px;
+  padding: 4px 8px;
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.subtask-event {
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.subtask-event-label { flex-shrink: 0; color: var(--text-tertiary); }
+.subtask-event-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subtask-events-empty { font-size: 11px; color: var(--text-tertiary); }
+
 /* 按钮统一缩小：mini 样式 */
 .btn-mini {
   padding: 7px 9px;

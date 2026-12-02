@@ -510,6 +510,9 @@ public class ReActAgentService {
                                     java.util.List<java.util.Map<String, Object>> options, boolean multiSelect) {}
         /** R7c：串行子智能体状态更新；父 SSE 只转发这一种轻量状态 */
         default void onSubtask(com.capsule.agentkey.agent.subtask.SubtaskUpdate update) {}
+        /** SA-02：子 Run 有新事件时的引用式通知（childRunId + child seq + 类型），不复制载荷 */
+        default void onSubtaskEvent(
+                com.capsule.agentkey.agent.subtask.SubtaskEventRef ref) {}
         void onComplete();//整套智能体流程全部结束
         void onError(Throwable t);//发生异常，推送错误报告
     }
@@ -770,10 +773,14 @@ public class ReActAgentService {
         }
     }
 
-    /** 子任务提示词：只保留目标与验收契约，避免继承父 Run 的无关上下文 */
+    /** 子任务提示词：只保留目标、父精选上下文与验收契约，避免继承父 Run 的无关历史 */
     private String buildSubtaskPrompt(com.capsule.agentkey.agent.subtask.SubtaskSpec spec) {
         StringBuilder sb = new StringBuilder();
         sb.append("【子任务目标】\n").append(spec.objective()).append("\n\n");
+        if (spec.contextBrief() != null && !spec.contextBrief().isBlank()) {
+            sb.append("【父任务提供的上下文（参考事实，以你自己的调查为准）】\n")
+                    .append(spec.contextBrief()).append("\n\n");
+        }
         sb.append("【验收契约（必须满足）】\n");
         if (spec.acceptance() == null) {
             sb.append("（无）\n");

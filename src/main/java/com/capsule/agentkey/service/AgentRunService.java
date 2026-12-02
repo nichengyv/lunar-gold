@@ -507,8 +507,9 @@ public class AgentRunService {
     // ---------------------------------------------------------------------
 
     @Transactional
-    public void appendEvent(Long runId, EventType type, Map<String, Object> payload) {
-        appendInternal(runId, type, payload);
+    /** 追加一条运行事件；返回分配到的 seq（SA-02：子任务引用事件需要原始序号） */
+    public int appendEvent(Long runId, EventType type, Map<String, Object> payload) {
+        return appendInternal(runId, type, payload);
     }
 
     // ---------------------------------------------------------------------
@@ -542,10 +543,10 @@ public class AgentRunService {
         return saved;
     }
 
-    private void appendInternal(Long runId, EventType type, Map<String, Object> payload) {
+    private int appendInternal(Long runId, EventType type, Map<String, Object> payload) {
         // R1：seq 分配与事件插入都收敛到 RunEventStore（行锁 + 唯一约束兜底），
         // 避免并发追加读到同一个 max(seq)
-        runEventStore.append(runId, type, payload);
+        return runEventStore.append(runId, type, payload);
     }
 
     /**

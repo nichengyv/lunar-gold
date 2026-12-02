@@ -9,6 +9,8 @@ import com.capsule.agentkey.agent.run.PlanEvidenceService;
 import com.capsule.agentkey.agent.run.RunCheckpoint;
 import com.capsule.agentkey.agent.run.RunContext;
 import com.capsule.agentkey.agent.stream.StreamPublisher;
+import com.capsule.agentkey.agent.subtask.SubtaskResult;
+import com.capsule.agentkey.agent.subtask.SubtaskSpec;
 import com.capsule.agentkey.agent.tool.ToolExecutor;
 import com.capsule.agentkey.client.AgentClient;
 import com.capsule.agentkey.client.ModelCallOptions;
@@ -24,6 +26,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.ToolCallback;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -250,7 +253,8 @@ public class AgentOrchestrator {
             recoveredToolMsg.put("role", "tool");
             recoveredToolMsg.put("tool_call_id", pending.getToolCallId() == null
                     ? "" : pending.getToolCallId());
-            recoveredToolMsg.put("content", delegationToolContent(recovered));
+            recoveredToolMsg.put("content",
+                    delegationToolContent(recovered, failurePolicyById(pending.getSpecs())));
             messages.add(recoveredToolMsg);
             round = Math.max(round, resume.getRound());
             log.info("断点恢复委派：{}/{} 个子任务已产生结果", recovered.size(),
@@ -464,10 +468,17 @@ public class AgentOrchestrator {
                                                             delegationId, finalSpecs, nextIndex,
                                                             new ArrayList<>(produced),
                                                             toolCallId)));
+                            Map<String, SubtaskSpec.FailurePolicy> policyById =
+                                    failurePolicyById(finalSpecs);
+                            // SA-01：OPTIONAL 子任务失败不阻断委派（allAccepted 仍为真），
+                            // 但失败明细会写进 content 回灌父模型；只有 REQUIRED 失败才判负。
                             boolean allAccepted = !results.isEmpty()
-                                    && results.stream().allMatch(
-                                            com.capsule.agentkey.agent.subtask.SubtaskResult::accepted);
-                            String content = delegationToolContent(results);
+                                    && results.stream().noneMatch(
+                                            r -> !r.accepted()
+                                                    && policyById.getOrDefault(r.subtaskId(),
+                                                            SubtaskSpec.FailurePolicy.REQUIRED)
+                                                            == SubtaskSpec.FailurePolicy.REQUIRED);
+                            String content = delegationToolContent(results, policyById);
                             delegated = allAccepted ? ToolResult.ok(content) : ToolResult.fail(content);
                             if (allAccepted) {
                                 roundProgress = true;
@@ -936,25 +947,56 @@ public class AgentOrchestrator {
         return titles;
     }
 
+    /** 子任务 id → 失败策略，用于区分 REQUIRED（阻断）与 OPTIONAL（容忍）失败 */
+    private static Map<String, SubtaskSpec.FailurePolicy> failurePolicyById(
+            List<SubtaskSpec> specs) {
+        Map<String, SubtaskSpec.FailurePolicy> map = new HashMap<>();
+        if (specs != null) {
+            for (SubtaskSpec spec : specs) {
+                map.put(spec.id(), spec.failurePolicy());
+            }
+        }
+        return map;
+    }
+
     /** 子任务结果转成模型可读的 tool 内容；失败必须显式标出，不能被包装成成功 */
     private static String delegationToolContent(
-            List<com.capsule.agentkey.agent.subtask.SubtaskResult> results) {
-        long accepted = results.stream()
-                .filter(com.capsule.agentkey.agent.subtask.SubtaskResult::accepted).count();
+            List<SubtaskResult> results,
+            Map<String, SubtaskSpec.FailurePolicy> policyById) {
+        long accepted = results.stream().filter(SubtaskResult::accepted).count();
         StringBuilder sb = new StringBuilder();
         sb.append("子任务执行结果（通过 ").append(accepted).append('/')
                 .append(results.size()).append("）：\n");
-        for (com.capsule.agentkey.agent.subtask.SubtaskResult result : results) {
-            sb.append("- [").append(result.status()).append("] ").append(result.subtaskId());
+        for (SubtaskResult result : results) {
+            SubtaskSpec.FailurePolicy fp = policyById.getOrDefault(
+                    result.subtaskId(), SubtaskSpec.FailurePolicy.REQUIRED);
+            sb.append("- [").append(result.status()).append("] ").append(result.subtaskId())
+                    .append(" (").append(fp).append(')');
             if (result.childRunId() != null) {
                 sb.append(" (run ").append(result.childRunId()).append(')');
             }
             sb.append("：").append(result.message() == null ? result.reason() : result.message());
             sb.append('\n');
         }
-        if (accepted < results.size()) {
-            sb.append("有子任务未通过验收：必须在父 Run 中修复或重新委派，"
-                    + "不能把失败包装成已完成交付。");
+        long requiredFailed = results.stream()
+                .filter(r -> !r.accepted()
+                        && policyById.getOrDefault(r.subtaskId(),
+                                SubtaskSpec.FailurePolicy.REQUIRED) == SubtaskSpec.FailurePolicy.REQUIRED)
+                .count();
+        long optionalFailed = results.stream()
+                .filter(r -> !r.accepted()
+                        && policyById.getOrDefault(r.subtaskId(),
+                                SubtaskSpec.FailurePolicy.REQUIRED) == SubtaskSpec.FailurePolicy.OPTIONAL)
+                .count();
+        if (requiredFailed > 0) {
+            sb.append("有 ").append(requiredFailed)
+                    .append(" 个必需(REQUIRED)子任务未通过验收：必须在父 Run 中修复或重新委派，"
+                            + "不能把失败包装成已完成交付。\n");
+        }
+        if (optionalFailed > 0) {
+            sb.append("有 ").append(optionalFailed)
+                    .append(" 个可选(OPTIONAL)子任务未通过，不阻断本次委派；"
+                            + "父 Run 可按需决定重试或忽略。\n");
         }
         return sb.toString();
     }

@@ -76,11 +76,20 @@ public record PlanStep(String title, String status, String id, Acceptance accept
     /**
      * 确定性验收契约：只描述可机器核对的事实，不涉及自然语言语义。
      *
-     * <p>每一步至少包含一个工件断言或 {@code requireVerify=true}；校验发生在
-     * {@code update_plan} 提交 completed 时与 Run 最终收口时，不引入 LLM 裁判。
+     * <p>每一步至少包含一个工件断言、{@code requireVerify=true} 或 {@code report=true}；
+     * 校验发生在 {@code update_plan} 提交 completed 时与 Run 最终收口时，不引入 LLM 裁判。
+     *
+     * <p>SA-01：{@code report} 表示「提交调查报告」验收，适用于只读调查类子任务
+     * （Explore / Review）——正常完成且产出非空报告摘要即通过，不要求落文件、不等同
+     * 于项目构建通过。
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Acceptance(List<Artifact> artifacts, boolean requireVerify) {
+    public record Acceptance(List<Artifact> artifacts, boolean requireVerify, boolean report) {
+
+        /** 向后兼容：仅工件断言 + 验证，report 默认为 false */
+        public Acceptance(List<Artifact> artifacts, boolean requireVerify) {
+            this(artifacts, requireVerify, false);
+        }
 
         public Acceptance {
             artifacts = artifacts == null ? List.of() : List.copyOf(artifacts);
@@ -88,7 +97,7 @@ public record PlanStep(String title, String status, String id, Acceptance accept
 
         @com.fasterxml.jackson.annotation.JsonIgnore
         public boolean isEmpty() {
-            return artifacts.isEmpty() && !requireVerify;
+            return artifacts.isEmpty() && !requireVerify && !report;
         }
     }
 

@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -41,6 +42,16 @@ class SubtaskRunCoordinatorTest {
     private final List<String> executed = new ArrayList<>();
     private SubtaskRunCoordinator coordinator;
 
+    private static final ReActAgentService.StreamCallback NOOP = new ReActAgentService.StreamCallback() {
+        @Override public void onThinking(String thought) {}
+        @Override public void onToolCall(String toolName, String arguments) {}
+        @Override public void onToolResult(String toolName,
+                                           com.capsule.agentkey.tool.ToolResult result) {}
+        @Override public void onChunk(String chunk) {}
+        @Override public void onComplete() {}
+        @Override public void onError(Throwable t) {}
+    };
+
     @BeforeEach
     void setUp() {
         runService = Mockito.mock(AgentRunService.class);
@@ -59,9 +70,16 @@ class SubtaskRunCoordinatorTest {
     }
 
     private SubtaskSpec spec(String id) {
-        return new SubtaskSpec(id, "目标-" + id,
+        return new SubtaskSpec(id, "目标-" + id, SubtaskSpec.Role.IMPLEMENT, null,
+                SubtaskSpec.FailurePolicy.REQUIRED,
                 new PlanStep.Acceptance(
                         List.of(new PlanStep.Artifact(id + ".txt", List.of("ok"))), false));
+    }
+
+    private SubtaskSpec exploreSpec(String id) {
+        return new SubtaskSpec(id, "调查-" + id, SubtaskSpec.Role.EXPLORE, null,
+                SubtaskSpec.FailurePolicy.REQUIRED,
+                new PlanStep.Acceptance(List.of(), false, true));
     }
 
     private void build(SubtaskRunCoordinator.Runner runner, int max) {
@@ -84,19 +102,21 @@ class SubtaskRunCoordinatorTest {
 
     private List<SubtaskResult> delegate(List<SubtaskSpec> specs, AtomicBoolean cancel,
                                          SubtaskRunCoordinator.ProgressSink sink) {
+        return delegateWithPolicy(specs, cancel,
+                com.capsule.agentkey.service.AgentPolicy.Permission.AUTO, sink);
+    }
+
+    private List<SubtaskResult> delegateWithPolicy(List<SubtaskSpec> specs, AtomicBoolean cancel,
+                                                    com.capsule.agentkey.service.AgentPolicy.Permission permission) {
+        return delegateWithPolicy(specs, cancel, permission, null);
+    }
+
+    private List<SubtaskResult> delegateWithPolicy(List<SubtaskSpec> specs, AtomicBoolean cancel,
+                                                    com.capsule.agentkey.service.AgentPolicy.Permission permission,
+                                                    SubtaskRunCoordinator.ProgressSink sink) {
         return coordinator.delegate("key", new com.capsule.agentkey.service.AgentPolicy(
-                        "model", com.capsule.agentkey.service.AgentPolicy.Reasoning.STANDARD,
-                        com.capsule.agentkey.service.AgentPolicy.Permission.AUTO),
-                1L, 2L, 3L, 4L, null, "del-1", specs, List.of(), 0, cancel,
-                new ReActAgentService.StreamCallback() {
-                    @Override public void onThinking(String thought) {}
-                    @Override public void onToolCall(String toolName, String arguments) {}
-                    @Override public void onToolResult(String toolName,
-                                                       com.capsule.agentkey.tool.ToolResult result) {}
-                    @Override public void onChunk(String chunk) {}
-                    @Override public void onComplete() {}
-                    @Override public void onError(Throwable t) {}
-                }, null, sink);
+                        "model", com.capsule.agentkey.service.AgentPolicy.Reasoning.STANDARD, permission),
+                1L, 2L, 3L, 4L, null, "del-1", specs, List.of(), 0, cancel, NOOP, null, sink);
     }
 
     @Test
@@ -329,5 +349,139 @@ class SubtaskRunCoordinatorTest {
 
         assertEquals(2, results.size());
         assertEquals(List.of(1, 2), progresses, "每个子任务终结后都要推进委派断点");
+    }
+
+    @Test
+    void EXPLORE角色派生子policy为只读() {
+        com.capsule.agentkey.service.AgentPolicy[] captured =
+                new com.capsule.agentkey.service.AgentPolicy[1];
+        build(request -> {
+            captured[0] = request.policy();
+            executed.add(request.spec().id());
+            RunContext context = RunContext.create(request.childRunId(), request.userId(),
+                    request.projectId(), request.sessionId(), null,
+                    new AtomicBoolean(false), List.of(), null);
+            return new SubtaskRunCoordinator.Execution(context, "调查摘要", null);
+        }, 4);
+
+        List<SubtaskResult> results = delegate(List.of(exploreSpec("s1")), new AtomicBoolean(false));
+
+        assertEquals(SubtaskResult.SUCCEEDED, results.get(0).status());
+        assertEquals(com.capsule.agentkey.service.AgentPolicy.Permission.READ_ONLY,
+                captured[0].permission());
+    }
+
+    @Test
+    void IMPLEMENT在只读父任务下被拒绝且不启动子Run() {
+        build(recordingRunner(), 4);
+
+        List<SubtaskResult> results = delegateWithPolicy(
+                List.of(spec("s1"), spec("s2")), new AtomicBoolean(false),
+                com.capsule.agentkey.service.AgentPolicy.Permission.READ_ONLY);
+
+        assertTrue(executed.isEmpty(), "提权子任务不得启动子 Run");
+        assertEquals(1, results.size());
+        assertEquals("SUBTASK_PERMISSION_ESCALATION", results.get(0).reason());
+    }
+
+    @Test
+    void IMPLEMENT在可写父任务下继承父权限不缩权() {
+        com.capsule.agentkey.service.AgentPolicy[] captured =
+                new com.capsule.agentkey.service.AgentPolicy[1];
+        build(request -> {
+            captured[0] = request.policy();
+            executed.add(request.spec().id());
+            RunContext context = RunContext.create(request.childRunId(), request.userId(),
+                    request.projectId(), request.sessionId(), null,
+                    new AtomicBoolean(false), List.of(), null);
+            return new SubtaskRunCoordinator.Execution(context, "ok", null);
+        }, 4);
+
+        delegate(List.of(spec("s1")), new AtomicBoolean(false));
+
+        assertEquals(com.capsule.agentkey.service.AgentPolicy.Permission.AUTO,
+                captured[0].permission());
+    }
+
+    @Test
+    void OPTIONAL子任务失败后继续执行后续子任务() {
+        when(evidenceService.checkCompleted(any(), anyList()))
+                .thenReturn(List.of(new PlanEvidenceService.Issue("s1",
+                        PlanEvidenceService.ISSUE_MISSING, "缺少工件")))
+                .thenReturn(List.of());
+        build(recordingRunner(), 4);
+
+        SubtaskSpec optional = new SubtaskSpec("s1", "目标-s1", SubtaskSpec.Role.IMPLEMENT, null,
+                SubtaskSpec.FailurePolicy.OPTIONAL,
+                new PlanStep.Acceptance(
+                        List.of(new PlanStep.Artifact("s1.txt", List.of("ok"))), false));
+
+        List<SubtaskResult> results = delegate(List.of(optional, spec("s2")),
+                new AtomicBoolean(false));
+
+        assertEquals(List.of("s1", "s2"), executed, "OPTIONAL 失败不应阻断后续子任务");
+        assertEquals(2, results.size());
+        assertFalse(results.get(0).accepted());
+        assertTrue(results.get(1).accepted());
+    }
+
+    @Test
+    void report验收要求非空摘要空摘要失败() {
+        build(request -> {
+            executed.add(request.spec().id());
+            RunContext context = RunContext.create(request.childRunId(), request.userId(),
+                    request.projectId(), request.sessionId(), null,
+                    new AtomicBoolean(false), List.of(), null);
+            return new SubtaskRunCoordinator.Execution(context, "", null);
+        }, 4);
+
+        List<SubtaskResult> results = delegate(List.of(exploreSpec("s1")), new AtomicBoolean(false));
+
+        assertEquals(1, results.size());
+        assertEquals(SubtaskResult.FAILED, results.get(0).status());
+        assertEquals("SUBTASK_REPORT_EMPTY", results.get(0).reason());
+    }
+
+    @Test
+    void report验收非空摘要通过且不要求工件或验证() {
+        build(recordingRunner(), 4);
+
+        List<SubtaskResult> results = delegate(List.of(exploreSpec("s1")), new AtomicBoolean(false));
+
+        assertEquals(1, results.size());
+        assertEquals(SubtaskResult.SUCCEEDED, results.get(0).status());
+        assertEquals("ACCEPTED", results.get(0).reason());
+    }
+
+    @Test
+    void 子任务状态更新带角色目标与起止时间() {
+        build(recordingRunner(), 4);
+        List<SubtaskUpdate> updates = new ArrayList<>();
+        ReActAgentService.StreamCallback collecting = new ReActAgentService.StreamCallback() {
+            @Override public void onThinking(String thought) {}
+            @Override public void onToolCall(String toolName, String arguments) {}
+            @Override public void onToolResult(String toolName,
+                                               com.capsule.agentkey.tool.ToolResult result) {}
+            @Override public void onChunk(String chunk) {}
+            @Override public void onComplete() {}
+            @Override public void onError(Throwable t) {}
+            @Override public void onSubtask(SubtaskUpdate update) { updates.add(update); }
+        };
+
+        coordinator.delegate("key", new com.capsule.agentkey.service.AgentPolicy(
+                        "model", com.capsule.agentkey.service.AgentPolicy.Reasoning.STANDARD,
+                        com.capsule.agentkey.service.AgentPolicy.Permission.AUTO),
+                1L, 2L, 3L, 4L, null, "del-1", List.of(exploreSpec("s1")), List.of(), 0,
+                new AtomicBoolean(false), collecting, null, null);
+
+        assertEquals(2, updates.size());
+        SubtaskUpdate running = updates.get(0);
+        assertEquals("RUNNING", running.status());
+        assertEquals("EXPLORE", running.role());
+        assertEquals("调查-s1", running.objective());
+        assertTrue(running.startedAt() > 0);
+        SubtaskUpdate succeeded = updates.get(1);
+        assertEquals("SUCCEEDED", succeeded.status());
+        assertTrue(succeeded.finishedAt() >= succeeded.startedAt());
     }
 }

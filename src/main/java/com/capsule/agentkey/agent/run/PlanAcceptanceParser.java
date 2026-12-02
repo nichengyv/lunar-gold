@@ -53,11 +53,12 @@ public final class PlanAcceptanceParser {
         }
 
         boolean requireVerify = node.path("requireVerify").asBoolean(false);
-        if (artifacts.isEmpty() && !requireVerify) {
+        boolean report = node.path("report").asBoolean(false);
+        if (artifacts.isEmpty() && !requireVerify && !report) {
             throw new IllegalArgumentException(prefix
-                    + " acceptance 至少要有一个 artifacts 断言或 requireVerify=true");
+                    + " acceptance 至少要有一个 artifacts 断言、requireVerify=true 或 report=true");
         }
-        return new PlanStep.Acceptance(artifacts, requireVerify);
+        return new PlanStep.Acceptance(artifacts, requireVerify, report);
     }
 
     private static PlanStep.Artifact parseArtifact(JsonNode node, String prefix, int index) {
