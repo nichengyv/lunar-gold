@@ -82,6 +82,36 @@ function Get-SpdxLicenseText($id) {
     }
     return Get-Content -LiteralPath $file -Raw
 }
+function Get-SpdxLicenseCandidates([string]$name, [string]$url) {
+    # 上游站点常返回 403/超时，按名称与 URL 推断 SPDX id，用于 jsDelivr 文本回退
+    $ids = New-Object System.Collections.Generic.List[string]
+    if ($name -match '^[A-Za-z0-9.+()\-]+$' -and $name -match '[A-Za-z]') { $ids.Add($name) }
+    $canonical = @{
+        'bsd-3-clause' = 'BSD-3-Clause'; 'bsd-2-clause' = 'BSD-2-Clause'; 'mit' = 'MIT';
+        'apache-2.0' = 'Apache-2.0'; 'mpl-2.0' = 'MPL-2.0'; 'epl-1.0' = 'EPL-1.0';
+        'epl-2.0' = 'EPL-2.0'; 'cddl-1.0' = 'CDDL-1.0'; 'isc' = 'ISC'
+    }
+    if ("$url" -match '(?i)/(bsd-3-clause|bsd-2-clause|mit|apache-2\.0|mpl-2\.0|epl-1\.0|epl-2\.0|cddl-1\.0|isc)(/|$|\.php)') {
+        $mapped = $canonical[$Matches[1].ToLower()]
+        if ($mapped) { $ids.Add($mapped) }
+    }
+    if ($name -match '(?i)mit') { $ids.Add('MIT') }
+    if ($name -match '(?i)bsd') {
+        if ("$name $url" -match '(?i)bsd-2|2-clause') { $ids.Add('BSD-2-Clause') } else { $ids.Add('BSD-3-Clause') }
+    }
+    if ($name -match '(?i)apache') { $ids.Add('Apache-2.0') }
+    if ($name -match '(?i)eclipse') {
+        if ($name -match '1\.0') { $ids.Add('EPL-1.0') } else { $ids.Add('EPL-2.0') }
+    }
+    if ($name -match '(?i)mozilla') { $ids.Add('MPL-2.0') }
+    if ($name -match '(?i)cddl') { $ids.Add('CDDL-1.0') }
+    if ($name -match '(?i)lgpl-2\.1') { $ids.Add('LGPL-2.1-or-later') }
+    if ($name -match '(?i)lgpl-3') { $ids.Add('LGPL-3.0-or-later') }
+    if ($name -match '(?i)gpl-2') { $ids.Add('GPL-2.0-only') }
+    if ($name -match '(?i)gpl-3') { $ids.Add('GPL-3.0-only') }
+    if ($name -match '(?i)\bisc\b') { $ids.Add('ISC') }
+    return @($ids | Select-Object -Unique)
+}
 function Invoke-NpmLicenses($directory, $reportPath, $filesDir) {
     Write-Step "提取 npm 许可：$(Split-Path $directory -Leaf)"
     New-Item -ItemType Directory -Force -Path $filesDir | Out-Null
@@ -169,7 +199,25 @@ foreach ($dependency in $javaLicenseDoc.licenseSummary.dependencies.dependency) 
         if (-not $license.url) { throw "Java 组件许可证缺少 URL：$component / $($license.name)" }
         $retried++
         $target = Join-Path $javaLicenseDir ('{0:D3} - {1}.txt' -f $retried, (Get-SafeFileName $license.name))
-        Invoke-Download $license.url $target "Java 组件许可证无法下载：$component / $($license.name)"
+        try {
+            Invoke-Download $license.url $target "Java 组件许可证无法下载：$component / $($license.name)"
+        } catch {
+            # 上游许可证站点（gnu.org / opensource.org）在受限网络下常 403 或超时，回退 SPDX 镜像
+            $resolved = $false
+            foreach ($id in (Get-SpdxLicenseCandidates "$($license.name)" "$($license.url)")) {
+                try {
+                    $text = Get-SpdxLicenseText $id
+                    [System.IO.File]::WriteAllText($target, $text, (New-Object System.Text.UTF8Encoding($false)))
+                    Assert-File $target "SPDX 许可文本为空：$id"
+                    Write-Step "许可证站点不可达，已回退 SPDX 镜像：$id"
+                    $resolved = $true
+                    break
+                } catch {
+                    Write-Step "SPDX 镜像不可用：$id"
+                }
+            }
+            if (-not $resolved) { throw }
+        }
     }
 }
 if ($retried -gt 0) { Write-Step "补全 Java 许可文本：$retried 项" }
