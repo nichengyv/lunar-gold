@@ -40,6 +40,9 @@
     --lh-base: 1.6;
     --lh-tight: 1.35;
 
+    /* 会话内容字号：只由「字体大小」设置驱动（theme.setFont），仅消息正文引用 */
+    --chat-font-size: 14px;
+
     /* ---- 图标尺寸 ---- */
     --icon-sm: 14px;
     --icon-md: 18px;

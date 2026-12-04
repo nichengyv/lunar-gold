@@ -141,7 +141,9 @@ public class RuntimeEvalRunner {
                         new com.capsule.agentkey.config.AgentDiagnosticsProperties(),
                         List.of(new com.capsule.agentkey.diagnostics.JavacDiagnosticsProvider()));
         ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class), projectService,
-                fileService, mock(McpToolBridge.class), ruleRepo, approvals, new ScopeConstraintService(),
+                fileService, mock(McpToolBridge.class), ruleRepo,
+                mock(com.capsule.agentkey.service.AgentRulesFileService.class), approvals,
+                new ScopeConstraintService(),
                 new SessionPermissionTracker(), new PromptCatalog(new MockEnvironment()), diagnostics,
                 new com.capsule.agentkey.verify.VerifyService(
                         new com.capsule.agentkey.config.AgentVerifyProperties(),

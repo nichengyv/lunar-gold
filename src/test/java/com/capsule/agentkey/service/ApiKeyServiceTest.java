@@ -103,4 +103,47 @@ class ApiKeyServiceTest {
 
         assertEquals("https://api.openai.com/v1", service.chatBaseUrl(1L, "OPENAI"));
     }
+
+    @Test
+    void 模型列表缓存命中时不再重复拉取远端() throws Exception {
+        ApiKeyService spyService = spy(service);
+        doReturn(List.of("deepseek-chat", "deepseek-reasoner"))
+                .when(spyService).listRemoteModels(1L, "DEEPSEEK");
+
+        assertEquals(List.of("deepseek-chat", "deepseek-reasoner"),
+                spyService.listRemoteModelsCached(1L, "DEEPSEEK"));
+        assertEquals(List.of("deepseek-chat", "deepseek-reasoner"),
+                spyService.listRemoteModelsCached(1L, "DEEPSEEK"));
+        // provider 大小写归一化后命中同一份缓存
+        assertEquals(List.of("deepseek-chat", "deepseek-reasoner"),
+                spyService.listRemoteModelsCached(1L, "deepseek"));
+
+        verify(spyService, times(1)).listRemoteModels(1L, "DEEPSEEK");
+    }
+
+    @Test
+    void 拉取失败缓存空列表避免TTL内反复超时() throws Exception {
+        ApiKeyService spyService = spy(service);
+        doThrow(new RuntimeException("connect timed out"))
+                .when(spyService).listRemoteModels(1L, "DEEPSEEK");
+
+        assertTrue(spyService.listRemoteModelsCached(1L, "DEEPSEEK").isEmpty());
+        assertTrue(spyService.listRemoteModelsCached(1L, "DEEPSEEK").isEmpty());
+
+        verify(spyService, times(1)).listRemoteModels(1L, "DEEPSEEK");
+    }
+
+    @Test
+    void 保存Key后缓存失效重新拉取远端() throws Exception {
+        ApiKeyService spyService = spy(service);
+        doReturn(List.of("m1")).when(spyService).listRemoteModels(1L, "DEEPSEEK");
+        when(aesUtil.encrypt("sk-new")).thenReturn("enc");
+        when(repo.findByUserIdAndProvider(1L, "DEEPSEEK")).thenReturn(Optional.empty());
+
+        spyService.listRemoteModelsCached(1L, "DEEPSEEK");
+        spyService.saveApiKey(1L, "DEEPSEEK", "sk-new", "默认Key", null);
+
+        spyService.listRemoteModelsCached(1L, "DEEPSEEK");
+        verify(spyService, times(2)).listRemoteModels(1L, "DEEPSEEK");
+    }
 }

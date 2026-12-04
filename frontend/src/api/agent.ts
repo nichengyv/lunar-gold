@@ -241,3 +241,59 @@ export function toggleRule(id: number, enabled: boolean): Promise<AgentRule> {
 export function deleteRule(id: number): Promise<void> {
   return http.delete<never, ApiResponse<void>>(`/api/agent/rules/${id}`).then(unwrap);
 }
+
+// ========== Agent 指令文件化（docs/agent-rules-files.md） ==========
+
+/** 一份规则文件（全局或项目）：name 用于列表展示，path 供复制与「打开」按钮 */
+export interface RuleFile {
+  name: string;
+  /** 文件绝对路径，供展示、复制与「打开」按钮 */
+  path: string;
+  content: string;
+  chars: number;
+}
+
+/** 列出 rules/ 下全部 md 文件；首次使用后端自动创建 global.md 模板 */
+export function getGlobalRuleFiles(): Promise<RuleFile[]> {
+  return http.get<never, ApiResponse<RuleFile[]>>('/api/agent/rules/global-files').then(unwrap);
+}
+
+/** 新建或保存单份全局规则文件：后端临时文件 + 原子改名，下一轮对话注入生效 */
+export function saveGlobalRuleFile(name: string, content: string): Promise<RuleFile> {
+  return http
+    .put<never, ApiResponse<RuleFile>>('/api/agent/rules/global-files', { name, content })
+    .then(unwrap);
+}
+
+/** 删除单份全局规则文件；删光后全局规则不再注入 */
+export function deleteGlobalRuleFile(name: string): Promise<void> {
+  return http
+    .delete<never, ApiResponse<void>>('/api/agent/rules/global-files', { params: { name } })
+    .then(unwrap);
+}
+
+/** 项目规则状态：files 为工作区里全部可识别的规则文件（Cursor / AGENTS / Copilot / 自有目录），name 为相对路径 */
+export interface ProjectRulesState {
+  workspacePath: string;
+  files: RuleFile[];
+}
+
+export function getProjectRuleFiles(projectId: number): Promise<ProjectRulesState> {
+  return http
+    .get<never, ApiResponse<ProjectRulesState>>('/api/agent/rules/project-files', { params: { projectId } })
+    .then(unwrap);
+}
+
+/** 新建或保存单份项目规则文件（path 为工作区相对路径） */
+export function saveProjectRuleFile(projectId: number, path: string, content: string): Promise<RuleFile> {
+  return http
+    .put<never, ApiResponse<RuleFile>>('/api/agent/rules/project-files', { projectId, path, content })
+    .then(unwrap);
+}
+
+/** 删除单份项目规则文件 */
+export function deleteProjectRuleFile(projectId: number, path: string): Promise<void> {
+  return http
+    .delete<never, ApiResponse<void>>('/api/agent/rules/project-files', { params: { projectId, path } })
+    .then(unwrap);
+}

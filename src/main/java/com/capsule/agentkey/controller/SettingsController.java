@@ -20,6 +20,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
 
 /**
  * 设置中心接口（前端 SettingsView.vue 契约后端实现）。
@@ -50,7 +52,7 @@ public class SettingsController {
     // ========== 默认对话参数 ==========
 
     @GetMapping("/defaults")
-    public ResponseEntity<Map<String, String>> getDefaults() {
+    public ApiResponse<Map<String, String>> getDefaults() {
         Long userId = CurrentUser.requireId();
         UserSetting s = settingRepo.findByUserId(userId).orElseGet(UserSetting::new);
         Map<String, String> resp = new LinkedHashMap<>();
@@ -58,12 +60,12 @@ public class SettingsController {
         resp.put("provider", s.getDefaultProvider());
         resp.put("reasoningEffort", s.getDefaultReasoningEffort());
         resp.put("permission", s.getDefaultPermission());
-        return ResponseEntity.ok(resp);
+        return ApiResponse.success(resp);
     }
 
     @PutMapping("/defaults")
     @Transactional
-    public ResponseEntity<Map<String, String>> updateDefaults(@RequestBody Map<String, String> body) {
+    public ApiResponse<Map<String, String>> updateDefaults(@RequestBody Map<String, String> body) {
         Long userId = CurrentUser.requireId();
         UserSetting s = settingRepo.findByUserId(userId).orElseGet(() -> {
             UserSetting created = new UserSetting();
@@ -93,7 +95,7 @@ public class SettingsController {
         resp.put("provider", s.getDefaultProvider());
         resp.put("reasoningEffort", s.getDefaultReasoningEffort());
         resp.put("permission", s.getDefaultPermission());
-        return ResponseEntity.ok(resp);
+        return ApiResponse.success(resp);
     }
 
     /** 推理强度是闭环枚举，非法值直接拒绝，不静默改成自动 */
@@ -134,13 +136,16 @@ public class SettingsController {
      *
      * <p>规则：
      * <ul>
-     *   <li>有 Key 的 provider → 优先尝试远端拉 /models 实时列表；拉不到时只返回空（不硬编码兜底）</li>
+     *   <li>有 Key 的 provider → 走 ApiKeyService 的 60s 缓存拉远端 /models 实时列表；
+     *       拉不到时该 provider 返回空（不硬编码兜底）</li>
+     *   <li>各 provider 用虚拟线程并行拉取，互相不阻塞——一个慢/不可达的 provider
+     *       不再串行拖累整个列表（修复前最坏 5s 连接 + 10s 读超时 × provider 数）</li>
      *   <li>Ollama 本地 → 不需要 Key 也算 available（但也不硬编码具体模型名，由用户自己配）</li>
      *   <li>没有任何 Key → 返回空数组，前端据此提示"请先添加 API Key"</li>
      * </ul>
      */
     @GetMapping("/models")
-    public ResponseEntity<List<Map<String, Object>>> listModels() {
+    public ApiResponse<List<Map<String, Object>>> listModels() {
         Long userId = CurrentUser.requireId();
         List<UserApiKey> myKeys = apiKeyService.listByUserId(userId);
         Set<String> configuredProviders = new HashSet<>();
@@ -150,23 +155,29 @@ public class SettingsController {
             }
         }
 
-        List<Map<String, Object>> models = new ArrayList<>();
-        for (String provider : configuredProviders) {
-            // Tavily 是搜索服务，不是对话 provider，混进模型列表只会产生无意义告警
-            if ("TAVILY".equals(provider)) {
-                continue;
+        // Tavily 是搜索服务，不是对话 provider，混进模型列表只会产生无意义告警
+        List<String> chatProviders = configuredProviders.stream()
+                .filter(p -> !"TAVILY".equals(p))
+                .toList();
+        Map<String, List<String>> modelsByProvider = new ConcurrentHashMap<>();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (String provider : chatProviders) {
+                executor.submit(() -> {
+                    modelsByProvider.put(provider, apiKeyService.listRemoteModelsCached(userId, provider));
+                    return null;
+                });
             }
-            try {
-                List<String> liveModels = apiKeyService.listRemoteModels(userId, provider);
-                for (String id : liveModels) {
-                    addModel(models, id, id, provider, true);
-                }
-            } catch (Exception e) {
-                log.warn("拉取 provider={} 的模型列表失败 [userId={}]: {}", provider, userId, e.getMessage());
+        } // close() 等待全部拉取完成；任务内异常已被 listRemoteModelsCached 吞掉，不会中断其它 provider
+
+        // 按 provider 集合的稳定顺序回填，保证列表顺序确定
+        List<Map<String, Object>> models = new ArrayList<>();
+        for (String provider : chatProviders) {
+            for (String id : modelsByProvider.getOrDefault(provider, List.of())) {
+                addModel(models, id, id, provider, true);
             }
         }
         // Ollama 本地是特例：不需要 Key，也不硬编码模型名，只提示前端可配置
-        return ResponseEntity.ok(models);
+        return ApiResponse.success(models);
     }
 
     /**
@@ -174,7 +185,7 @@ public class SettingsController {
      * 只暴露公开地址，不含任何密钥。
      */
     @GetMapping("/providers")
-    public ResponseEntity<List<Map<String, Object>>> listProviders() {
+    public ApiResponse<List<Map<String, Object>>> listProviders() {
         List<Map<String, Object>> list = new ArrayList<>();
         for (ProviderCatalog.Endpoint endpoint : providerCatalog.builtins()) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -184,7 +195,7 @@ public class SettingsController {
             item.put("chatCompatible", endpoint.chatCompatible());
             list.add(item);
         }
-        return ResponseEntity.ok(list);
+        return ApiResponse.success(list);
     }
 
     /**

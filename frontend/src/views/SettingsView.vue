@@ -95,7 +95,7 @@
         <template v-else-if="activeTab === 'models'">
           <div class="section keys-section">
             <h2 class="section-title">模型服务</h2>
-            <p class="section-desc">配置 DeepSeek、SiliconFlow、Tavily 等提供商的 API Key，保存后新对话即可使用对应模型</p>
+            <p class="section-desc">配置 API Key，保存后新对话即可使用对应模型</p>
             <KeysView />
           </div>
         </template>
@@ -103,15 +103,7 @@
         <!-- ============ tab: Agent 指令 ============ -->
         <template v-else-if="activeTab === 'rules'">
           <div class="section">
-            <h2 class="section-title">Agent 指令库</h2>
-            <p class="section-desc">
-              设置 Agent 的长期行为规则。三层 scope 拼进 system prompt，后者权重更高可覆盖前者：
-              <span class="scope-chip global">全局</span>
-              <span class="scope-arrow">→</span>
-              <span class="scope-chip project">项目</span>
-              <span class="scope-arrow">→</span>
-              <span class="scope-chip session">会话</span>
-            </p>
+            <h2 class="section-title">Agent 指令</h2>
             <div class="card">
               <RulesPanel />
             </div>
@@ -180,12 +172,20 @@
 
             <div class="card">
               <h3><Icon name="type" :size="15" /> 字体大小</h3>
-              <el-radio-group v-model="theme.fontSize" @change="theme.setFont(theme.fontSize)">
-                <el-radio value="small">小</el-radio>
-                <el-radio value="medium">中</el-radio>
-                <el-radio value="large">大</el-radio>
-              </el-radio-group>
-              <p class="hint">字体大小影响全局：导航、消息、输入框、设置页等所有文本区域</p>
+              <div class="font-size-row">
+                <el-slider
+                  v-model="theme.fontSize"
+                  class="font-size-slider"
+                  :min="12"
+                  :max="18"
+                  :step="1"
+                  :show-tooltip="false"
+                  aria-label="字体大小"
+                  @input="theme.setFont(theme.fontSize)"
+                />
+                <span class="font-size-value">{{ theme.fontSize }}px</span>
+              </div>
+              <p class="hint">仅作用于会话内容（用户提问与模型回答），界面其余部分不受影响；范围 12–18px，默认 14px</p>
             </div>
 
             <div class="card">
@@ -749,20 +749,6 @@ kbd {
   margin: 0 1px;
 }
 
-/* scope 徽章 */
-.scope-chip {
-  display: inline-block;
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  font-weight: 500;
-  margin: 0 2px;
-}
-.scope-chip.global { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); }
-.scope-chip.project { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
-.scope-chip.session { background: color-mix(in srgb, var(--warning) 12%, transparent); color: var(--warning); }
-.scope-arrow { color: var(--text-tertiary); margin: 0 2px; font-size: 12px; }
-
 .option-sub {
   color: var(--text-tertiary);
   margin-left: 8px;
@@ -828,6 +814,25 @@ kbd {
 .theme-options {
   display: flex;
   gap: 12px;
+}
+
+/* 字号滑块：拖动即时生效，右侧显示当前 px 值 */
+.font-size-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.font-size-slider {
+  flex: 1;
+  max-width: 320px;
+}
+
+.font-size-value {
+  min-width: 44px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .theme-preview {

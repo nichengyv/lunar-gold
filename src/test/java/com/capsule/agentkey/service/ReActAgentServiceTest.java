@@ -105,10 +105,10 @@ class ReActAgentServiceTest {
 
     // —— 任务规格预置契约：requestJson → RunContext ——
 
-    /** 14 个构造参数都只做保存，测试里传 null 即可（与评测的手动装配等价） */
+    /** 15 个构造参数都只做保存，测试里传 null 即可（与评测的手动装配等价） */
     private ReActAgentService bareAgent(AgentRunService runs) {
         ReActAgentService service = new ReActAgentService(null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "agentRunService", runs);
         return service;
     }
@@ -172,9 +172,11 @@ class ReActAgentServiceTest {
                 com.capsule.agentkey.agent.subtask.SubtaskSpec.FailurePolicy.OPTIONAL,
                 new PlanStep.Acceptance(List.of(), false, true));
         String prompt = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                service, "buildSubtaskPrompt", spec);
+                service, "buildSubtaskPrompt", spec, 1);
         assertTrue(prompt.contains("用户在登录页点击提交后无响应"));
         assertTrue(prompt.contains("【父任务提供的上下文"));
+        // G3-01：只读角色必须带 FACTS 契约
+        assertTrue(prompt.contains("FACTS:"));
     }
 
     @Test
@@ -185,7 +187,7 @@ class ReActAgentServiceTest {
                 com.capsule.agentkey.agent.subtask.SubtaskSpec.FailurePolicy.REQUIRED,
                 new PlanStep.Acceptance(List.of(), false, true));
         String prompt = org.springframework.test.util.ReflectionTestUtils.invokeMethod(
-                service, "buildSubtaskPrompt", spec);
+                service, "buildSubtaskPrompt", spec, 1);
         assertFalse(prompt.contains("父任务提供的上下文"));
     }
 }

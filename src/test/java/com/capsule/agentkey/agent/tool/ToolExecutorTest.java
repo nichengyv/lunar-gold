@@ -1,12 +1,15 @@
 package com.capsule.agentkey.agent.tool;
 
 import com.capsule.agentkey.service.AgentPolicy;
+import com.capsule.agentkey.agent.run.RunContext;
 import com.capsule.agentkey.service.SessionPermissionTracker;
 import com.capsule.agentkey.service.ToolApprovalRegistry;
 import com.capsule.agentkey.tool.ToolRegistry;
 import com.capsule.agentkey.tool.ToolResult;
+import com.capsule.agentkey.tool.WorkspaceContext;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -47,6 +50,11 @@ class ToolExecutorTest {
     @BeforeEach
     void setUp() {
         executor = new ToolExecutor(registry, approvals, gate, permissionTracker, 3);
+    }
+
+    @AfterEach
+    void clearContext() {
+        WorkspaceContext.clear();
     }
 
     @Test
@@ -153,6 +161,50 @@ class ToolExecutorTest {
 
         when(registry.hasFallback("read_file")).thenReturn(true);
         assertFalse(executor.isParallelizable(call("read_file", "{}")));
+    }
+
+    @Test
+    void 子Run串行工具权限不被会话覆盖提权() {
+        permissionTracker.put(1L, AgentPolicy.Permission.AUTO);
+        RunContext child = RunContext.create(99L, 1L, 2L, 1L, null,
+                new AtomicBoolean(false), List.of(), null);
+        child.setPermissionCeiling(AgentPolicy.Permission.READ_ONLY);
+        WorkspaceContext.set(child);
+        when(gate.assess("write_file", "{}", AgentPolicy.Permission.READ_ONLY, 1L))
+                .thenReturn(ApprovalGate.Risk.none());
+        when(gate.dispatch("write_file", "{}", AgentPolicy.Permission.READ_ONLY))
+                .thenReturn(ToolResult.fail("只读"));
+
+        ToolExecutor.Outcome outcome = executor.execute("write_file", "{}", 1L, 1L,
+                AgentPolicy.Permission.READ_ONLY, new AtomicBoolean(false), ui);
+
+        assertFalse(outcome.result().isSuccess());
+        verify(gate).dispatch("write_file", "{}", AgentPolicy.Permission.READ_ONLY);
+        verify(gate, never()).dispatch(anyString(), anyString(), eq(AgentPolicy.Permission.AUTO));
+    }
+
+    @Test
+    void 子Run只读并行工具批也不被会话覆盖提权() {
+        permissionTracker.put(1L, AgentPolicy.Permission.AUTO);
+        RunContext child = RunContext.create(99L, 1L, 2L, 1L, null,
+                new AtomicBoolean(false), List.of(), null);
+        child.setPermissionCeiling(AgentPolicy.Permission.READ_ONLY);
+        WorkspaceContext.set(child);
+        when(registry.isReadOnly("read_file")).thenReturn(true);
+        when(gate.dispatch(eq("read_file"), anyString(), eq(AgentPolicy.Permission.READ_ONLY)))
+                .thenReturn(ToolResult.ok("ok"));
+        AgentPolicy policy = new AgentPolicy("test", AgentPolicy.Reasoning.STANDARD,
+                AgentPolicy.Permission.READ_ONLY);
+
+        Map<Integer, ToolResult> results = executor.executeReadOnlyBatch(List.of(
+                call("read_file", "{\"path\":\"a.txt\"}"),
+                call("read_file", "{\"path\":\"b.txt\"}")), 0, 1L, policy,
+                new AtomicBoolean(false));
+
+        assertEquals(2, results.size());
+        verify(gate, times(2)).dispatch(eq("read_file"), anyString(),
+                eq(AgentPolicy.Permission.READ_ONLY));
+        verify(gate, never()).dispatch(anyString(), anyString(), eq(AgentPolicy.Permission.AUTO));
     }
 
     private ToolApprovalRegistry.Pending pending(String tool) {

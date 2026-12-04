@@ -37,7 +37,8 @@ public record SubtaskSpec(
         Role role,
         String contextBrief,
         FailurePolicy failurePolicy,
-        PlanStep.Acceptance acceptance) {
+        PlanStep.Acceptance acceptance,
+        Integer maxRounds) {
 
     public static final String TOOL_NAME = "delegate_subtasks";
     /** 第一版单次委派硬上限；配置只能收紧不能突破 */
@@ -46,6 +47,8 @@ public record SubtaskSpec(
     public static final int MAX_OBJECTIVE_LENGTH = 200;
     /** 上下文摘要长度上限：父 Agent 精选事实，不拷贝整段对话 */
     public static final int MAX_CONTEXT_BRIEF_LENGTH = 4000;
+    /** per-subtask 显式指定的轮次上限的最大放大倍数：防止父 Agent 把上限开到失控 */
+    public static final int MAX_ROUNDS_OVERRIDE_MULTIPLIER = 2;
     private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9_-]+");
 
     /** 首批子任务角色。Explore/Review 只读；Implement 继承父权限且不能提权。 */
@@ -91,11 +94,19 @@ public record SubtaskSpec(
         role = role == null ? Role.EXPLORE : role;
         failurePolicy = failurePolicy == null ? FailurePolicy.REQUIRED : failurePolicy;
         contextBrief = (contextBrief == null || contextBrief.isBlank()) ? null : contextBrief.trim();
+        // maxRounds 为 null 或 <=0 表示沿用角色默认上限；正值在 Coordinator 侧再夹到安全顶
+        maxRounds = (maxRounds != null && maxRounds > 0) ? maxRounds : null;
     }
 
-    /** 向后兼容构造：未声明角色/失败策略时默认只读调查 + REQUIRED。 */
+    /** 向后兼容构造：未声明角色/失败策略/轮次上限时默认只读调查 + REQUIRED + 角色默认上限。 */
     public SubtaskSpec(String id, String objective, PlanStep.Acceptance acceptance) {
-        this(id, objective, Role.EXPLORE, null, FailurePolicy.REQUIRED, acceptance);
+        this(id, objective, Role.EXPLORE, null, FailurePolicy.REQUIRED, acceptance, null);
+    }
+
+    /** 向后兼容构造：显式角色与上下文摘要，但未指定轮次上限（沿用角色默认上限）。 */
+    public SubtaskSpec(String id, String objective, Role role, String contextBrief,
+                       FailurePolicy failurePolicy, PlanStep.Acceptance acceptance) {
+        this(id, objective, role, contextBrief, failurePolicy, acceptance, null);
     }
 
     /**
@@ -152,6 +163,18 @@ public record SubtaskSpec(
 
             FailurePolicy failurePolicy = FailurePolicy.resolve(node.path("failurePolicy").asText(null));
 
+            // G2-01：per-subtask 可覆盖轮次上限；缺省或非正数表示沿用角色默认上限。
+            // 安全夹取在 Coordinator 侧（不超过角色默认 * MAX_ROUNDS_OVERRIDE_MULTIPLIER），
+            // 解析阶段只做基本的非空/正数校验，避免在这里耦合配置值。
+            Integer maxRounds = null;
+            JsonNode roundsNode = node.get("maxRounds");
+            if (roundsNode != null && !roundsNode.isNull()) {
+                if (!roundsNode.isNumber() || roundsNode.asInt() <= 0) {
+                    throw new IllegalArgumentException(prefix + "的 maxRounds 必须是正整数");
+                }
+                maxRounds = roundsNode.asInt();
+            }
+
             PlanStep.Acceptance acceptance = PlanAcceptanceParser.parse(node.get("acceptance"), prefix);
             if (acceptance == null) {
                 throw new IllegalArgumentException(prefix
@@ -159,7 +182,8 @@ public record SubtaskSpec(
             }
             validateRoleAcceptance(role, acceptance, prefix);
 
-            specs.add(new SubtaskSpec(id, objective, role, contextBrief, failurePolicy, acceptance));
+            specs.add(new SubtaskSpec(id, objective, role, contextBrief, failurePolicy, acceptance,
+                    maxRounds));
         }
         return specs;
     }

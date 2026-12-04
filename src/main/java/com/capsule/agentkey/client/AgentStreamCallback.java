@@ -14,6 +14,12 @@ public interface AgentStreamCallback {
     void onChunk(String chunk);//收到一小块文字，反复触发
 
     /**
+     * 模型返回的推理内容增量（reasoning_content）。
+     * 仅部分模型/网关返回；未返回时不触发，已有回调无需实现。
+     */
+    default void onReasoning(String reasoning) {}
+
+    /**
      * 流式返回中累积完成的工具调用（已把分片拼成完整 JSON）。
      * 用 default 实现，只关心文本的调用方无需实现。
      */

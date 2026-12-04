@@ -76,6 +76,15 @@ public class AgentRule {
     @Column(nullable = false)
     private boolean builtin = false;
 
+    /**
+     * 已迁移标记（docs/agent-rules-files.md）：用户自建的 GLOBAL/PROJECT 规则导出到规则文件
+     * （全局 global.md / 工作区 .lunargold/rules.md）成功后置 true，不再从 DB 注入，
+     * 避免与文件内容双轨重复；导出失败保持 false，DB 注入继续兜底。
+     * SESSION 与 builtin 规则不迁移。
+     */
+    @Column(nullable = false)
+    private boolean migrated = false;
+
     @CreatedDate
     @Column(updatable = false)
     private LocalDateTime createdAt;

@@ -141,6 +141,7 @@ export interface UserQuestionAnswer {
 /** R7c：子智能体状态（SSE subtask 事件）；父 Run 只转发这一种轻量状态 */
 export type SubtaskStatus =
   | 'RUNNING'
+  | 'RETRYING'
   | 'SUCCEEDED'
   | 'FAILED'
   | 'CANCELLED'
@@ -174,6 +175,8 @@ export interface SubtaskUpdate {
   objective?: string;
   startedAt?: number;
   finishedAt?: number;
+  /** 关联的计划步骤 id；用于把子任务挂到计划骨架的对应步骤下 */
+  stepId?: string;
   /** SA-02：前端聚合的 child 事件游标与计数，用于展开面板增量刷新；后端不下发 */
   eventSeq?: number;
   eventCount?: number;
@@ -218,6 +221,8 @@ export type PlanStepStatus = 'pending' | 'in_progress' | 'completed' | 'aborted'
 export interface PlanStep {
   title: string;
   status: PlanStepStatus;
+  /** R7c：步骤稳定 id；旧后端/旧计划没有 id，工具与子任务将归入「其他步骤」 */
+  id?: string;
 }
 
 /** 本轮 Agent 提交的任务计划快照（SSE plan 事件 / 消息 trace） */

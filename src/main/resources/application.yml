@@ -182,11 +182,29 @@ agent:
       max-fragment-chars: ${AGENT_CONTEXT_RETRIEVAL_MAX_FRAGMENT_CHARS:1500}
       max-total-chars: ${AGENT_CONTEXT_RETRIEVAL_MAX_TOTAL_CHARS:6000}
       min-score: ${AGENT_CONTEXT_RETRIEVAL_MIN_SCORE:6}
-  # 【R7c / P8-03】串行子智能体：默认关闭；开启后只有根 Run 能看到 delegate_subtasks，
-  # 子运行深度固定为 1，单次委派最多 4 个且严格串行
+  # 【R7c / P8-03 / SA-03】子智能体：默认关闭；只有根 Run 能看到 delegate_subtasks，
+  # 子运行深度固定为 1，单次最多 4 个；连续 Explore/Review 只读批最多 2 路并行，
+  # Implement 与前后批次保持串行；read-only-parallelism 只能下调到 1。
   subtasks:
     enabled: ${AGENT_SUBTASKS_ENABLED:false}
+    # G4-01：委派工具暴露模式。always=常驻（G3 行为，默认）；plan-driven=仅当用户 prompt
+    # 或当前计划出现至少两个不同文件路径时暴露，把简单请求上约 1 441 token/次的固定成本摘掉。
+    exposure: ${AGENT_SUBTASKS_EXPOSURE:always}
     max-subtasks: ${AGENT_SUBTASKS_MAX:4}
+    read-only-parallelism: ${AGENT_SUBTASKS_READ_ONLY_PARALLELISM:2}
+    # G2-01：child Run 硬上限（0=沿用推理档位 / 不额外限制）
+    # 按角色区分：EXPLORE/REVIEW 只读任务边界清晰，轮次需求低；IMPLEMENT 需改-编-调迭代，轮次需求高。
+    # 参考 Goose subagent 默认 25-50 轮、SWE-agent 修 bug 平均 50+ 轮，只读取 12（G1 峰值 7 + 余量），
+    # IMPLEMENT 取 25（小型改动的调试循环上限）。
+    child-max-rounds-readonly: ${AGENT_SUBTASKS_CHILD_MAX_ROUNDS_READONLY:12}
+    child-max-rounds-implement: ${AGENT_SUBTASKS_CHILD_MAX_ROUNDS_IMPLEMENT:25}
+    child-max-tokens: ${AGENT_SUBTASKS_CHILD_MAX_TOKENS:40000}
+    # G2-01：父 Run 委派专项配额（0=不额外限制）
+    delegation-max-tokens: ${AGENT_SUBTASKS_DELEGATION_MAX_TOKENS:0}
+    delegation-max-seconds: ${AGENT_SUBTASKS_DELEGATION_MAX_SECONDS:0}
+    # G2-02：只读 child 部分输出后中断的最大重试次数（0..2）；child 空闲超时 0=沿用全局
+    read-only-stall-retry: ${AGENT_SUBTASKS_READ_ONLY_STALL_RETRY:1}
+    child-idle-timeout-seconds: ${AGENT_SUBTASKS_CHILD_IDLE_TIMEOUT_SECONDS:0}
   # 【P5-05】变更文件诊断：默认进程内 javac；provider=lsp 时走外部 language server，
   # 未配置 lsp.command 或启动失败会自动降级，不阻塞工具调用
   diagnostics:

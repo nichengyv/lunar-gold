@@ -8,6 +8,7 @@ import com.capsule.agentkey.agent.context.ContextPipeline;
 import com.capsule.agentkey.agent.context.TaskState;
 import com.capsule.agentkey.agent.context.TaskStateProjector;
 import com.capsule.agentkey.agent.context.WorkspaceInstructionLoader;
+
 import com.capsule.agentkey.entity.AgentRule;
 import com.capsule.agentkey.entity.ChatMessage;
 import com.capsule.agentkey.tool.ToolRegistry;
@@ -43,6 +44,8 @@ public class ReActAgentService {
     private final com.capsule.agentkey.mcp.McpToolBridge mcpToolBridge;
     //第六十五批：AgentRule 三层规则注入 system prompt
     private final com.capsule.agentkey.repository.AgentRuleRepository ruleRepo;
+    // Agent 指令文件化：全局规则文件读取与 DB 规则懒迁移（docs/agent-rules-files.md）
+    private final AgentRulesFileService rulesFileService;
     //第六十八批 A2：危险工具执行前的人工审批
     private final ToolApprovalRegistry toolApprovalRegistry;
     //D1 批次：用户消息里的文件范围约束（scope 声明 → 工具执行前拦截）
@@ -181,6 +184,16 @@ public class ReActAgentService {
     @org.springframework.beans.factory.annotation.Value("${agent.subtasks.enabled:false}")
     private boolean subtasksEnabled = false;
 
+    /**
+     * G4-01：委派工具的暴露模式。
+     *
+     * <p>{@code always}（默认）与 G3 行为逐字一致；{@code plan-driven} 只在用户 prompt
+     * 或当前计划里出现至少两个不同文件路径时才暴露工具与准入提示，把简单请求上的
+     * 约 1 441 token/次固定成本摘掉。判定信号是模型自己产出的计划，不做关键词意图分类。
+     */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.exposure:always}")
+    private String subtaskExposure = "always";
+
     /** 联网搜索产品化：设置页开关 + 用户 Tavily Key；测试未注入时按未就绪处理 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private WebSearchSettingsService webSearchSettingsService;
@@ -188,6 +201,37 @@ public class ReActAgentService {
     /** R7c：单次委派的子任务上限；与深度 1、串行执行共同约束第一版能力 */
     @org.springframework.beans.factory.annotation.Value("${agent.subtasks.max-subtasks:4}")
     private int maxSubtasks = 4;
+
+    /** SA-03：连续只读子任务的并发上限；默认 2，配置只能下调到 1，Implement 始终串行 */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.read-only-parallelism:2}")
+    private int readOnlySubtaskParallelism = 2;
+
+    /** G2-01：child Run 轮次硬上限（按角色区分）；0 表示沿用推理档位 */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.child-max-rounds-readonly:12}")
+    private int childMaxRoundsReadonly = 12;
+
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.child-max-rounds-implement:25}")
+    private int childMaxRoundsImplement = 25;
+
+    /** G2-01：child Run 的累计 token 硬上限；0 表示不额外限制 */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.child-max-tokens:40000}")
+    private long childMaxTokens = 40000;
+
+    /** G2-01：父 Run 的委派专项 token 配额；0 表示不额外限制 */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.delegation-max-tokens:0}")
+    private long delegationMaxTokens = 0;
+
+    /** G2-01：父 Run 的委派专项时长配额（秒）；0 表示不额外限制 */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.delegation-max-seconds:0}")
+    private long delegationMaxSeconds = 0;
+
+    /** G2-02：只读 child 部分输出后中断的最大重试次数；夹在 0..2 */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.read-only-stall-retry:1}")
+    private int readOnlyStallRetry = 1;
+
+    /** G2-02：child Run 的空闲超时（秒）；0 表示沿用全局 model.idle-timeout-seconds */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.child-idle-timeout-seconds:0}")
+    private int childIdleTimeoutSeconds = 0;
 
     /** R7c：合成工具只用于下发定义，执行由主循环拦截 */
     private final com.capsule.agentkey.agent.subtask.DelegateSubtasksTool delegateSubtasksTool =
@@ -357,6 +401,7 @@ public class ReActAgentService {
                              WorkspaceFileService workspaceFileService,
                              com.capsule.agentkey.mcp.McpToolBridge mcpToolBridge,
                              com.capsule.agentkey.repository.AgentRuleRepository ruleRepo,
+                             AgentRulesFileService rulesFileService,
                              ToolApprovalRegistry toolApprovalRegistry,
                              ScopeConstraintService scopeConstraintService,
                              SessionPermissionTracker permissionTracker,
@@ -371,6 +416,7 @@ public class ReActAgentService {
         this.workspaceFileService = workspaceFileService;
         this.mcpToolBridge = mcpToolBridge;
         this.ruleRepo = ruleRepo;
+        this.rulesFileService = rulesFileService;
         this.toolApprovalRegistry = toolApprovalRegistry;
         this.scopeConstraintService = scopeConstraintService;
         this.permissionTracker = permissionTracker;
@@ -422,6 +468,11 @@ public class ReActAgentService {
         return value;
     }
 
+    /** G4-01：只有显式配置 plan-driven 才启用计划驱动暴露；未知取值按 always 处理 */
+    private boolean planDrivenExposure() {
+        return "plan-driven".equalsIgnoreCase(subtaskExposure == null ? "" : subtaskExposure.trim());
+    }
+
     /**
      * R7c：延迟构建子智能体协调器。
      *
@@ -438,12 +489,49 @@ public class ReActAgentService {
                 value = subtaskCoordinator;
                 if (value == null) {
                     value = new com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator(
-                            agentRunService, planEvidenceService, this::runSubtask, maxSubtasks);
+                            agentRunService, planEvidenceService, this::runSubtask, maxSubtasks,
+                            readOnlySubtaskParallelism, childMaxRoundsReadonly, childMaxTokens,
+                            readOnlyStallRetry, childMaxRoundsImplement);
                     subtaskCoordinator = value;
                 }
             }
         }
         return value;
+    }
+
+    /** G2-01：父 Run 的共享预算 + 委派专项配额；两条构造路径都通过它装配 */
+    private com.capsule.agentkey.agent.run.RunBudget delegationBudget() {
+        com.capsule.agentkey.agent.run.RunBudget budget =
+                new com.capsule.agentkey.agent.run.RunBudget(maxTokensPerRun, maxSecondsPerRun);
+        budget.configureDelegation(delegationMaxTokens, delegationMaxSeconds);
+        return budget;
+    }
+
+    /**
+     * G2-01：根 Run 结束时的委派成本结构日志。
+     *
+     * <p>父子用量都来自 provider 上报：父 Run 的 totalTokens 已包含汇总后的 child 用量，
+     * 因此父自身 = 总用量 - 委派切片；childShare / costRatio 用于灰度和调参，不改 SSE 契约。
+     */
+    private void logDelegationCost(Long runId, com.capsule.agentkey.agent.run.RunBudget budget) {
+        try {
+            long childTokens = budget.delegationUsedTokens();
+            long total = agentRunService.findById(runId)
+                    .map(com.capsule.agentkey.entity.AgentRun::getTotalTokens).orElse(0L);
+            long parentOwnTokens = Math.max(0, total - childTokens);
+            double childShare = total > 0 ? round4(childTokens * 1.0 / total) : 0.0;
+            double costRatio = parentOwnTokens > 0 ? round4(total * 1.0 / parentOwnTokens) : 0.0;
+            log.info("委派成本结构: admission={}, parentOwnTokens={}, childTokens={}, "
+                            + "childShare={}, costRatio={}, sharedUsedTokens={}, elapsedMs={}",
+                    budget.delegationAdmission(), parentOwnTokens, childTokens, childShare,
+                    costRatio, budget.usedTokens(), budget.delegationElapsedMillis());
+        } catch (Exception e) {
+            log.debug("委派成本结构日志失败: {}", e.getMessage());
+        }
+    }
+
+    private static double round4(double value) {
+        return Math.round(value * 10000.0) / 10000.0;
     }
 
     /** R3：把 SSE 回调适配成 ToolExecutor 的审批 UI */
@@ -495,6 +583,8 @@ public class ReActAgentService {
         //P5-10-2：一并回传决策来源与批次 id，供前端展示与 Run 审计使用
         default void onApprovalResolved(String approvalId, String decision, String source, String batchId) {}
         void onChunk(String chunk);//大模型普通文字流式分片，逐字返回给前端
+        //部分模型会返回推理内容（reasoning_content），按增量下发；不支持的模型不触发
+        default void onReasoning(String reasoning) {}
         //命中的资料出处，用于回答下方展示「参考了哪些资料」；无命中时不触发
         default void onSources(java.util.List<DocumentService.Source> sources) {}
         /** P5-13：最终 done 之前推送交付状态，断线重放也使用同一载荷。 */
@@ -569,6 +659,7 @@ public class ReActAgentService {
         scopeConstraintService.parseAndApply(userPrompt);
         // 第六十批：每次新 execute() 开始时 reset 会话级工具统计
         toolRegistry.resetSessionStats();
+        com.capsule.agentkey.agent.run.RunBudget runBudget = null;
         try {
             //如果有需要，先检索知识库
             String ragContext = "";
@@ -618,6 +709,22 @@ public class ReActAgentService {
             String promptScenario = resolvePromptScenario(userPrompt, workspacePath);
             log.info("本轮提示词场景: {}", promptScenario);
 
+            // R7c：只有开启了子智能体且具备 Run 持久化能力的根 Run 才能看到委派工具；
+            // 子 Run 通过 executeSubtask 单独构建工具列表，天然只有深度 1
+            com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator coordinator = subtaskCoordinator();
+            boolean delegationAvailable = coordinator != null && runId != null;
+            // G4-01：plan-driven 模式下先按「用户 prompt + 已有计划」判一次；
+            // 起始轮不满足时不注入工具与准入提示，运行中由 Orchestrator 按最新计划补暴露。
+            boolean planDrivenExposure = planDrivenExposure();
+            int exposurePathCount = com.capsule.agentkey.agent.subtask.SubtaskExposureGate
+                    .distinctPathCount(userPrompt, runContext.plan());
+            boolean delegationVisible = delegationAvailable
+                    && (!planDrivenExposure
+                    || exposurePathCount >= com.capsule.agentkey.agent.subtask.SubtaskExposureGate.MIN_DISTINCT_PATHS);
+            if (delegationAvailable) {
+                log.info("委派工具暴露判定: exposure={}, distinctPaths={}, visible={}",
+                        planDrivenExposure ? "plan-driven" : "always", exposurePathCount, delegationVisible);
+            }
             ContextPipeline.Assembly assembly = buildMessages(userId, projectId, sessionId,
                     history, userPrompt, ragContext, fileContext,
                     imageContext, sessionReferenceContext,
@@ -626,7 +733,7 @@ public class ReActAgentService {
                     planInjectionEnabled ? List.of() : runContext.plan(),
                     // 问答场景不注入上一轮的任务态：它只会把模型拉回旧任务
                     PromptScenarioSelector.CODING.equals(promptScenario),
-                    promptScenario);
+                    promptScenario, delegationVisible);
             List<ObjectNode> messages = new ArrayList<>(assembly.messages());
             if (!ragContext.isEmpty()) {
                 log.info("知识库上下文已注入 system 消息（{} 字符），大模型可见", ragContext.length());
@@ -634,10 +741,7 @@ public class ReActAgentService {
             //第六十批：工具清单先用 tool scoring 智能排序（关键词匹配 + 历史成功率 + 启发式），
             //再送模型——模型优先看到最相关的工具，减少瞎选
             List<ToolCallback> tools = buildTools(userPrompt, policy, userId);
-            // R7c：只有开启了子智能体且具备 Run 持久化能力的根 Run 才能看到委派工具；
-            // 子 Run 通过 executeSubtask 单独构建工具列表，天然只有深度 1
-            com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator coordinator = subtaskCoordinator();
-            if (coordinator != null && runId != null) {
+            if (delegationVisible) {
                 tools.add(delegateSubtasksTool.toToolCallback());
             }
             log.info("本轮策略: model={}, reasoning={}, permission={}, tools={}",
@@ -662,9 +766,16 @@ public class ReActAgentService {
                     buildContextAssembler(apiKey, policy.model(), runId, baseUrl),
                     runId, null, checkpointSink(runId),
                     coordinator,
-                    new com.capsule.agentkey.agent.run.RunBudget(maxTokensPerRun, maxSecondsPerRun),
+                    runBudget = delegationBudget(),
                     assembly.stats(), messages.size(), contextBudget(policy),
-                    withScenario(contextReportSink(runId), promptScenario)));
+                    withScenario(contextReportSink(runId), promptScenario),
+                    delegationAvailable && planDrivenExposure
+                            ? new AgentOrchestrator.SubtaskExposure(
+                                    delegateSubtasksTool.toToolCallback(),
+                                    promptCatalog.text("tool-subtasks"),
+                                    () -> com.capsule.agentkey.agent.subtask.SubtaskExposureGate
+                                            .shouldExpose(userPrompt, runContext.plan()))
+                            : null));
 
         } catch (Exception e) {
             log.error("ReAct 执行异常", e);
@@ -672,6 +783,10 @@ public class ReActAgentService {
             orchestrator().finalizePlan(callback);
             callback.onError(e);
         } finally {
+            // G2-01：委派成本结构一次性落日志，便于灰度时直接看到父自身/child 的占比
+            if (subtasksEnabled && runBudget != null && runId != null) {
+                logDelegationCost(runId, runBudget);
+            }
             // P7-06：无论正常结束、异常还是取消，都清掉本 Run 可能残留的 pending question，
             // 避免 AskUserQuestionTool 内部 map 泄漏；ask() 正常返回时已自行移除，这里是兜底
             if (askUserQuestionTool != null && WorkspaceContext.get() != null) {
@@ -693,11 +808,14 @@ public class ReActAgentService {
             com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator.Request request) {
         RunContext runContext = createRunContext(request.childRunId(), request.userId(),
                 request.projectId(), request.sessionId(), null, request.cancelRequested());
-        // 子 Run 复用父 Run 的目标地址：子任务与父任务共用同一把 Key 与同一家服务
-        WorkspaceContext parentContext = WorkspaceContext.get();
-        if (parentContext != null) {
-            runContext.setModelBaseUrl(parentContext.runContext().modelBaseUrl());
-        }
+        // 子 Run 复用父 Run 的目标地址；并行工作线程不能读取父 ThreadLocal。
+        runContext.setModelBaseUrl(request.modelBaseUrl());
+        // G2-01 / G2-02：child 硬上限与可选空闲超时由协调器按配置下发
+        runContext.setMaxToolRounds(request.maxToolRounds());
+        runContext.setMaxTokens(request.maxTokens());
+        runContext.setIdleTimeoutSeconds(childIdleTimeoutSeconds);
+        // 会话级权限只能继续收窄 child，不能把角色派生出的只读权限重新提权。
+        runContext.setPermissionCeiling(request.policy().permission());
         // 子任务的验收契约写入子 RunContext，让子 Run 自己的 RunTermination 也能核对
         if (runContext.plan().isEmpty()) {
             runContext.updatePlan(List.of(new PlanStep(request.spec().objective(), "in_progress",
@@ -735,9 +853,11 @@ public class ReActAgentService {
                 } else {
                     ContextPipeline.Assembly assembly = buildMessages(
                             request.userId(), request.projectId(), request.sessionId(),
-                            List.of(), buildSubtaskPrompt(request.spec()), "", "", "", "",
+                            List.of(), buildSubtaskPrompt(request.spec(), request.attempt()),
+                            "", "", "", "",
                             finalProjectInstruction, finalRepoMap, finalWorkspacePath,
-                            request.policy(), runContext.plan(), false, PromptScenarioSelector.CODING);
+                            request.policy(), runContext.plan(), false,
+                            PromptScenarioSelector.CODING, false);
                     messages = new ArrayList<>(assembly.messages());
                     initialStats = assembly.stats();
                     // 子任务计划已由子 Run 自己持有，避免 ContextAssembler 再注入一次重复快照
@@ -754,7 +874,9 @@ public class ReActAgentService {
                         null, request.childRunId(), request.resumeFrom(),
                         checkpointSink(request.childRunId()), null, request.budget(),
                         initialStats, messages.size(), contextBudget(request.policy()),
-                        contextReportSink(request.childRunId())));
+                        contextReportSink(request.childRunId()),
+                        // 子 Run 不注册 delegate_subtasks（深度 1），也不参与计划驱动暴露
+                        null));
                 return new com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator.Execution(
                         runContext, request.childCallback().summary(), null);
             });
@@ -774,7 +896,7 @@ public class ReActAgentService {
     }
 
     /** 子任务提示词：只保留目标、父精选上下文与验收契约，避免继承父 Run 的无关历史 */
-    private String buildSubtaskPrompt(com.capsule.agentkey.agent.subtask.SubtaskSpec spec) {
+    private String buildSubtaskPrompt(com.capsule.agentkey.agent.subtask.SubtaskSpec spec, int attempt) {
         StringBuilder sb = new StringBuilder();
         sb.append("【子任务目标】\n").append(spec.objective()).append("\n\n");
         if (spec.contextBrief() != null && !spec.contextBrief().isBlank()) {
@@ -791,8 +913,34 @@ public class ReActAgentService {
                 sb.append(spec.describeAcceptance()).append('\n');
             }
         }
-        sb.append("\n完成后可用 update_plan 把步骤 ").append(spec.id())
-                .append(" 标记为 completed；更新时必须原样保留该步骤的 id 与 acceptance 字段。\n");
+        if (spec.role() != null && spec.role().isReadOnly()) {
+            // G3-01：只读调查必须产出机器可读事实块，父 Agent 只排列不转录。
+            // G3-04 复测结论：压缩契约并限制分析叙述会显著降低事实覆盖率（质量 6/8→2/8），故保留第一版措辞。
+            sb.append("\n【事实清单（必填）】\n")
+                    .append("答案末尾必须输出一行 FACTS:，随后每行一条事实，格式：\n")
+                    .append("<名称> = <字面值> @ line <行号> @ <相对路径>\n")
+                    .append("示例：\nFACTS:\n")
+                    .append("- GRACE_DAYS = 7 @ line 2 @ src/billing/InvoicePolicy.java\n")
+                    .append("- OVERDUE_CODE = \"INV-OVERDUE-7\" @ line 3 @ src/billing/InvoicePolicy.java\n")
+                    .append("字面值必须与文件逐字符一致（含引号、大小写、连字符），不得改写、截断或省略。\n")
+                    // G3-05：实测多出的一轮来自“计划未完成拦截”，不是重复读文件，故不再限制 read_file。
+                    .append("没有可枚举事实时输出 FACTS: 后跟 - NONE。\n");
+        }
+        if (spec.role() != null && spec.role().isReadOnly()) {
+            // G3-05：只读 child 必须先落计划再作答，避免“计划未完成拦截”多跑一轮推理。
+            sb.append("\n输出最终答案前，必须先用 update_plan 把步骤 ").append(spec.id())
+                    .append(" 标记为 completed，再给出回答；更新时必须原样保留该步骤的 id 与 acceptance 字段。\n");
+        } else {
+            sb.append("\n完成后可用 update_plan 把步骤 ").append(spec.id())
+                    .append(" 标记为 completed；更新时必须原样保留该步骤的 id 与 acceptance 字段。\n");
+        }
+        // G6-02：实测 child 会把整段目标抄成步骤标题而触发“标题超过 80 字”，提示词先给硬约束
+        sb.append("步骤标题控制在 20 字以内，只写这一步做什么，不要复述目标原文或文件清单。\n");
+        if (attempt > 1) {
+            sb.append("这是第 ").append(attempt)
+                    .append(" 次尝试：上一次在已输出部分内容后中断。")
+                    .append("请基于已有上下文继续完成剩余调查，不要重做已经完成的部分。\n");
+        }
         sb.append("只完成本子任务范围，不要尝试再次委派其他子任务。");
         return sb.toString();
     }
@@ -919,7 +1067,15 @@ public class ReActAgentService {
             List<ObjectNode> messages = new ArrayList<>(checkpoint.getMessages());
             List<ToolCallback> tools = buildTools(safePrompt, policy, userId);
             com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator coordinator = subtaskCoordinator();
-            if (coordinator != null && runId != null) {
+            // G4-01：续跑与首次执行同口径——plan-driven 时按「prompt + 已恢复计划」判定，
+            // 起始不满足则由主循环按后续计划补暴露。
+            boolean planDrivenExposure = planDrivenExposure();
+            int exposurePathCount = com.capsule.agentkey.agent.subtask.SubtaskExposureGate
+                    .distinctPathCount(safePrompt, runContext.plan());
+            boolean delegationVisible = coordinator != null && runId != null
+                    && (!planDrivenExposure
+                    || exposurePathCount >= com.capsule.agentkey.agent.subtask.SubtaskExposureGate.MIN_DISTINCT_PATHS);
+            if (delegationVisible) {
                 tools.add(delegateSubtasksTool.toToolCallback());
             }
             log.info("续跑策略: model={}, reasoning={}, permission={}, tools={}, round={}",
@@ -942,6 +1098,14 @@ public class ReActAgentService {
             com.capsule.agentkey.agent.run.RunBudget resumeBudget =
                     new com.capsule.agentkey.agent.run.RunBudget(maxTokensPerRun, maxSecondsPerRun,
                             restoredTokens, checkpoint.getElapsedMs());
+            resumeBudget.configureDelegation(delegationMaxTokens, delegationMaxSeconds);
+            // G2-01：续跑时把已持久化的 child 用量播种进委派切片，避免配额被整份重置
+            if (agentRunService != null && runId != null) {
+                long delegatedTokens = agentRunService.findSubtasks(runId).stream()
+                        .mapToLong(child -> child.getPromptTokens() + child.getCompletionTokens())
+                        .sum();
+                resumeBudget.seedDelegationTokens(delegatedTokens);
+            }
             orchestrator().run(new AgentOrchestrator.Invocation(
                     apiKey, policy, messages, tools, "", workspacePath,
                     userId, projectId, sessionId, cancelRequested, callback,
@@ -950,7 +1114,15 @@ public class ReActAgentService {
                     runId, checkpoint, checkpointSink(runId),
                     coordinator,
                     resumeBudget,
-                    null, messages.size(), contextBudget(policy), contextReportSink(runId)));
+                    null, messages.size(), contextBudget(policy), contextReportSink(runId),
+                    // G4-02：续跑时即使起始未暴露也要把重判入口交给主循环，否则恢复后永远补不回来
+                    coordinator != null && runId != null && planDrivenExposure
+                            ? new AgentOrchestrator.SubtaskExposure(
+                                    delegateSubtasksTool.toToolCallback(),
+                                    promptCatalog.text("tool-subtasks"),
+                                    () -> com.capsule.agentkey.agent.subtask.SubtaskExposureGate
+                                            .shouldExpose(safePrompt, runContext.plan()))
+                            : null));
         } catch (Exception e) {
             log.error("ReAct 续跑异常", e);
             orchestrator().finalizePlan(callback);
@@ -1151,38 +1323,53 @@ public class ReActAgentService {
                                            AgentPolicy policy,
                                            List<PlanStep> planSnapshot,
                                            boolean injectTaskState,
-                                           String promptScenario) {
-        //第六十五批：三层 AgentRule 注入——在固定骨架之前拼，权重最高
-        //规则按 scope 排序：GLOBAL → PROJECT → SESSION，后者可覆盖前者
+                                           String promptScenario,
+                                           boolean delegationAvailable) {
+        // Agent 指令文件化（docs/agent-rules-files.md）：注入顺序 = 全局规则文件（rules/ 下多份 md
+        // 按文件名拼接）→ 项目规则文件 → 会话规则(DB)，后者覆盖前者；内置规则已并入系统提示词，
+        // 已迁移(migrated=true)的用户规则不再从 DB 注入，文件缺失时靠未迁移回落，避免同一规则双份注入。
         StringBuilder systemContent = new StringBuilder();
         try {
-            var enabledRules = ruleRepo.findEffectiveRules(userId, projectId, sessionId);
-            var filtered = enabledRules.stream().filter(r -> r.isEnabled()).toList();
-            if (!filtered.isEmpty()) {
-                systemContent.append("【用户自定义规则】\n");
-                for (var r : filtered) {
-                    systemContent.append("- ").append(r.getContent().trim()).append("\n\n");
-                }
-                log.info("AgentRule 已注入 system 消息：{} 条（GLOBAL={}, PROJECT={}, SESSION={}）",
-                        filtered.size(),
-                        filtered.stream().filter(r -> r.getScope() == AgentRule.RuleScope.GLOBAL).count(),
-                        filtered.stream().filter(r -> r.getScope() == AgentRule.RuleScope.PROJECT).count(),
-                        filtered.stream().filter(r -> r.getScope() == AgentRule.RuleScope.SESSION).count());
-            }
-        } catch (Exception e) {
-            log.warn("AgentRule 读取失败，降级：{}", e.getMessage());
-        }
+            var enabledRules = ruleRepo.findEffectiveRules(userId, projectId, sessionId).stream()
+                    .filter(r -> r.isEnabled()).toList();
 
-        // 仓库级项目指令文件（AGENTS.md / CLAUDE.md / .cursorrules / copilot-instructions.md）：
-        // 低于应用内显式规则，高于通用提示；读取失败只降级，不影响本轮推理
-        try {
+            // PROJECT 懒迁移：发现未迁移用户规则且工作区可用时导出到 .lunargold/rules.md，
+            // 导出成功会把内存对象 migrated 置 true，本轮立即切换为文件注入
+            var pendingProject = enabledRules.stream()
+                    .filter(r -> r.getScope() == AgentRule.RuleScope.PROJECT && !r.isBuiltin() && !r.isMigrated())
+                    .toList();
+            if (!pendingProject.isEmpty()) {
+                rulesFileService.migrateProjectRulesIfNeeded(pendingProject, workspacePath);
+            }
+
+            String globalFileContent = rulesFileService.readGlobalQuietly();
+            if (!globalFileContent.isBlank()) {
+                systemContent.append("\n\n【全局规则文件】\n").append(globalFileContent.strip());
+            }
+            int dbGlobalCount = appendRuleSection(systemContent, "【全局规则（DB 回落）】",
+                    enabledRules.stream().filter(r -> r.getScope() == AgentRule.RuleScope.GLOBAL
+                            && !r.isBuiltin() && !r.isMigrated()).toList());
+
+            // 项目规则文件：.lunargold/rules.md / AGENTS.md / CLAUDE.md 三选一（首个非空文件生效）；
+            // 读取失败在 load 内部降级为空，不影响本轮推理
             String workspaceInstructions = WorkspaceInstructionLoader.load(workspacePath);
             if (!workspaceInstructions.isBlank()) {
                 systemContent.append("\n\n").append(workspaceInstructions);
-                log.info("项目指令文件已注入 system 消息（{} 字符）", workspaceInstructions.length());
+                log.info("项目规则文件已注入 system 消息（{} 字符）", workspaceInstructions.length());
             }
+
+            int dbProjectCount = appendRuleSection(systemContent, "【项目规则（DB 回落）】",
+                    enabledRules.stream().filter(r -> r.getScope() == AgentRule.RuleScope.PROJECT
+                            && !r.isBuiltin() && !r.isMigrated()).toList());
+            int sessionCount = appendRuleSection(systemContent, "【会话规则】",
+                    enabledRules.stream().filter(r -> r.getScope() == AgentRule.RuleScope.SESSION).toList());
+
+            log.info("AgentRule 注入 system 消息：全局文件={} 字符, dbGlobal={}, 项目文件={} 字符, "
+                            + "dbProject={}, session={}",
+                    globalFileContent.strip().length(), dbGlobalCount,
+                    workspaceInstructions.length(), dbProjectCount, sessionCount);
         } catch (Exception e) {
-            log.warn("项目指令文件读取失败，降级：{}", e.getMessage());
+            log.warn("AgentRule 读取失败，降级：{}", e.getMessage());
         }
 
         // R8e：场景由调用方按本轮请求选择（coding / qa），不再固定使用编程提示词
@@ -1196,6 +1383,12 @@ public class ReActAgentService {
 
         //当前工作权限：让模型知道哪些操作不可用，避免反复尝试越权工具
         systemContent.append("\n\n【当前工作权限】\n").append(policy.permission().promptRule());
+
+        // G2-01：只有根 Run 能看到 delegate_subtasks 时才注入准入规则，
+        // 避免 child Run 系统提示里出现一个自己根本没有的工具。
+        if (delegationAvailable) {
+            systemContent.append("\n\n").append(promptCatalog.text("tool-subtasks"));
+        }
 
         //【第五十一批】MCP 外部工具规则：和内置文件工具功能重叠，指导模型别重复调（P5-01 外置）
         systemContent.append("\n\n").append(promptCatalog.text("tool-mcp"));
@@ -1286,6 +1479,24 @@ public class ReActAgentService {
         return CONTEXT_PIPELINE.assemble(systemContent.toString(), taskState, history,
                 countLimit, charBudget, planMessages, List.of(userMsg), enforceTokenBudget,
                 enforceTokenBudget ? modelWindowTokens : 0);
+    }
+
+    /**
+     * 拼一段 DB 规则（内置 / 全局回落 / 项目回落 / 会话），每条一行「- 内容」。
+     * 空列表不产生任何输出，返回实际拼入的条数供日志统计。
+     */
+    private int appendRuleSection(StringBuilder sb, String title, List<AgentRule> rules) {
+        if (rules.isEmpty()) {
+            return 0;
+        }
+        sb.append("\n\n").append(title).append('\n');
+        for (var r : rules) {
+            String content = r.getContent();
+            if (content != null && !content.isBlank()) {
+                sb.append("- ").append(content.trim()).append('\n');
+            }
+        }
+        return rules.size();
     }
 
     /**

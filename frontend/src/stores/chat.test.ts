@@ -15,6 +15,7 @@ import {
   useChatStore
 } from './chat';
 import { useApprovalStore } from './approvals';
+import { useProjectStore } from './project';
 
 vi.mock('element-plus', () => ({
   ElMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() }
@@ -103,6 +104,32 @@ describe('chat store', () => {
     const payload = streamChatMock.mock.calls[0][0] as unknown as Record<string, unknown>;
     expect(payload.reasoningEffort).toBe('HIGH');
     expect('reasoning' in payload).toBe(false);
+  });
+
+  it('G6：项目未设置默认权限时新会话落到用户默认 READ_ONLY', () => {
+    localStorage.clear();
+    const store = useChatStore();
+    store.defaultPermission = 'READ_ONLY';
+    const project = useProjectStore();
+    project.projects = [{ id: 1, name: '默认项目' }];
+    project.currentProjectId = 1;
+
+    store.startNewSession();
+
+    expect(store.permission).toBe('READ_ONLY');
+  });
+
+  it('G6：项目显式默认权限优先于用户默认', () => {
+    localStorage.clear();
+    const store = useChatStore();
+    store.defaultPermission = 'READ_ONLY';
+    const project = useProjectStore();
+    project.projects = [{ id: 2, name: '工作区', defaultPermission: 'AUTO' }];
+    project.currentProjectId = 2;
+
+    store.startNewSession();
+
+    expect(store.permission).toBe('AUTO');
   });
 
   it('RE-03：切换会话恢复推理强度，未存过按自动', async () => {

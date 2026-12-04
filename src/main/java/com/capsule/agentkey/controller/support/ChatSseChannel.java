@@ -128,8 +128,9 @@ public final class ChatSseChannel {
      *
      * <p>P6-06：连接断开后变为静默 no-op；写出失败也只标记断连并记录一次日志，
      * 不再向业务线程抛异常，避免调用方跳过事件落库。
+     * SA-03：方法同步保证并行子任务写父 SSE 时，事件 id 递增与实际写出顺序一致。
      */
-    public void send(String event, String data) throws IOException {
+    public synchronized void send(String event, String data) throws IOException {
         if (clientDetached.get()) {
             return;
         }

@@ -7,12 +7,14 @@
 
 | 文档 | 用途 |
 |---|---|
+| [handover.md](handover.md) | **交接入口**：当前进度、未提交改动、下一任务、启动命令与环境坑 |
 | [STATUS.md](STATUS.md) | **项目现状**：测试基线、主线进度、能力边界、已知限制 |
 | [POSITIONING_PLAN.md](POSITIONING_PLAN.md) | **定位与路线图**：侧重点、架构图、首启、撤回、评测投入、遗留事项 |
 | [TESTING.md](TESTING.md) | **评测方法**：数据集构成、基线数字、判定口径、评测侧踩坑 |
 | [operations.md](operations.md) | **坑与解决**：启动、构建、环境变量、运维、发布排障 |
 | [decisions-remediation-and-positioning.md](decisions-remediation-and-positioning.md) | 决策记录 D1–D26（为什么这么定） |
-| [analysis-reasoning-effort-and-subagents.md](analysis-reasoning-effort-and-subagents.md) | **实施规划（RS-01、RE-01 已完成）**：推理强度与子智能体的产品决策、P0 修复、实施批次与验收口径 |
+| [agent-subtasks-summary.md](agent-subtasks-summary.md) | **子智能体实现总结（G1–G6）**：功能、里程碑、踩坑与解决、实测效果与技术栈 |
+| [agent-rules-files.md](agent-rules-files.md) | **Agent 指令文件化**：规则文件来源、注入顺序、DB 迁移与批次进度 |
 | [README.md](README.md) | 本索引与书写规则 |
 
 ## 架构现状文档

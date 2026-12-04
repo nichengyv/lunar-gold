@@ -123,96 +123,6 @@
           <!-- P7-06：agent 执行中决策询问卡片 -->
           <AskUserCard v-if="chat.pendingUserQuestion" :question="chat.pendingUserQuestion" />
 
-          <!-- 轻量计划条：Trae 风格，完成项对勾 + 进行中圆点；默认折叠，点击展开 -->
-          <div v-if="currentPlan && currentPlan.steps.length >= 2" class="plan-strip lite"
-               :class="{ collapsed: planCollapsed }">
-            <div class="plan-strip-head" @click="planCollapsed = !planCollapsed">
-              <Icon :name="planCollapsed ? 'chevron-right' : 'chevron-down'" :size="11" class="plan-strip-chev" />
-              <template v-if="runningStep">
-                <span class="plan-strip-mark is-in_progress">
-                  <span class="plan-strip-dot"></span>
-                </span>
-                <span class="plan-strip-title">{{ runningStep.title }}</span>
-              </template>
-              <template v-else-if="completedSteps.length">
-                <Icon name="check" :size="11" class="plan-strip-mark is-completed" />
-                <span class="plan-strip-title">
-                  {{ completedSteps[completedSteps.length - 1].title }}
-                  <span v-if="currentPlan.steps.length > 2" class="plan-strip-sub">（{{ planDone }}/{{ planTotal }}）</span>
-                </span>
-              </template>
-              <span v-else class="plan-strip-title">{{ currentPlan.steps[0].title }}</span>
-            </div>
-            <div v-if="!planCollapsed" class="plan-strip-body">
-              <div
-                v-for="(s, i) in currentPlan.steps"
-                :key="i"
-                class="plan-strip-step"
-                :class="'is-' + s.status"
-              >
-                <span class="plan-strip-mark">
-                  <Icon v-if="s.status === 'completed'" name="check" :size="10" />
-                  <Icon v-else-if="s.status === 'aborted'" name="x" :size="10" />
-                  <span v-else-if="s.status === 'in_progress'" class="plan-strip-dot"></span>
-                  <span v-else class="plan-strip-pending"></span>
-                </span>
-                <span class="plan-strip-text">{{ s.title }}</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- R7c / SA-02：串行子智能体状态条；父任务只展示轻量状态，点击某行展开子 Run 事件 -->
-          <div v-if="subtaskRows.length" class="plan-strip" :style="{ marginTop: '6px' }">
-            <div class="plan-strip-head" style="cursor: default">
-              <span class="plan-strip-label">子任务</span>
-              <span class="plan-strip-count">
-                {{ currentSubtasks.filter((s) => s.status === 'SUCCEEDED').length }}/{{ currentSubtasks.length }}
-              </span>
-            </div>
-            <div class="plan-strip-body">
-              <template v-for="row in subtaskRows" :key="row.task.subtaskId">
-                <div
-                  class="plan-strip-step subtask-step"
-                  :class="'is-' + (subtaskTone[row.task.status ?? 'RUNNING'] ?? 'in_progress')"
-                  role="button"
-                  tabindex="0"
-                  :aria-expanded="row.panel?.open ? 'true' : 'false'"
-                  @click="toggleSubtaskPanel(row.task)"
-                  @keydown.enter.prevent="toggleSubtaskPanel(row.task)"
-                  @keydown.space.prevent="toggleSubtaskPanel(row.task)"
-                >
-                  <span class="plan-strip-mark">
-                    <Icon v-if="row.task.status === 'SUCCEEDED'" name="check" :size="10" />
-                    <Icon v-else-if="row.task.status === 'FAILED' || row.task.status === 'CANCELLED'
-                      || row.task.status === 'SKIPPED'" name="x" :size="10" />
-                    <span v-else class="plan-strip-dot"></span>
-                  </span>
-                  <span v-if="row.task.role" class="subtask-role">{{ subtaskRoleLabel(row.task.role) }}</span>
-                  <span class="plan-strip-text" :title="row.task.objective || row.task.subtaskId">
-                    {{ row.task.objective || row.task.subtaskId }}
-                  </span>
-                  <span class="subtask-meta">
-                    {{ subtaskLabel[row.task.status ?? 'RUNNING'] ?? row.task.status }}
-                    <template v-if="subtaskCost(row.task)"> · {{ subtaskCost(row.task) }}</template>
-                  </span>
-                </div>
-                <div v-if="row.panel?.open" class="subtask-events">
-                  <div v-if="row.panel.loading && !row.panel.events.length" class="subtask-events-empty">
-                    正在读取子任务事件…
-                  </div>
-                  <div v-else-if="row.panel.error" class="subtask-events-empty">{{ row.panel.error }}</div>
-                  <div v-else-if="!row.panel.events.length" class="subtask-events-empty">
-                    子任务还没有可展示的执行事件
-                  </div>
-                  <div v-for="ev in row.panel.events" :key="ev.seq" class="subtask-event">
-                    <span class="subtask-event-label">{{ ev.label }}</span>
-                    <span class="subtask-event-text" :title="ev.text">{{ ev.text }}</span>
-                  </div>
-                </div>
-              </template>
-            </div>
-          </div>
-
           <!-- P5-10：断线续传状态条：只在重连 / 已恢复 / 中断时需要提示 -->
           <div v-if="streamNotice" class="stream-status" :class="'is-' + chat.streamStatus">
             <span class="stream-status-dot"></span>
@@ -423,6 +333,12 @@
         </div>
       </div>
     </div>
+
+    <!-- Agent 指令文件化：/rules 打开的会话规则面板（SESSION 规则存 DB，仅当前会话生效） -->
+    <SessionRulesDialog
+      v-model:visible="rulesDialogVisible"
+      :session-id="chat.currentSessionId"
+    />
   </div>
 </template>
 
@@ -449,9 +365,10 @@ import ErrorState from '../components/state/ErrorState.vue';
 import PendingChangesCard from '../components/PendingChangesCard.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import AskUserCard from '../components/AskUserCard.vue';
+import SessionRulesDialog from '../components/SessionRulesDialog.vue';
 import Icon from '../components/Icon.vue';
 import type { DocumentInfo } from '../types/api';
-import type { PermissionLevel, PlanSnapshot, ReasoningEffort, SubtaskUpdate } from '../types/chat';
+import type { PermissionLevel, ReasoningEffort } from '../types/chat';
 import { REASONING_EFFORT_OPTIONS } from '../types/chat';
 
 /** P5-09：历史加载失败时也能直接带走诊断，不用先去设置页 */
@@ -652,6 +569,14 @@ const SLASH_COMMANDS: SlashCommand[] = [
       }
       chat.setPermission(permission);
       ElMessage.success(`已切换到 ${PERMISSION_LABELS[permission]}`);
+    }
+  },
+  {
+    name: 'rules',
+    icon: 'file-text',
+    hint: '管理本会话的临时指令：查看、添加、开关（仅当前会话生效，覆盖全局与项目规则）',
+    run: () => {
+      rulesDialogVisible.value = true;
     }
   },
   {
@@ -951,30 +876,6 @@ watch(
   }
 );
 
-// ——— 轻量计划条：默认折叠，只展示摘要；点箭头展开看完整步骤清单 ———
-const planCollapsed = ref(true);
-const planHidden = ref(false);
-const currentPlan = computed<PlanSnapshot | null>(() => {
-  // 运行中只认本次任务的实时快照：新任务还没产出计划时不回落到历史，否则会弹上一个任务的卡片
-  if (chat.isProcessing) return chat.livePlan?.steps?.length ? chat.livePlan : null;
-  // 结束后只认最后一条助手消息：更早的计划属于之前的任务
-  const last = [...chat.messages].reverse().find((m) => m.role === 'assistant');
-  return last?.plan?.steps?.length ? last.plan : null;
-});
-
-/** 进行中的步骤（最多一个）；用于头部摘要 */
-const runningStep = computed(() =>
-  currentPlan.value?.steps.find((s) => s.status === 'in_progress')
-);
-
-/** 已完成的步骤列表；头部展示最后一个完成项的标题 */
-const completedSteps = computed(() =>
-  (currentPlan.value?.steps ?? []).filter((s) => s.status === 'completed')
-);
-
-const planTotal = computed(() => currentPlan.value?.steps.length ?? 0);
-const planDone = computed(() => completedSteps.value.length);
-
 // ——— R8d：上一任务未完成的横幅。只在会话切换与任务结束时刷新，运行中隐藏 ———
 const pendingTaskState = ref<TaskStateInfo | null>(null);
 
@@ -1010,192 +911,6 @@ watch(
     void refreshPendingTaskState();
   },
   { immediate: true }
-);
-
-// R7c：串行子智能体的轻量状态条；子任务全部结束或没有委派时不展示
-const currentSubtasks = computed<SubtaskUpdate[]>(() => {
-  const last = [...chat.messages].reverse().find((m) => m.role === 'assistant');
-  return last?.subtasks ?? [];
-});
-
-const subtaskLabel: Record<string, string> = {
-  RUNNING: '执行中',
-  SUCCEEDED: '已通过',
-  FAILED: '未通过',
-  CANCELLED: '已取消',
-  SKIPPED: '已跳过',
-  WAITING_APPROVAL: '待审批',
-  WAITING_USER_INPUT: '待回答'
-};
-
-// ——— SA-02：子任务明细时间线 ———
-// 父事件只带游标，明细按 childRunId 拉 child Run 事件；展开过才请求，终态后不再增长
-interface SubtaskEventLine {
-  seq: number;
-  label: string;
-  text: string;
-}
-interface SubtaskPanelState {
-  open: boolean;
-  loading: boolean;
-  error: string;
-  events: SubtaskEventLine[];
-  /** 已读取到的 child 事件游标，增量拉取用 */
-  lastSeq: number;
-}
-const subtaskPanels = ref<Record<string, SubtaskPanelState>>({});
-const nowTick = ref(Date.now());
-let subtaskTickTimer: number | undefined;
-
-const subtaskRows = computed(() =>
-  currentSubtasks.value.map((task) => ({ task, panel: subtaskPanels.value[task.subtaskId] }))
-);
-
-const subtaskTone: Record<string, string> = {
-  SUCCEEDED: 'completed',
-  RUNNING: 'in_progress',
-  WAITING_APPROVAL: 'waiting',
-  WAITING_USER_INPUT: 'waiting',
-  CANCELLED: 'skipped',
-  SKIPPED: 'skipped',
-  FAILED: 'failed'
-};
-
-const SUBTASK_ROLE_LABELS: Record<string, string> = {
-  Explore: '探查',
-  Implement: '实现',
-  Review: '审查'
-};
-
-function subtaskRoleLabel(role: string): string {
-  return SUBTASK_ROLE_LABELS[role] ?? role;
-}
-
-/** 已结束用 finishedAt，进行中用每秒刷新的 nowTick，避免耗时停住 */
-function subtaskCost(task: SubtaskUpdate): string {
-  if (!task.startedAt) return '';
-  const running = task.status === 'RUNNING' || task.status === 'WAITING_APPROVAL'
-    || task.status === 'WAITING_USER_INPUT';
-  const end = task.finishedAt || (running ? nowTick.value : 0);
-  if (!end || end < task.startedAt) return '';
-  const seconds = Math.max(0, Math.round((end - task.startedAt) / 1000));
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m${seconds % 60}s`;
-}
-
-function toggleSubtaskPanel(task: SubtaskUpdate) {
-  const panel = subtaskPanels.value[task.subtaskId] ?? {
-    open: false,
-    loading: false,
-    error: '',
-    events: [],
-    lastSeq: 0
-  };
-  panel.open = !panel.open;
-  subtaskPanels.value = { ...subtaskPanels.value, [task.subtaskId]: panel };
-  if (panel.open) void loadSubtaskEvents(task.subtaskId);
-}
-
-async function loadSubtaskEvents(subtaskId: string) {
-  const panel = subtaskPanels.value[subtaskId];
-  if (!panel || panel.loading) return;
-  const task = currentSubtasks.value.find((item) => item.subtaskId === subtaskId);
-  if (!task?.childRunId) {
-    panel.error = '子任务还没有分配运行实例';
-    return;
-  }
-  panel.loading = true;
-  panel.error = '';
-  try {
-    const result = await agentApi.getRunEvents(task.childRunId, panel.lastSeq || undefined);
-    for (const event of result.events) {
-      panel.lastSeq = Math.max(panel.lastSeq, event.seq);
-      const line = subtaskEventLine(event);
-      // 正文与思考分片不进时间线，只保留可读的执行动作
-      if (line) panel.events.push(line);
-    }
-  } catch {
-    panel.error = '子任务事件读取失败';
-  } finally {
-    panel.loading = false;
-    // 拉取期间又有新事件到达：补一次增量，避免面板停在倒数第二条
-    const latest = currentSubtasks.value.find((item) => item.subtaskId === subtaskId)?.eventSeq ?? 0;
-    if (panel.open && latest > panel.lastSeq) void loadSubtaskEvents(subtaskId);
-  }
-}
-
-const VERIFY_STATUS_LABELS: Record<string, string> = {
-  PASSED: '通过',
-  FAILED: '未通过',
-  NOT_CONFIGURED: '未配置',
-  UNAVAILABLE: '不可用'
-};
-
-function subtaskEventLine(event: agentApi.RunEventItem): SubtaskEventLine | null {
-  let payload: Record<string, any>;
-  try {
-    payload = event.payload ? (JSON.parse(event.payload) as Record<string, any>) : {};
-  } catch {
-    return null;
-  }
-  switch (event.type) {
-    case 'TOOL_CALL':
-      return { seq: event.seq, label: '工具调用', text: String(payload.tool ?? '') };
-    case 'TOOL_RESULT':
-      return payload.success
-        ? { seq: event.seq, label: '工具完成', text: String(payload.tool ?? '') }
-        : {
-            seq: event.seq,
-            label: '工具失败',
-            text: `${String(payload.tool ?? '')}：${String(payload.error ?? '')}`
-          };
-    case 'PLAN_UPDATED': {
-      const steps = Array.isArray(payload.steps) ? payload.steps.length : 0;
-      return { seq: event.seq, label: '计划更新', text: `${steps} 步` };
-    }
-    case 'VERIFY':
-      return {
-        seq: event.seq,
-        label: '验证',
-        text: VERIFY_STATUS_LABELS[String(payload.status ?? '')] ?? String(payload.status ?? '')
-      };
-    case 'DIAGNOSTICS':
-      return { seq: event.seq, label: '诊断', text: `${Number(payload.totalCount ?? 0)} 项` };
-    default:
-      return null;
-  }
-}
-
-// 已展开的位图随子事件到达增量刷新；父层只转发游标，不复制 child 载荷
-watch(
-  () =>
-    currentSubtasks.value
-      .map((task) => `${task.subtaskId}:${task.childRunId ?? 0}:${task.eventCount ?? 0}`)
-      .join('|'),
-  () => {
-    for (const task of currentSubtasks.value) {
-      if (subtaskPanels.value[task.subtaskId]?.open) void loadSubtaskEvents(task.subtaskId);
-    }
-  }
-);
-
-// 切会话后旧子任务的面板状态不再适用
-watch(
-  () => chat.currentSessionId,
-  () => {
-    subtaskPanels.value = {};
-  }
-);
-
-// 每次新任务开始（isProcessing 由 false → true）都重新展开计划条，
-// 避免上一次手动关闭后一直隐藏，看起来像"任务开始了却没有计划"
-watch(
-  () => chat.isProcessing,
-  (busy) => {
-    if (busy) {
-      planHidden.value = false;
-      planCollapsed.value = false;
-    }
-  }
 );
 
 // 第六十八批 A2 / P5-12-4：当前会话所有**未处理**待审批项按队列渲染——
@@ -1306,6 +1021,7 @@ const followKey = computed(() => {
     list.length,
     last?.content?.length ?? 0,
     last?.thinking?.length ?? 0,
+    last?.reasoning?.length ?? 0,
     last?.tools?.length ?? 0,
     last?.changes?.length ?? 0,
     last?.streaming ? 1 : 0
@@ -1632,6 +1348,8 @@ function onKeydown(e: KeyboardEvent) {
 
 // ——— P5-10：快捷键面板 + 读屏播报 ———
 const shortcutsOpen = ref(false);
+// /rules 斜杠命令打开的会话规则面板（SessionRulesDialog）
+const rulesDialogVisible = ref(false);
 const shortcutsPanelEl = ref<HTMLElement | null>(null);
 const shortcutsCloseEl = ref<HTMLButtonElement | null>(null);
 /** 打开前的焦点，关闭面板时归还；元素已卸载则回退到输入框 */
@@ -1755,13 +1473,6 @@ onMounted(() => {
   nextTick(updateActiveTurn);
   // P5-14：恢复当前会话的任务交付视图（刷新后由后端重建）
   if (hasLocalWorkspace.value) void chat.fetchChangeSet();
-  // SA-02：子任务进行中时每秒刷新耗时显示
-  subtaskTickTimer = window.setInterval(() => {
-    if (currentSubtasks.value.some((t) => t.status === 'RUNNING'
-      || t.status === 'WAITING_APPROVAL' || t.status === 'WAITING_USER_INPUT')) {
-      nowTick.value = Date.now();
-    }
-  }, 1000);
 });
 
 onUnmounted(() => {
@@ -1771,7 +1482,6 @@ onUnmounted(() => {
   window.removeEventListener('drop', preventStrayFileDrop);
   if (streamNoticeTimer) window.clearTimeout(streamNoticeTimer);
   if (approvalFlashTimer) window.clearTimeout(approvalFlashTimer);
-  if (subtaskTickTimer) window.clearInterval(subtaskTickTimer);
 });
 
 function autoResize(e: Event) {

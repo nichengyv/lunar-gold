@@ -60,7 +60,7 @@ describe('ChatMessage P5-10-3', () => {
       tools: [{ name: 'list_dir', args: '{}', status: 'success' }]
     }));
 
-    expect(wrapper.find('.progress-text').text()).toBe('已停止，用时 18 秒');
+    expect(wrapper.find('.progress-text').text()).toBe('未完成 · 18秒');
   });
 
   it('配置类失败给出「需配置」和「去设置」', async () => {
@@ -168,14 +168,14 @@ describe('ChatMessage P5-09 工具运行耗时', () => {
     });
     const wrapper = mountMessage(running);
 
-    expect(wrapper.find('.progress-text').text()).toContain('已用 4 秒');
-    await wrapper.find('.progress-toggle').trigger('click');
-    expect(wrapper.find('.step-state').text()).toBe('进行中 · 4 秒');
+    // 运行中时间线默认展开，不需要再点一次
+    expect(wrapper.find('.progress-text').text()).toContain('执行中 · 4秒');
+    expect(wrapper.find('.step-state').text()).toBe('进行中 · 4秒');
 
     vi.advanceTimersByTime(3000);
     await wrapper.vm.$nextTick();
-    expect(wrapper.find('.progress-text').text()).toContain('已用 7 秒');
-    expect(wrapper.find('.step-state').text()).toBe('进行中 · 7 秒');
+    expect(wrapper.find('.progress-text').text()).toContain('执行中 · 7秒');
+    expect(wrapper.find('.step-state').text()).toBe('进行中 · 7秒');
 
     await wrapper.setProps({
       msg: message({

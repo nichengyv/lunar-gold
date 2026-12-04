@@ -78,7 +78,7 @@ class AgentOrchestratorSubtaskResumeTest {
                             PROJECT_ID, SESSION_ID, null, new AtomicBoolean(false),
                             List.of(), null);
                     return new SubtaskRunCoordinator.Execution(context, "子任务B完成", null);
-                }, 4);
+                }, 4, 2);
 
         PlanStep.Acceptance acceptance = new PlanStep.Acceptance(
                 List.of(new PlanStep.Artifact("a.txt", List.of("ok"))), false);
@@ -106,7 +106,7 @@ class AgentOrchestratorSubtaskResumeTest {
                 new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                 messages, List.of(), "", workspace.toString(), USER_ID, PROJECT_ID, SESSION_ID,
                 new AtomicBoolean(false), capture, null, null, PARENT_RUN_ID, resume,
-                checkpoints::add, coordinator, null, null, 0, null, null);
+                checkpoints::add, coordinator, null, null, 0, null, null, null);
 
         AgentOrchestrator orchestrator = new AgentOrchestrator(client,
                 mock(ToolExecutor.class), mock(FileChangeService.class),
@@ -163,7 +163,7 @@ class AgentOrchestratorSubtaskResumeTest {
                             PROJECT_ID, SESSION_ID, null, new AtomicBoolean(false),
                             List.of(), null);
                     return new SubtaskRunCoordinator.Execution(context, "不应执行", null);
-                }, 4);
+                }, 4, 2);
 
         PlanStep.Acceptance acceptance = new PlanStep.Acceptance(
                 List.of(new PlanStep.Artifact("a.txt", List.of("ok"))), false);
@@ -192,7 +192,7 @@ class AgentOrchestratorSubtaskResumeTest {
                 new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                 messages, List.of(), "", workspace.toString(), USER_ID, PROJECT_ID, SESSION_ID,
                 new AtomicBoolean(false), capture, null, null, PARENT_RUN_ID, resume,
-                checkpoints::add, coordinator, null, null, 0, null, null);
+                checkpoints::add, coordinator, null, null, 0, null, null, null);
 
         AgentOrchestrator orchestrator = new AgentOrchestrator(client,
                 mock(ToolExecutor.class), mock(FileChangeService.class),

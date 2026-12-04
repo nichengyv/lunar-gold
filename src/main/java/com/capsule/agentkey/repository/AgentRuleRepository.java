@@ -22,27 +22,25 @@ public interface AgentRuleRepository extends JpaRepository<AgentRule, Long> {
     /** 会话级规则数量（用于判断是否到了 N 轮触发自动提炼） */
     long countBySessionIdAndScope(Long sessionId, RuleScope scope);
 
-    /** 系统内置 GLOBAL 规则（userId=null，所有用户共享） */
+    /** 系统内置 GLOBAL 规则（userId=null）；内置种子已下线，这里主要供迁移按 builtin 过滤 */
     List<AgentRule> findByScopeAndBuiltin(RuleScope scope, boolean builtin);
 
     /** 后端构建 system prompt 时用：三层 enabled 规则一次性拉齐 */
     default List<AgentRule> findEffectiveRules(Long userId, Long projectId, Long sessionId) {
         List<AgentRule> result = new java.util.ArrayList<>();
-        // ① 系统内置 GLOBAL（最底层，所有权重最低，用户可覆盖）
-        result.addAll(findByScopeAndBuiltin(RuleScope.GLOBAL, true));
-        // ② 用户自定义 GLOBAL
+        // ① 用户自定义 GLOBAL
         if (userId != null) {
             result.addAll(findByUserIdAndScope(userId, RuleScope.GLOBAL));
         }
-        // ③ 项目级
+        // ② 项目级
         if (projectId != null) {
             result.addAll(findByProjectIdAndScope(projectId, RuleScope.PROJECT));
         }
-        // ④ 会话级
+        // ③ 会话级
         if (sessionId != null) {
             result.addAll(findBySessionIdAndScope(sessionId, RuleScope.SESSION));
         }
-        // 按 scope 排序：builtin GLOBAL → user GLOBAL → PROJECT → SESSION
+        // 按 scope 排序：user GLOBAL → PROJECT → SESSION
         result.sort((a, b) -> {
             int sa = scopeOrder(a);
             int sb = scopeOrder(b);
@@ -52,7 +50,6 @@ public interface AgentRuleRepository extends JpaRepository<AgentRule, Long> {
     }
 
     private static int scopeOrder(AgentRule r) {
-        if (r.isBuiltin() && r.getScope() == RuleScope.GLOBAL) return 0;
         return switch (r.getScope()) {
             case GLOBAL -> 1;
             case PROJECT -> 2;

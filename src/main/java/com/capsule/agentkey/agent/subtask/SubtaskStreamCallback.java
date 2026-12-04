@@ -27,13 +27,20 @@ import java.util.Map;
 @Slf4j
 public final class SubtaskStreamCallback implements ReActAgentService.StreamCallback {
 
-    private static final int SUMMARY_MAX_CHARS = 2000;
+    /**
+     * 子 Run 正文摘要上限。FACTS 块按契约位于答案末尾，若此处上限过小会先截掉尾部事实，
+     * 导致父 Agent 拿到残缺 facts（G3 实测 L3 长答案丢 1-2 条）。回灌父上下文时另有
+     * RESULT_SUMMARY_MAX_CHARS=2000 的截断，这里只保证 facts 能被完整解析。
+     */
+    private static final int SUMMARY_MAX_CHARS = 6000;
 
     private final Long parentRunId;
     private final Long childRunId;
     private final String subtaskId;
     private final SubtaskSpec spec;
     private final long startedAt;
+    /** G2-02：第几次尝试；1 表示首跑，>1 表示中断后的有界重试 */
+    private final int attempt;
     private final AgentRunService runService;
     private final ReActAgentService.StreamCallback parentCallback;
 
@@ -43,19 +50,32 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
     public SubtaskStreamCallback(Long parentRunId, Long childRunId, String subtaskId,
                                  AgentRunService runService,
                                  ReActAgentService.StreamCallback parentCallback) {
-        this(parentRunId, childRunId, subtaskId, null, 0L, runService, parentCallback);
+        this(parentRunId, childRunId, subtaskId, null, 0L, 1, runService, parentCallback);
     }
 
     public SubtaskStreamCallback(Long parentRunId, Long childRunId, String subtaskId,
                                  SubtaskSpec spec, long startedAt, AgentRunService runService,
+                                 ReActAgentService.StreamCallback parentCallback) {
+        this(parentRunId, childRunId, subtaskId, spec, startedAt, 1, runService, parentCallback);
+    }
+
+    public SubtaskStreamCallback(Long parentRunId, Long childRunId, String subtaskId,
+                                 SubtaskSpec spec, long startedAt, int attempt,
+                                 AgentRunService runService,
                                  ReActAgentService.StreamCallback parentCallback) {
         this.parentRunId = parentRunId;
         this.childRunId = childRunId;
         this.subtaskId = subtaskId;
         this.spec = spec;
         this.startedAt = startedAt;
+        this.attempt = Math.max(1, attempt);
         this.runService = runService;
         this.parentCallback = parentCallback;
+    }
+
+    /** 当前尝试序号；首跑为 1 */
+    public int attempt() {
+        return attempt;
     }
 
     /** 子 Run 最近一次完成判定；未被调用时为 null */
@@ -203,6 +223,10 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
     private void appendEvent(AgentRunEvent.EventType type, Map<String, Object> payload) {
         if (runService == null || childRunId == null) {
             return;
+        }
+        // G2-02：只有重试轮次才带 attempt，首跑事件载荷保持原样
+        if (attempt > 1) {
+            payload.put("attempt", attempt);
         }
         try {
             int seq = runService.appendEvent(childRunId, type, payload);

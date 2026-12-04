@@ -68,11 +68,11 @@ class SettingsControllerDefaultsTest {
     void 默认值读写使用推理强度字段() {
         UserSetting s = existing("MEDIUM");
 
-        Map<String, String> read = controller.getDefaults().getBody();
+        Map<String, String> read = controller.getDefaults().getData();
         assertEquals("MEDIUM", read.get("reasoningEffort"));
         assertFalse(read.containsKey("reasoning"), "旧 reasoning 字段必须彻底消失");
 
-        Map<String, String> updated = controller.updateDefaults(Map.of("reasoningEffort", "high")).getBody();
+        Map<String, String> updated = controller.updateDefaults(Map.of("reasoningEffort", "high")).getData();
         assertEquals("HIGH", updated.get("reasoningEffort"));
         assertEquals("HIGH", s.getDefaultReasoningEffort(), "小写输入应归一化后落库");
         verify(settingRepo).save(s);

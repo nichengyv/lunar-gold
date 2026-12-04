@@ -85,6 +85,8 @@ export interface FileNode {
 /** 助手消息的执行轨迹（后端 trace JSON 解析后的结构） */
 export interface MessageTrace {
   thinking?: string;
+  /** 模型真实推理内容（reasoning_content），与合成思考提示分开存 */
+  reasoning?: string;
   tools?: ToolInvocation[];
   sources?: { id: number; name: string; score: number; content?: string; chunkId?: number; chunkIndex?: number }[];
   changes?: FileChange[];
@@ -94,6 +96,8 @@ export interface MessageTrace {
   turnId?: string;
   /** 本轮从开始到完成回答的耗时（毫秒），用于「已完成，用时…」 */
   durationMs?: number;
+  /** 本轮 token 用量；与 usage 事件同形，刷新后仍能还原 */
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
   /** 本轮任务的验证与完成状态 */
   completion?: CompletionInfo;
   /** P5-05：最近一批变更文件诊断，用于展示编译检查结果 */
@@ -162,6 +166,8 @@ export interface ToolInvocation {
   costMs?: number;
   /** P5-09：前端记录的开始时间，仅用于运行中实时展示已耗时 */
   startedAt?: number;
+  /** 关联的计划步骤 id；没有计划或旧后端时缺省 */
+  stepId?: string;
 }
 
 /** 一次生成中工作区文件的变更（后端 file_change 事件） */
@@ -336,6 +342,8 @@ export interface UiMessage {
   role: 'user' | 'assistant' | 'hint';
   content: string;
   thinking?: string;
+  /** 模型真实推理内容；展开思考链后才展示 */
+  reasoning?: string;
   tools: ToolInvocation[];
   attachmentCount?: number;
   streaming?: boolean;

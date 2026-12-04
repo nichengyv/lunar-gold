@@ -268,6 +268,7 @@ class ReActVerifyIntegrationTest {
             ToolApprovalRegistry approvals = new ToolApprovalRegistry();
             ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
                     projectService, fileService, mock(McpToolBridge.class), ruleRepo,
+                    mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                     approvals, new ScopeConstraintService(),
                     new SessionPermissionTracker(), new PromptCatalog(new MockEnvironment()),
                     new com.capsule.agentkey.diagnostics.DiagnosticsService(

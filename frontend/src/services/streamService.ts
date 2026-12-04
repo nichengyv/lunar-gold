@@ -29,7 +29,9 @@ export interface StreamHooks {
   /** 第六十八批 A3：本轮执行 id，用于「撤回本轮」 */
   onTurnId?: (turnId: string) => void;
   onThinking?: (thought: string) => void;
-  onToolCall?: (tool: string, args: string) => void;
+  /** 模型真实推理内容增量（reasoning_content）；部分模型不返回 */
+  onReasoning?: (delta: string) => void;
+  onToolCall?: (tool: string, args: string, stepId?: string) => void;
   onToolResult?: (tool: string, data: { success: boolean; content?: string; error?: string; costMs?: number }) => void;
   /** Agent 提交或更新任务计划（update_plan 工具） */
   onPlan?: (plan: PlanSnapshot) => void;
@@ -124,9 +126,17 @@ async function consumeStream(
           /* 忽略解析失败 */
         }
         break;
+      case 'reasoning':
+        try {
+          hooks.onReasoning?.(JSON.parse(data).text || '');
+        } catch {
+          /* 忽略解析失败 */
+        }
+        break;
       case 'tool_call':
         try {
-          hooks.onToolCall?.(JSON.parse(data).tool, JSON.parse(data).args || '{}');
+          const obj = JSON.parse(data);
+          hooks.onToolCall?.(obj.tool, obj.args || '{}', obj.stepId);
         } catch {
           /* 忽略解析失败 */
         }

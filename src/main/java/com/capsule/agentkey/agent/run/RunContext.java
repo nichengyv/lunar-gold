@@ -1,6 +1,7 @@
 package com.capsule.agentkey.agent.run;
 
 import com.capsule.agentkey.diagnostics.DiagnosticsResult;
+import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.verify.VerifyResult;
 import lombok.extern.slf4j.Slf4j;
 
@@ -73,6 +74,17 @@ public final class RunContext {
      * 为 null 时沿用全局 {@code agent.spring-ai.base-url}；子 Run 从父上下文继承，避免落到别的厂商。
      */
     private volatile String modelBaseUrl;
+
+    /** child Run 的工具权限上限；root 不设置，仍允许运行中按会话调整权限 */
+    private volatile AgentPolicy.Permission permissionCeiling;
+
+    /** G2-01：child Run 的轮次硬上限；<=0 表示不额外限制（沿用推理档位） */
+    private volatile int maxToolRounds;
+    /** G2-01：child Run 的 token 硬上限；<=0 表示不额外限制 */
+    private volatile long maxTokens;
+
+    /** G2-02：child Run 的单次模型空闲超时（秒）；<=0 表示沿用全局配置 */
+    private volatile int idleTimeoutSeconds;
 
     /**
      * R7c：文件变更版本与验证覆盖版本。
@@ -251,6 +263,29 @@ public final class RunContext {
     /** 本轮模型调用的目标 base-url；null 表示用全局默认（单测/旧调用方） */
     public String modelBaseUrl() { return modelBaseUrl; }
     public void setModelBaseUrl(String modelBaseUrl) { this.modelBaseUrl = modelBaseUrl; }
+
+    public AgentPolicy.Permission permissionCeiling() { return permissionCeiling; }
+    public void setPermissionCeiling(AgentPolicy.Permission permissionCeiling) {
+        this.permissionCeiling = permissionCeiling;
+    }
+
+    /** G2-01：child Run 轮次上限；<=0 表示未设置 */
+    public int maxToolRounds() { return maxToolRounds; }
+    public void setMaxToolRounds(int maxToolRounds) {
+        this.maxToolRounds = Math.max(0, maxToolRounds);
+    }
+
+    /** G2-01：child Run token 上限；<=0 表示未设置 */
+    public long maxTokens() { return maxTokens; }
+    public void setMaxTokens(long maxTokens) {
+        this.maxTokens = Math.max(0, maxTokens);
+    }
+
+    /** G2-02：child Run 空闲超时（秒）；<=0 表示沿用全局配置 */
+    public int idleTimeoutSeconds() { return idleTimeoutSeconds; }
+    public void setIdleTimeoutSeconds(int idleTimeoutSeconds) {
+        this.idleTimeoutSeconds = Math.max(0, idleTimeoutSeconds);
+    }
 
     /** 已发生的文件变更版本；从未变更时为 0 */
     public long changeEpoch() { return changeEpoch.get(); }

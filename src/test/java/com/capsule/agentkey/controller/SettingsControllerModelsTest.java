@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * 模型目录：只按用户已存 Key 的 provider 动态列出可用模型。
- * 有 Key → 尝试远端 /models，拉不到返回空（不硬编码兜底）；
+ * 有 Key → 走服务的 60s 缓存拉远端 /models，拉不到返回空（不硬编码兜底）；
  * 完全没 Key → 返回空数组，前端提示用户先添加 API Key。
  */
 class SettingsControllerModelsTest {
@@ -48,23 +48,27 @@ class SettingsControllerModelsTest {
         SecurityContextHolder.clearContext();
     }
 
-    private UserApiKey deepSeekKey() {
+    private UserApiKey key(String provider) {
         UserApiKey key = new UserApiKey();
         key.setUserId(USER_ID);
-        key.setProvider("DEEPSEEK");
+        key.setProvider(provider);
         key.setEncryptedKey("cipher-text");
         return key;
     }
 
-    @SuppressWarnings("unchecked")
+    private UserApiKey deepSeekKey() {
+        return key("DEEPSEEK");
+    }
+
+    /** G5：设置接口统一返回 ApiResponse，这里取解包后的模型列表。 */
     private List<Map<String, Object>> body() {
-        return (List<Map<String, Object>>) controller.listModels().getBody();
+        return controller.listModels().getData();
     }
 
     @Test
     void 有Key时用账号实际可用模型() throws Exception {
         when(apiKeyService.listByUserId(USER_ID)).thenReturn(List.of(deepSeekKey()));
-        when(apiKeyService.listRemoteModels(USER_ID, "DEEPSEEK"))
+        when(apiKeyService.listRemoteModelsCached(USER_ID, "DEEPSEEK"))
                 .thenReturn(List.of("deepseek-flash", "deepseek-v4-pro"));
 
         List<Map<String, Object>> models = body();
@@ -79,9 +83,23 @@ class SettingsControllerModelsTest {
     }
 
     @Test
+    void 多个provider并行拉取后全部归入列表() throws Exception {
+        when(apiKeyService.listByUserId(USER_ID)).thenReturn(List.of(deepSeekKey(), key("SILICONFLOW")));
+        when(apiKeyService.listRemoteModelsCached(USER_ID, "DEEPSEEK"))
+                .thenReturn(List.of("deepseek-flash"));
+        when(apiKeyService.listRemoteModelsCached(USER_ID, "SILICONFLOW"))
+                .thenReturn(List.of("glm-5", "glm-5-air"));
+
+        List<Map<String, Object>> models = body();
+        assertEquals(java.util.Set.of("DEEPSEEK", "SILICONFLOW"),
+                models.stream().map(m -> (String) m.get("provider")).collect(java.util.stream.Collectors.toSet()),
+                "每个已配 Key 的 provider 的模型都要出现在列表里");
+    }
+
+    @Test
     void 模型条目带上推理强度能力() throws Exception {
         when(apiKeyService.listByUserId(USER_ID)).thenReturn(List.of(deepSeekKey()));
-        when(apiKeyService.listRemoteModels(USER_ID, "DEEPSEEK"))
+        when(apiKeyService.listRemoteModelsCached(USER_ID, "DEEPSEEK"))
                 .thenReturn(List.of("deepseek-chat", "third-party-model"));
 
         List<Map<String, Object>> models = body();
@@ -98,9 +116,9 @@ class SettingsControllerModelsTest {
     }
 
     @Test
-    void 实时拉取失败时不硬编码兜底返回空列表() throws Exception {
+    void 拉取失败时缓存层返回空列表不硬编码兜底() throws Exception {
         when(apiKeyService.listByUserId(USER_ID)).thenReturn(List.of(deepSeekKey()));
-        when(apiKeyService.listRemoteModels(USER_ID, "DEEPSEEK")).thenThrow(new RuntimeException("network down"));
+        when(apiKeyService.listRemoteModelsCached(USER_ID, "DEEPSEEK")).thenReturn(List.of());
 
         List<Map<String, Object>> models = body();
         assertEquals(List.of(), models,
@@ -113,7 +131,7 @@ class SettingsControllerModelsTest {
 
         List<Map<String, Object>> models = body();
 
-        verify(apiKeyService, never()).listRemoteModels(USER_ID, "DEEPSEEK");
+        verify(apiKeyService, never()).listRemoteModelsCached(USER_ID, "DEEPSEEK");
         assertEquals(List.of(), models,
                 "完全没配 Key 时不能预设任何模型，应由前端提示先添加 API Key");
     }

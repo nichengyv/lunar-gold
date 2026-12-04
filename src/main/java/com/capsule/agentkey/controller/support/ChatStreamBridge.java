@@ -79,6 +79,8 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     private final AtomicInteger turnRounds = new AtomicInteger(0);
     private final AtomicBoolean usagePersisted = new AtomicBoolean(false);
     private final StringBuilder traceThinking = new StringBuilder();
+    // 模型真实推理内容（reasoning_content），按增量累积后随轨迹落库
+    private final StringBuilder traceReasoning = new StringBuilder();
     private final List<Map<String, Object>> traceTools = new ArrayList<>();
     private final List<Map<String, Object>> traceSources = new ArrayList<>();
     private final List<Map<String, Object>> traceChanges = new ArrayList<>();
@@ -94,6 +96,9 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     // 让运行结束、刷新页面后仍能回看子任务时间线；SA-03 并行后可能被多个子任务线程写入
     private final Map<String, Map<String, Object>> traceSubtasks =
             java.util.Collections.synchronizedMap(new LinkedHashMap<>());
+    // 子任务首次出现时绑定的计划步骤 id，后续状态更新沿用，避免 in_progress 切换后漂移
+    private final Map<String, String> subtaskStepIds =
+            java.util.Collections.synchronizedMap(new HashMap<>());
     private final AtomicReference<String> runResultJson = new AtomicReference<>();
 
     public ChatStreamBridge(ChatSseChannel channel,
@@ -172,23 +177,78 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     }
 
     @Override
+    public void onReasoning(String reasoning) {
+        if (reasoning == null || reasoning.isEmpty()) {
+            return;
+        }
+        traceReasoning.append(reasoning);
+        try {
+            // 推理内容与最终回答分开下发，前端折叠在思考链里展示
+            Map<String, String> data = new HashMap<>();
+            data.put("text", reasoning);
+            channel.send("reasoning", mapper.writeValueAsString(data));
+        } catch (IOException e) {
+            channel.detached().set(true);
+            log.error("发送 reasoning 事件失败（客户端可能已断开）", e);
+        }
+    }
+
+    /** 当前计划中唯一进行中的步骤 id；计划未下发或没有 in_progress 时返回 null */
+    private String currentPlanStepId() {
+        Map<String, Object> plan = tracePlan.get();
+        if (plan == null) {
+            return null;
+        }
+        Object steps = plan.get("steps");
+        if (!(steps instanceof List<?> list)) {
+            return null;
+        }
+        for (Object raw : list) {
+            if (raw instanceof Map<?, ?> step && "in_progress".equals(step.get("status"))) {
+                Object id = step.get("id");
+                return id == null ? null : String.valueOf(id);
+            }
+        }
+        return null;
+    }
+
+    /** 子任务与计划步骤的绑定：首次出现时取当前进行中的步骤，之后沿用同一 id */
+    private String resolveSubtaskStepId(String subtaskId) {
+        if (subtaskId == null) {
+            return currentPlanStepId();
+        }
+        synchronized (subtaskStepIds) {
+            if (subtaskStepIds.containsKey(subtaskId)) {
+                return subtaskStepIds.get(subtaskId);
+            }
+            String current = currentPlanStepId();
+            subtaskStepIds.put(subtaskId, current);
+            return current;
+        }
+    }
+
+    @Override
     public void onToolCall(String toolName, String arguments) {
         try {
             // 第五十六批：记录工具阶段起始时间
             if (firstToolCallAt.get() == 0) firstToolCallAt.set(System.currentTimeMillis());
+            String stepId = currentPlanStepId();
             Map<String, Object> item = new HashMap<>();
             item.put("name", toolName);
             item.put("args", arguments == null ? "{}" : arguments);
             item.put("status", "running");
+            if (stepId != null) item.put("stepId", stepId);
             traceTools.add(item);
             Map<String, Object> data = new HashMap<>();
             data.put("tool", toolName);
             data.put("args", arguments);
             data.put("status", "calling");
+            if (stepId != null) data.put("stepId", stepId);
             // P4-04：先落事件表，再尝试推送；P6-06 断流后推送是 no-op，但事件必须完整
             Map<String, Object> persisted = new LinkedHashMap<>();
             persisted.put("tool", toolName);
             persisted.put("args", truncateForTrace(arguments, 1000));
+            if (stepId != null) persisted.put("stepId", stepId);
             appendRunEvent(AgentRunEvent.EventType.TOOL_CALL, persisted);
             channel.send("tool_call", mapper.writeValueAsString(data));
         } catch (IOException e) {
@@ -265,6 +325,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                 Map<String, Object> item = new HashMap<>();
                 item.put("title", step.title());
                 item.put("status", step.status());
+                if (step.id() != null) item.put("id", step.id());
                 list.add(item);
             }
             Map<String, Object> data = new HashMap<>();
@@ -343,6 +404,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             return;
         }
         // 父 Run 事件表只落轻量状态；子 Run 的完整事件在 child runId 下
+        String stepId = resolveSubtaskStepId(update.subtaskId());
         Map<String, Object> persisted = new LinkedHashMap<>();
         persisted.put("type", update.type());
         persisted.put("childRunId", update.childRunId());
@@ -354,12 +416,16 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         persisted.put("objective", truncateForTrace(update.objective(), 200));
         persisted.put("startedAt", update.startedAt() > 0 ? update.startedAt() : null);
         persisted.put("finishedAt", update.finishedAt() > 0 ? update.finishedAt() : null);
+        if (stepId != null) persisted.put("stepId", stepId);
         if (update.subtaskId() != null) {
             traceSubtasks.put(update.subtaskId(), persisted);
         }
         appendRunEvent(AgentRunEvent.EventType.SUBTASK, persisted);
         try {
-            channel.send("subtask", mapper.writeValueAsString(update));
+            // 记录上没有 stepId，序列化后补一个字段，避免改动 SubtaskUpdate 的所有构造点
+            Map<String, Object> payload = mapper.convertValue(update, Map.class);
+            if (stepId != null) payload.put("stepId", stepId);
+            channel.send("subtask", mapper.writeValueAsString(payload));
             switch (update.type()) {
                 case com.capsule.agentkey.agent.subtask.SubtaskUpdate.TYPE_APPROVAL -> {
                     // 复用审批卡片：带上 childRunId，前端不会把父 Run 置为等待审批
@@ -590,6 +656,10 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                 if (traceThinking.length() > 0) {
                     trace.put("thinking", truncateForTrace(traceThinking.toString(), 6000));
                 }
+                // 模型真实推理内容与合成思考分开存，前端折叠在思考链展开层
+                if (traceReasoning.length() > 0) {
+                    trace.put("reasoning", truncateForTrace(traceReasoning.toString(), 6000));
+                }
                 if (!traceTools.isEmpty()) trace.put("tools", traceTools);
                 if (!traceSources.isEmpty()) trace.put("sources", traceSources);
                 if (!traceChanges.isEmpty()) trace.put("changes", traceChanges);
@@ -613,6 +683,16 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                 // 耗时随轨迹落库，切回历史会话也能显示「已完成，用时…」
                 long totalMs = System.currentTimeMillis() - traceStartedAt;
                 trace.put("durationMs", totalMs);
+                // 本轮 token 用量随轨迹落库，刷新/切回历史会话后仍能显示输入输出 token
+                long turnPrompt = turnPromptTokens.get();
+                long turnCompletion = turnCompletionTokens.get();
+                if (turnPrompt > 0 || turnCompletion > 0) {
+                    Map<String, Object> usageTrace = new LinkedHashMap<>();
+                    usageTrace.put("promptTokens", turnPrompt);
+                    usageTrace.put("completionTokens", turnCompletion);
+                    usageTrace.put("totalTokens", turnPrompt + turnCompletion);
+                    trace.put("usage", usageTrace);
+                }
 
                 // 第五十六批：耗时口径拆分——写入三段耗时用于追踪面板 breakdown 展示
                 // setup: traceStartedAt → 第一次工具调用 或 第一个回答字符

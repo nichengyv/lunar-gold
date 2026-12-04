@@ -105,6 +105,7 @@ class ReActRepoMapInjectionTest {
                 new AgentDiagnosticsProperties(), List.of(new JavacDiagnosticsProvider()));
         ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
                 projectService, workspaceFileService(), mock(McpToolBridge.class), ruleRepo,
+                mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                 new ToolApprovalRegistry(), new ScopeConstraintService(),
                 new SessionPermissionTracker(), new PromptCatalog(new MockEnvironment()), diagnostics,
                 new VerifyService(new AgentVerifyProperties(), mock(CommandService.class)),

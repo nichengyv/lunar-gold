@@ -134,6 +134,20 @@ class UpdatePlanToolTest {
     }
 
     @Test
+    void 超长标题自动截断且计划仍提交() throws Exception {
+        String longTitle = "读取 src/inventory/StockLedger.java 并列出全部常量名、字面值与所在行号，"
+                + "同时说明每个常量的类型和初始值，并把用途、调用点与影响范围都写清楚，"
+                + "过程中不要创建新文件，也不要修改任何已有文件";
+        assertTrue(longTitle.length() > 80);
+
+        ToolResult result = run(new Object[]{longTitle, "pending"});
+
+        assertTrue(result.isSuccess(), result.getError());
+        assertEquals(80, WorkspaceContext.get().plan().get(0).title().length());
+        assertTrue(result.getContent().contains("已自动截断"), result.getContent());
+    }
+
+    @Test
     void 非法状态被拒绝() throws Exception {
         ToolResult result = run(new Object[]{"步骤", "running"});
 

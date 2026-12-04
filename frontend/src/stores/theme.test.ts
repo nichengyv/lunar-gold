@@ -91,3 +91,64 @@ describe('theme store 消息密度', () => {
     expect(document.documentElement.getAttribute('data-density')).toBe('compact');
   });
 });
+
+describe('theme store 会话字号', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.style.removeProperty('--chat-font-size');
+    setActivePinia(createPinia());
+    vi.resetModules();
+  });
+
+  it('默认 14px，init 时写入 --chat-font-size', async () => {
+    const { useThemeStore } = await import('./theme');
+    const store = useThemeStore();
+    expect(store.fontSize).toBe(14);
+
+    store.init();
+    expect(document.documentElement.style.getPropertyValue('--chat-font-size')).toBe('14px');
+  });
+
+  it('setFont 调整字号并持久化，越界值收敛到 12–18 范围', async () => {
+    const { useThemeStore, FONT_MIN_PX, FONT_MAX_PX } = await import('./theme');
+    const store = useThemeStore();
+
+    store.setFont(18);
+    expect(store.fontSize).toBe(18);
+    expect(localStorage.getItem('fontSize')).toBe('18');
+    expect(document.documentElement.style.getPropertyValue('--chat-font-size')).toBe('18px');
+
+    store.setFont(FONT_MAX_PX + 10);
+    expect(store.fontSize).toBe(FONT_MAX_PX);
+    store.setFont(FONT_MIN_PX - 10);
+    expect(store.fontSize).toBe(FONT_MIN_PX);
+  });
+
+  it('旧版三档存量值迁移为对应 px（small=13/medium=14/large=15）', async () => {
+    const { useThemeStore } = await import('./theme');
+
+    setActivePinia(createPinia());
+    localStorage.setItem('fontSize', 'small');
+    expect(useThemeStore().fontSize).toBe(13);
+
+    setActivePinia(createPinia());
+    localStorage.setItem('fontSize', 'medium');
+    expect(useThemeStore().fontSize).toBe(14);
+
+    setActivePinia(createPinia());
+    localStorage.setItem('fontSize', 'large');
+    expect(useThemeStore().fontSize).toBe(15);
+  });
+
+  it('非法或越界的存量值回落默认 14px', async () => {
+    const { useThemeStore } = await import('./theme');
+
+    setActivePinia(createPinia());
+    localStorage.setItem('fontSize', 'abc');
+    expect(useThemeStore().fontSize).toBe(14);
+
+    setActivePinia(createPinia());
+    localStorage.setItem('fontSize', '99');
+    expect(useThemeStore().fontSize).toBe(14);
+  });
+});

@@ -31,6 +31,7 @@ import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * P6-06：断流只停止推送，不得丢弃回答、改变终态或跳过事件落库。
@@ -267,6 +268,72 @@ class ChatStreamBridgeTest {
             // SA-02：引用事件不进父事件表，避免复制 child 载荷
             verify(agentRunService, never()).appendEvent(anyLong(), any(), anyMap());
             verify(agentRunService, never()).succeedIfActive(anyLong(), any());
+        } finally {
+            channel.emitter().complete();
+        }
+    }
+
+    @Test
+    void 计划下发步骤id且工具与子任务带stepId() throws Exception {
+        ChatSseChannel channel = mock(ChatSseChannel.class);
+        when(channel.detached()).thenReturn(new java.util.concurrent.atomic.AtomicBoolean(false));
+        ChatStreamBridge bridge = newBridge(channel);
+
+        bridge.onPlan(List.of(new com.capsule.agentkey.agent.run.PlanStep(
+                "查找问题", "in_progress", "p1", null)));
+
+        verify(channel).send(eq("plan"), argThat(json -> json.contains("\"id\":\"p1\"")));
+
+        bridge.onToolCall("read_file", "{}");
+        verify(channel).send(eq("tool_call"), argThat(json -> json.contains("\"stepId\":\"p1\"")));
+        verify(agentRunService).appendEvent(eq(99L), eq(AgentRunEvent.EventType.TOOL_CALL),
+                argThat(map -> "p1".equals(map.get("stepId"))));
+
+        // 子任务首次出现时绑定当前进行中的步骤，后续沿用
+        bridge.onSubtask(com.capsule.agentkey.agent.subtask.SubtaskUpdate.status(
+                99L, 700L, "sub-a", "RUNNING", "子任务开始执行"));
+        verify(channel).send(eq("subtask"), argThat(json -> json.contains("\"stepId\":\"p1\"")));
+        verify(agentRunService).appendEvent(eq(99L), eq(AgentRunEvent.EventType.SUBTASK),
+                argThat(map -> "p1".equals(map.get("stepId"))));
+    }
+
+    @Test
+    void 真实推理内容按增量下发() throws Exception {
+        ChatSseChannel channel = mock(ChatSseChannel.class);
+        when(channel.detached()).thenReturn(new java.util.concurrent.atomic.AtomicBoolean(false));
+        ChatStreamBridge bridge = newBridge(channel);
+
+        bridge.onReasoning("先看目录");
+        bridge.onReasoning("，再读文件");
+
+        verify(channel).send(eq("reasoning"), eq("{\"text\":\"先看目录\"}"));
+        verify(channel).send(eq("reasoning"), eq("{\"text\":\"，再读文件\"}"));
+    }
+
+    @Test
+    void 真实推理内容随助手消息trace落库() throws Exception {
+        ChatSseChannel channel = ChatSseChannel.open(1L);
+        channel.detached().set(true);
+        try {
+            ChatStreamBridge bridge = newBridge(channel);
+            bridge.beginTurn();
+            bridge.onReasoning("先看目录");
+            bridge.onReasoning("，再读文件");
+            bridge.onUsage(120L, 80L);
+            bridge.onChunk("完成");
+            bridge.onCompletion(new ReActAgentService.Completion(
+                    ReActAgentService.CompletionStatus.COMPLETED, "NO_VERIFICATION_REQUIRED", "完成", false));
+            bridge.onComplete();
+
+            ArgumentCaptor<String> trace = ArgumentCaptor.forClass(String.class);
+            verify(chatService).saveMessage(eq(1L), eq(10L), eq(ChatMessage.MessageRole.ASSISTANT),
+                    eq("完成"), isNull(), trace.capture());
+            JsonNode saved = new ObjectMapper().readTree(trace.getValue());
+            assertEquals("先看目录，再读文件", saved.get("reasoning").asText());
+            // token 用量随轨迹落库，刷新后仍能展示
+            assertEquals(120L, saved.get("usage").get("promptTokens").asLong());
+            assertEquals(80L, saved.get("usage").get("completionTokens").asLong());
+            assertEquals(200L, saved.get("usage").get("totalTokens").asLong());
         } finally {
             channel.emitter().complete();
         }

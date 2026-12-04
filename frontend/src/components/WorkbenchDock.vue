@@ -14,10 +14,6 @@
           变更
           <span v-if="changes.length" class="wb-tab-count">{{ changes.length }}</span>
         </button>
-        <button class="wb-tab" :class="{ active: chat.dockTab === 'plan' }" @click="select('plan')">
-          计划
-          <span v-if="planProgress.total" class="wb-tab-count">{{ planProgress.done }}/{{ planProgress.total }}</span>
-        </button>
         <button class="wb-tab" :class="{ active: chat.dockTab === 'trace' }" @click="select('trace')">
           追踪
           <span v-if="pendingApprovalCount" class="wb-tab-count wb-tab-warn">{{ pendingApprovalCount }}</span>
@@ -99,42 +95,6 @@
           <Icon name="file-text" :size="22" />
           <p>本会话还没有改动文件</p>
           <p class="wb-empty-sub">助手写入或修改文件后会出现在这里</p>
-        </div>
-      </template>
-
-      <!-- 计划：本轮 Agent 提交的任务步骤，实时显示 pending / in_progress / completed -->
-      <template v-else-if="chat.dockTab === 'plan'">
-        <template v-if="latestPlan">
-          <div class="plan-summary">
-            <div class="plan-summary-top">
-              <span class="plan-summary-title">本轮任务计划</span>
-              <span class="plan-summary-count">{{ planProgress.done }}/{{ planProgress.total }} 完成</span>
-            </div>
-            <div class="plan-progress-track">
-              <div class="plan-progress-bar" :style="{ width: planProgress.percent + '%' }"></div>
-            </div>
-          </div>
-          <div class="wb-list">
-            <div
-              v-for="(s, i) in latestPlan.steps"
-              :key="i"
-              class="plan-step"
-              :class="'is-' + s.status"
-            >
-              <span class="plan-step-mark">
-                <Icon v-if="s.status === 'completed'" name="check" :size="12" />
-                <span v-else-if="s.status === 'in_progress'" class="plan-step-dot"></span>
-                <span v-else class="plan-step-index">{{ i + 1 }}</span>
-              </span>
-              <span class="plan-step-title">{{ s.title }}</span>
-              <span class="plan-step-status">{{ planStatusLabel(s.status) }}</span>
-            </div>
-          </div>
-        </template>
-        <div v-else class="wb-empty">
-          <Icon name="clock" :size="22" />
-          <p>这一轮还没有任务计划</p>
-          <p class="wb-empty-sub">助手处理多步任务时会先列出步骤</p>
         </div>
       </template>
 
@@ -466,7 +426,7 @@ import * as agentApi from '../api/agent';
 import * as mcpApi from '../api/mcp';
 import type { McpStatusResponse } from '../api/mcp';
 import type { FileChange, SessionStats } from '../types/api';
-import type { ApprovalHistoryItem, PlanSnapshot, PlanStepStatus } from '../types/chat';
+import type { ApprovalHistoryItem } from '../types/chat';
 import Icon from './Icon.vue';
 import FileEditorPane from './FileEditorPane.vue';
 
@@ -854,36 +814,6 @@ const changes = computed(() => {
   return [...map.values()];
 });
 
-/** 最近一次提交的任务计划：运行中读实时快照，结束后只读最后一条助手消息 */
-const latestPlan = computed<PlanSnapshot | null>(() => {
-  // 运行中只认本次任务的实时快照，避免新任务开始时回落到上一个任务的计划
-  if (chat.isProcessing) return chat.livePlan?.steps?.length ? chat.livePlan : null;
-  // 结束后只认最后一条助手消息，更早的计划属于之前的任务
-  const last = [...chat.messages].reverse().find((m) => m.role === 'assistant');
-  return last?.plan?.steps?.length ? last.plan : null;
-});
-
-/** 计划完成进度：已完成数 / 总数 / 百分比；无计划时返回 0，模板可直接取值 */
-const planProgress = computed(() => {
-  const steps = latestPlan.value?.steps ?? [];
-  const done = steps.filter((s) => s.status === 'completed').length;
-  return {
-    done,
-    total: steps.length,
-    percent: steps.length ? Math.round((done / steps.length) * 100) : 0
-  };
-});
-
-function planStatusLabel(status: PlanStepStatus): string {
-  const map: Record<PlanStepStatus, string> = {
-    pending: '待开始',
-    in_progress: '进行中',
-    completed: '已完成',
-    aborted: '已中止'
-  };
-  return map[status] ?? status;
-}
-
 /** 第五十六批：耗时口径拆分 computed——算 setup/tools/answer 百分比 */
 const breakdownPercents = computed(() => {
   const bd = traceStats.value?.timeBreakdown;
@@ -919,7 +849,7 @@ function openChange(c: FileChange) {
   chat.openFile(c.path, changeLine(c));
 }
 
-function select(tab: 'changes' | 'docs' | 'file' | 'trace' | 'plan') {
+function select(tab: 'changes' | 'docs' | 'file' | 'trace') {
   chat.openDock(tab);
 }
 
@@ -1218,97 +1148,6 @@ async function closeTab(path: string) {
     flex-shrink: 0;
 }
 .wb-link:hover { text-decoration: underline; }
-
-/* ——— 计划面板 ——— */
-.plan-summary {
-  padding: 9px 10px 8px;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.plan-summary-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 7px;
-}
-.plan-summary-title {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text);
-}
-.plan-summary-count {
-  font-size: var(--fs-xs);
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-}
-.plan-progress-track {
-  height: 6px;
-  border-radius: 3px;
-  background: var(--surface-2);
-  overflow: hidden;
-}
-.plan-progress-bar {
-  height: 100%;
-  background: var(--primary);
-  border-radius: 3px;
-  transition: width var(--dur-base) ease;
-}
-.plan-step {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 8px;
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-sm);
-  color: var(--text);
-}
-.plan-step.is-completed .plan-step-title {
-  color: var(--text-secondary);
-  text-decoration: line-through;
-}
-.plan-step.is-in_progress {
-  background: var(--primary-light);
-}
-.plan-step-mark {
-  flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-}
-.plan-step.is-completed .plan-step-mark { color: var(--success); }
-.plan-step-index {
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.plan-step-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--primary);
-  animation: planPulse 1.2s ease-in-out infinite;
-}
-@keyframes planPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
-.plan-step-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.plan-step-status {
-  flex-shrink: 0;
-  font-size: 10px;
-  color: var(--text-secondary);
-}
-.plan-step.is-in_progress .plan-step-status { color: var(--primary); }
-.plan-step.is-completed .plan-step-status { color: var(--success); }
 
 /* ——— 第五十四批：追踪面板样式 ——— */
 /* 运行详情：默认收起，日常只看时间线 */

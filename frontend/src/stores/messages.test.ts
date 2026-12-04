@@ -39,4 +39,16 @@ describe('toUiMessage', () => {
 
     expect(msg.subtasks).toBeUndefined();
   });
+
+  it('从 trace 还原本轮 token 用量，刷新后仍能显示', () => {
+    const msg = toUiMessage({
+      role: 'ASSISTANT',
+      content: '完成',
+      trace: JSON.stringify({
+        usage: { promptTokens: 1200, completionTokens: 800, totalTokens: 2000 }
+      })
+    });
+
+    expect(msg.usage).toEqual({ promptTokens: 1200, completionTokens: 800, totalTokens: 2000 });
+  });
 });

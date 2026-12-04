@@ -166,7 +166,8 @@ class ReActDiagnosticsIntegrationTest {
                     new com.capsule.agentkey.config.AgentDiagnosticsProperties(),
                     List.of(new JavacDiagnosticsProvider()));
             ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
-                    projectService, fileService, mock(McpToolBridge.class), ruleRepo, approvals,
+                    projectService, fileService, mock(McpToolBridge.class), ruleRepo,
+                    mock(com.capsule.agentkey.service.AgentRulesFileService.class), approvals,
                     new ScopeConstraintService(), new SessionPermissionTracker(),
                     new PromptCatalog(new MockEnvironment()), diagnostics,
                     verifyServiceWithoutAutoDetect(),

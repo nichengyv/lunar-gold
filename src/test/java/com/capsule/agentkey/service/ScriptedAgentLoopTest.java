@@ -722,7 +722,8 @@ class ScriptedAgentLoopTest {
 
         return new ReActAgentService(client, registry, mock(DocumentService.class),
                 projectService, mock(WorkspaceFileService.class), mock(com.capsule.agentkey.mcp.McpToolBridge.class),
-                ruleRepo, new ToolApprovalRegistry(), new ScopeConstraintService(),
+                ruleRepo, mock(com.capsule.agentkey.service.AgentRulesFileService.class),
+                new ToolApprovalRegistry(), new ScopeConstraintService(),
                 new SessionPermissionTracker(), new PromptCatalog(new MockEnvironment()),
                 mock(com.capsule.agentkey.diagnostics.DiagnosticsService.class),
                 new VerifyService(new AgentVerifyProperties(), mock(CommandService.class)),

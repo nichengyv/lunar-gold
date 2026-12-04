@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 //把用户填写的第三方API-KEY加密后存入数据库
 @Service
 @Slf4j
@@ -61,6 +62,7 @@ public class ApiKeyService {
         }
         key.setBaseUrl(normalizedBaseUrl);
         repo.save(key);//存在则更新，不存在则插入
+        modelsCache.remove(modelsCacheKey(userId, normalized));
         log.info("API Key 已保存 [userId={}, provider={}, baseUrl={}]",
                 userId, normalized, normalizedBaseUrl == null ? "内置" : normalizedBaseUrl);
     }
@@ -195,6 +197,49 @@ public class ApiKeyService {
             throw new BusinessException("无权操作");
         }
         repo.delete(key);
+        modelsCache.remove(modelsCacheKey(userId, key.getProvider()));
+    }
+
+    // ========== 远端模型列表缓存 ==========
+    // /api/models 每次打开对话页/设置页都会触发，无缓存时每个已配 Key 的 provider 都要实时
+    // 打一次远端 GET /models（5s 连接 + 10s 读超时），网络稍慢整个页面就被拖住。
+    // 成功与失败都缓存：失败缓存空列表，provider 恢复前用户不会被反复卡住。
+    // Key 增删改时主动失效，保证保存后下一次请求就能拉到新列表。
+    private record CachedModels(List<String> models, long expiresAt) {}
+
+    private static final long MODELS_CACHE_TTL_MS = 60_000;
+    private final ConcurrentHashMap<String, CachedModels> modelsCache = new ConcurrentHashMap<>();
+
+    private static String modelsCacheKey(Long userId, String provider) {
+        return userId + ":" + ProviderCatalog.normalizeProvider(provider);
+    }
+
+    /** 清除某用户某 provider 的模型列表缓存（Key 保存/删除后调用） */
+    public void invalidateModelsCache(Long userId, String provider) {
+        modelsCache.remove(modelsCacheKey(userId, provider));
+    }
+
+    /**
+     * 带缓存的模型列表：60s TTL 内直接返回缓存；未命中实时拉取并把结果写入缓存。
+     * 拉取失败返回空列表不抛出——该 provider 视为暂无可用模型，由缓存挡住后续重试。
+     */
+    public List<String> listRemoteModelsCached(Long userId, String provider) {
+        String cacheKey = modelsCacheKey(userId, provider);
+        long now = System.currentTimeMillis();
+        CachedModels hit = modelsCache.get(cacheKey);
+        if (hit != null && hit.expiresAt() > now) {
+            return hit.models();
+        }
+        try {
+            List<String> models = listRemoteModels(userId, provider);
+            modelsCache.put(cacheKey, new CachedModels(List.copyOf(models), now + MODELS_CACHE_TTL_MS));
+            return models;
+        } catch (Exception e) {
+            log.warn("拉取模型列表失败，{}s 内不再重试 [userId={}, provider={}]: {}",
+                    MODELS_CACHE_TTL_MS / 1000, userId, provider, e.getMessage());
+            modelsCache.put(cacheKey, new CachedModels(List.of(), now + MODELS_CACHE_TTL_MS));
+            return List.of();
+        }
     }
 
     /**

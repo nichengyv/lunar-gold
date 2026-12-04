@@ -967,7 +967,8 @@ public class LongSessionLiveRunner {
                                           ToolRegistry tools, ToolApprovalRegistry approvals,
                                           CommandService commandService) {
         ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
-                projectService, fileService, mock(McpToolBridge.class), ruleRepo, approvals,
+                projectService, fileService, mock(McpToolBridge.class), ruleRepo,
+                mock(com.capsule.agentkey.service.AgentRulesFileService.class), approvals,
                 new ScopeConstraintService(), new SessionPermissionTracker(),
                 new PromptCatalog(new MockEnvironment()),
                 new DiagnosticsService(new AgentDiagnosticsProperties(), List.of(new JavacDiagnosticsProvider())),
@@ -1552,9 +1553,9 @@ public class LongSessionLiveRunner {
         }
     }
 
-    private static final class EvalChatModelConfig extends SpringAiChatModelConfig {
+    static final class EvalChatModelConfig extends SpringAiChatModelConfig {
         private final String evalBaseUrl;
-        private EvalChatModelConfig(String baseUrl) {
+        EvalChatModelConfig(String baseUrl) {
             super(baseUrl, "/v1/chat/completions", "", 3, 500, 60, 60, ObservationRegistry.NOOP);
             this.evalBaseUrl = baseUrl.replaceAll("/+$", "") + "/v1";
         }
@@ -1579,8 +1580,8 @@ public class LongSessionLiveRunner {
         RunHarness() {
             AgentRunRepository runRepo = mock(AgentRunRepository.class);
             AgentRunEventRepository eventRepo = mock(AgentRunEventRepository.class);
-            Map<Long, AgentRun> runs = new HashMap<>();
-            Map<Long, List<AgentRunEvent>> events = new HashMap<>();
+            Map<Long, AgentRun> runs = new java.util.concurrent.ConcurrentHashMap<>();
+            Map<Long, List<AgentRunEvent>> events = new java.util.concurrent.ConcurrentHashMap<>();
             AtomicLong ids = new AtomicLong(100);
             when(runRepo.save(any())).thenAnswer(inv -> {
                 AgentRun run = inv.getArgument(0);
@@ -1592,6 +1593,21 @@ public class LongSessionLiveRunner {
                 return run;
             });
             when(runRepo.findById(anyLong())).thenAnswer(inv -> Optional.ofNullable(runs.get(inv.getArgument(0))));
+            when(runRepo.findByParentRunIdAndDelegationId(anyLong(), anyString())).thenAnswer(inv -> {
+                Long parentRunId = inv.getArgument(0);
+                String delegationId = inv.getArgument(1);
+                return runs.values().stream()
+                        .filter(r -> parentRunId.equals(r.getParentRunId()))
+                        .filter(r -> delegationId.equals(r.getDelegationId()))
+                        .findFirst();
+            });
+            when(runRepo.findByParentRunIdOrderByIdAsc(anyLong())).thenAnswer(inv -> {
+                Long parentRunId = inv.getArgument(0);
+                return runs.values().stream()
+                        .filter(r -> parentRunId.equals(r.getParentRunId()))
+                        .sorted(Comparator.comparing(AgentRun::getId))
+                        .toList();
+            });
             // P0-2c：任务态投影依赖会话 Run 列表。不 stub 时 Mockito 默认返回空列表，
             // latestSessionTask 永远查不到上一轮计划，任务态注入在评测里形同虚设（steps=0）。
             when(runRepo.findByUserIdAndParentRunIdIsNullAndSessionIdOrderByCreateTimeDescIdDesc(anyLong(), anyLong()))
@@ -1635,7 +1651,8 @@ public class LongSessionLiveRunner {
             when(eventRepo.save(any())).thenAnswer(inv -> {
                 AgentRunEvent event = inv.getArgument(0);
                 event.setCreateTime(LocalDateTime.now());
-                events.computeIfAbsent(event.getRunId(), ignored -> new ArrayList<>()).add(event);
+                events.computeIfAbsent(event.getRunId(), ignored ->
+                        new java.util.concurrent.CopyOnWriteArrayList<>()).add(event);
                 return event;
             });
             when(eventRepo.findByRunIdOrderBySeqAsc(anyLong())).thenAnswer(inv ->

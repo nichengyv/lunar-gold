@@ -13,7 +13,7 @@ import java.util.Map;
  *
  * <p>本工具<b>不注册进 ToolRegistry</b>：它没有普通工具的执行语义，
  * 由 {@code AgentOrchestrator} 在工具循环最前面拦截，交给
- * {@link SubtaskRunCoordinator} 串行创建并执行子 Run。
+ * {@link SubtaskRunCoordinator} 按连续只读批有界并行执行，其余批次保持串行。
  *
  * <p>每个子任务必须带稳定 id、明确目标与验收契约（工件断言或验证要求），
  * 避免把没有证据的自然语言结论伪装成已完成交付。
@@ -27,13 +27,21 @@ public class DelegateSubtasksTool implements BaseTool {
 
     @Override
     public String getDescription() {
-        return "把一个大任务拆成最多 4 个串行子任务，每个子任务在独立子 Run 中执行并按验收契约验收。"
-                + "本工具必须是本轮唯一的工具调用；前一个子任务验收通过后才会启动下一个。"
+        return "把一个大任务拆成最多 4 个子任务，每个子任务在独立子 Run 中执行并按验收契约验收。"
+                + "准入：只有存在至少两个相互独立的读取目标，或需要 EXPLORE 与 REVIEW 交叉验证时才委派；"
+                + "单文件、单问题、无需交叉核对的只读调查请自己直接完成。"
+                + "委派会创建独立 child Run，简单任务委派是负收益。"
+                + "本工具必须是本轮唯一的工具调用；连续的 EXPLORE / REVIEW 只读子任务会在同一批中执行，"
+                + "服务端可让该批最多 2 路并行，调用方不得假设它们逐个串行完成。"
+                + "IMPLEMENT 与前后只读批保持串行，前一批全部验收后才启动后一批。"
                 + "每个子任务必须提供稳定 id、明确 objective 与 acceptance；没有验收契约的子任务不会被接受。"
                 + "role 决定子任务权限：EXPLORE / REVIEW 只读（只能用 report 验收，不能写文件、不能跑命令），"
                 + "IMPLEMENT 可写（用 artifacts 或 requireVerify 验收，且权限不会超过父任务）。"
                 + "failurePolicy 可选：REQUIRED（默认，失败则阻断整批委派）或 OPTIONAL（失败记错误、继续后续子任务）。"
-                + "contextBrief 可选：给子任务的精选事实摘要，不要拷贝整段对话。第一版不支持子任务再委派。";
+                + "contextBrief 可选：给子任务的精选事实摘要，不要拷贝整段对话。"
+                + "工具返回的 facts 数组是唯一事实源：最终答案中的常量名、字面值与行号必须逐字复制 "
+                + "facts[].value，不得改写大小写或字符顺序；factsComplete=false 表示子任务未产出结构化事实，"
+                + "此时必须先 read_file 自行核对再作答，不能只凭 summary 摘抄。第一版不支持子任务再委派。";
     }
 
     @Override
@@ -71,6 +79,12 @@ public class DelegateSubtasksTool implements BaseTool {
         failurePolicy.put("enum", List.of("REQUIRED", "OPTIONAL"));
         failurePolicy.put("description", "可选：REQUIRED（默认）失败阻断整批委派；OPTIONAL 失败记错误、继续后续子任务");
         props.put("failurePolicy", failurePolicy);
+
+        Map<String, Object> maxRounds = new HashMap<>();
+        maxRounds.put("type", "integer");
+        maxRounds.put("description", "可选：该子任务的工具轮次上限。不填则用角色默认（只读 12 / 可写 25）；"
+                + "仅在任务明显比同角色常规任务更复杂时指定，且不能超过角色默认的 2 倍（只读最多 24 / 可写最多 50）");
+        props.put("maxRounds", maxRounds);
 
         Map<String, Object> acceptance = new HashMap<>();
         acceptance.put("type", "object");

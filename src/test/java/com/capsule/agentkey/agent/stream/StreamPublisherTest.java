@@ -39,7 +39,7 @@ class StreamPublisherTest {
         });
 
         StreamPublisher.Turn turn = publisher.stream(client, "key", "model", List.of(), List.of(), null,
-                chunks::add, (p, c) -> usages.add(new long[]{p, c}),
+                chunks::add, (p, c, s) -> usages.add(new long[]{p, c}),
                 new AtomicLong(), new AtomicLong(), 0);
 
         assertEquals("hello", turn.text());
@@ -49,6 +49,8 @@ class StreamPublisherTest {
         assertEquals(2, usages.size());
         assertEquals(13, turn.promptTokens());
         assertEquals(7, turn.completionTokens());
+        // G2-03：provider 上报了 usage → REPORTED
+        assertEquals(StreamPublisher.UsageStatus.REPORTED, turn.usageStatus());
     }
 
     @Test
@@ -57,7 +59,7 @@ class StreamPublisherTest {
 
         TokenBudgetExceededException error = assertThrows(TokenBudgetExceededException.class,
                 () -> publisher.stream(client, "key", "model", List.of(), List.of(), null,
-                        chunk -> { }, (p, c) -> { },
+                        chunk -> { }, (p, c, s) -> { },
                         new AtomicLong(), new AtomicLong(), 10));
 
         assertEquals(150, error.getUsedTokens());
@@ -70,10 +72,50 @@ class StreamPublisherTest {
 
         RuntimeException error = assertThrows(RuntimeException.class,
                 () -> publisher.stream(client, "key", "model", List.of(), List.of(), null,
-                        chunk -> { }, (p, c) -> { },
+                        chunk -> { }, (p, c, s) -> { },
                         new AtomicLong(), new AtomicLong(), 0));
 
         assertEquals("boom", error.getCause().getMessage());
+    }
+
+    @Test
+    void G203_流中断有部分输出时估算用量并计入预算() {
+        // 模拟 G1 的场景：已输出部分内容后流中断，provider 不返回 usage
+        List<long[]> usages = new ArrayList<>();
+        ObjectNode userMsg = JsonNodeFactory.instance.objectNode();
+        userMsg.put("role", "user");
+        userMsg.put("content", "请读取文件并总结");
+        List<ObjectNode> messages = List.of(userMsg);
+
+        AgentClient client = client(cb -> {
+            cb.onChunk("已读到文件前半部分内容");
+            cb.onError(new IllegalStateException("模型空闲超时",
+                    new java.util.concurrent.TimeoutException("idle 60s")));
+        });
+
+        RuntimeException error = assertThrows(RuntimeException.class,
+                () -> publisher.stream(client, "key", "model", messages, List.of(), null,
+                        chunk -> { }, (p, c, s) -> usages.add(new long[]{p, c}),
+                        new AtomicLong(), new AtomicLong(), 0));
+
+        // 估算被调用且计入预算：prompt（消息）+ completion（已输出文本）均 > 0
+        assertEquals(1, usages.size(), "中断后必须用估算值补一次 usage");
+        assertTrue(usages.get(0)[0] > 0, "prompt 估算值应 > 0");
+        assertTrue(usages.get(0)[1] > 0, "completion 估算值应 > 0（有部分输出）");
+    }
+
+    @Test
+    void G203_无消息无输出时标记UNKNOWN且不静默归零() {
+        List<long[]> usages = new ArrayList<>();
+        AgentClient client = client(cb -> cb.onError(new IllegalStateException("boom")));
+
+        assertThrows(RuntimeException.class,
+                () -> publisher.stream(client, "key", "model", List.of(), List.of(), null,
+                        chunk -> { }, (p, c, s) -> usages.add(new long[]{p, c}),
+                        new AtomicLong(), new AtomicLong(), 0));
+
+        // messages 为空且无输出 → 无法估算 → UNKNOWN，不调用 usage（不伪造 0）
+        assertEquals(0, usages.size(), "UNKNOWN 状态不得伪造 0 值调用 usage");
     }
 
     private AgentClient client(java.util.function.Consumer<AgentStreamCallback> script) {

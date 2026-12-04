@@ -95,6 +95,7 @@ class ReActToolCallProtocolTest {
 
         ReActAgentService agent = new ReActAgentService(client, registry, mock(DocumentService.class),
                 projectService, mock(WorkspaceFileService.class), mock(McpToolBridge.class), ruleRepo,
+                mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                 new ToolApprovalRegistry(), new ScopeConstraintService(), new SessionPermissionTracker(),
                 new PromptCatalog(new MockEnvironment()), diagnosticsService,
                 new VerifyService(new AgentVerifyProperties(), mock(CommandService.class)),

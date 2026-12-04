@@ -201,6 +201,8 @@ public class SpringAiAgentClient implements AgentClient {
         // Spring AI 的流式 chunk 里工具调用仍是分片（id/name 首片出现，arguments 多片），
         // 这里按 id 累积；id 缺失的后续分片归到最近一个调用上。
         Map<String, ObjectNode> toolCallAcc = new LinkedHashMap<>();
+        // 部分模型把 reasoning_content 累计在每次 chunk 的 metadata 里，这里按已下发长度做后缀 diff
+        AtomicReference<String> reasoningSent = new AtomicReference<>("");
         try {
             ChatModel chatModel = modelConfig.create(apiKey, model,
                     options == null ? null : options.baseUrl());
@@ -209,6 +211,7 @@ public class SpringAiAgentClient implements AgentClient {
             // 包装 callback：onChunk 触发时标记 sentChunk
             AgentStreamCallback wrapped = new AgentStreamCallback() {
                 @Override public void onChunk(String c) { sentChunk.set(true); callback.onChunk(c); }
+                @Override public void onReasoning(String r) { callback.onReasoning(r); }
                 @Override public void onToolCalls(List<ObjectNode> tc) { callback.onToolCalls(tc); }
                 @Override public void onUsage(long promptTokens, long completionTokens) {
                     callback.onUsage(promptTokens, completionTokens);
@@ -223,11 +226,15 @@ public class SpringAiAgentClient implements AgentClient {
                 prompt = prompt.augmentSystemMessage(
                         system -> new SystemMessage(system.getText() + SessionMemoryAdvisor.section(memorySummary)));
             }
-            Duration idleTimeout = Duration.ofSeconds(modelConfig.idleTimeoutSeconds());
+            // G2-02：子 Run 可以按调用覆盖空闲超时；默认沿用全局配置，不盲目调大
+            long idleSeconds = options != null && options.idleTimeoutSeconds() != null
+                    && options.idleTimeoutSeconds() > 0
+                    ? options.idleTimeoutSeconds() : modelConfig.idleTimeoutSeconds();
+            Duration idleTimeout = Duration.ofSeconds(idleSeconds);
             chatModel.stream(prompt)
                     // P4-06：两个分片之间的最大空闲时间；模型卡住时尽快失败而不是无限等待
                     .timeout(idleTimeout)
-                    .doOnNext(response -> handleResponse(response, wrapped, toolCallAcc))
+                    .doOnNext(response -> handleResponse(response, wrapped, toolCallAcc, reasoningSent))
                     .doOnError(streamError::set)
                     .blockLast();
 
@@ -348,7 +355,8 @@ public class SpringAiAgentClient implements AgentClient {
     }
 
     private void handleResponse(ChatResponse response, AgentStreamCallback callback,
-                                Map<String, ObjectNode> toolCallAcc) {
+                                Map<String, ObjectNode> toolCallAcc,
+                                AtomicReference<String> reasoningSent) {
         if (response == null || response.getResults() == null) {
             return;
         }
@@ -373,9 +381,42 @@ public class SpringAiAgentClient implements AgentClient {
             if (text != null && !text.isEmpty()) {
                 callback.onChunk(text);
             }
+            emitReasoning(output, callback, reasoningSent);
             if (output.hasToolCalls()) {
                 accumulateToolCalls(output.getToolCalls(), toolCallAcc);
             }
+        }
+    }
+
+    /**
+     * 把 AssistantMessage metadata 里的 reasoning_content 按增量转发。
+     *
+     * <p>流式分片通常携带「累计推理文本」，因此按已下发长度取后缀；
+     * 若上游给的是单次增量（与前缀不一致），按新内容整段下发，避免丢字。
+     */
+    private void emitReasoning(AssistantMessage output, AgentStreamCallback callback,
+                               AtomicReference<String> reasoningSent) {
+        Map<String, Object> metadata = output.getMetadata();
+        if (metadata == null) {
+            return;
+        }
+        Object value = metadata.get("reasoningContent");
+        if (!(value instanceof String reasoning) || reasoning.isEmpty()) {
+            return;
+        }
+        String sent = reasoningSent.get();
+        if (reasoning.equals(sent)) {
+            return;
+        }
+        String delta;
+        if (reasoning.startsWith(sent)) {
+            delta = reasoning.substring(sent.length());
+        } else {
+            delta = reasoning;
+        }
+        reasoningSent.set(reasoning);
+        if (!delta.isEmpty()) {
+            callback.onReasoning(delta);
         }
     }
 

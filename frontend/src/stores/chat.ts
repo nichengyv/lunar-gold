@@ -118,9 +118,14 @@ export function normalizePermission(p: string | null | undefined): PermissionLev
   return 'MANUAL';
 }
 
-/** 工作区默认权限：兼容旧值（EXECUTE/WRITE → 手动审批），未设置按手动审批处理 */
-function projectDefaultPermission(): PermissionLevel {
-  return normalizePermission(useProjectStore().currentProject?.defaultPermission);
+/**
+ * 工作区默认权限：项目显式设置时优先（旧值 EXECUTE/WRITE → 手动审批）；
+ * 项目没设置时返回 null，交给用户全局默认，否则「用户默认 READ_ONLY」永远被 MANUAL 短路。
+ */
+function projectDefaultPermission(): PermissionLevel | null {
+  const raw = useProjectStore().currentProject?.defaultPermission;
+  if (!raw) return null;
+  return normalizePermission(raw);
 }
 
 /** 推理强度归一：只认四档，空值或历史脏值一律按自动，绝不猜测成某个具体档位 */
@@ -159,7 +164,7 @@ export const useChatStore = defineStore('chat', {
     fileFocusTick: 0,
     // 右侧工作台（变更 / 资料 / 当前文件）是否展开，以及当前停在哪个 tab
     dockOpen: false,
-    dockTab: 'changes' as 'changes' | 'docs' | 'file' | 'trace' | 'plan',
+    dockTab: 'changes' as 'changes' | 'docs' | 'file' | 'trace',
     pendingChips: [] as AttachmentChip[],
     // 各会话未发送的输入草稿（localStorage 持久化），切会话 / 刷新后回填
     drafts: loadDrafts(),
@@ -274,7 +279,7 @@ export const useChatStore = defineStore('chat', {
           this.model = this.defaultModel;
           this.provider = this.defaultProvider;
           this.reasoningEffort = this.defaultReasoningEffort;
-          this.permission = projectDefaultPermission() || this.defaultPermission;
+          this.permission = projectDefaultPermission() ?? this.defaultPermission;
         }
       } catch {
         // 用户没设置过 / 后端接口异常 → 保持前端硬编码默认值即可
@@ -356,7 +361,7 @@ export const useChatStore = defineStore('chat', {
     },
 
     /** 打开右侧工作台并切到指定 tab */
-    openDock(tab: 'changes' | 'docs' | 'file' | 'trace' | 'plan') {
+    openDock(tab: 'changes' | 'docs' | 'file' | 'trace') {
       this.dockTab = tab;
       this.dockOpen = true;
     },
@@ -422,13 +427,13 @@ export const useChatStore = defineStore('chat', {
       this.provider = this.defaultProvider;
       this.reasoningEffort = this.defaultReasoningEffort;
       // 权限取项目级默认（优先），没有则用全局默认
-      this.permission = projectDefaultPermission() || this.defaultPermission;
+      this.permission = projectDefaultPermission() ?? this.defaultPermission;
     },
 
     /** 项目设置里改了默认权限后调用：只影响还没开始的会话，不动已在进行中的会话 */
     syncDefaultPermission() {
       if (this.currentSessionId != null) return;
-      this.permission = projectDefaultPermission();
+      this.permission = projectDefaultPermission() ?? this.defaultPermission;
     },
 
     /** 会话头切换模型：同时记住模型所属 provider，否则多厂商下会打到错误的服务 */

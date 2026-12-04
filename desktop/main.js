@@ -39,6 +39,25 @@ ipcMain.handle('win:is-maximized', () => {
   return mainWindow.isMaximized();
 });
 
+// ---- preload IPC：在文件管理器中显示路径（设置页「打开」按钮 / 双击规则文件）----
+// 放行条件是「路径真实存在」：全局规则在应用数据目录，项目规则在工作区的任意盘符，
+// 不能再用数据目录白名单；渲染层本来就能通过后端间接读写这些位置，这里只做存在性校验。
+ipcMain.handle('files:reveal', (_e, targetPath) => {
+  try {
+    if (typeof targetPath !== 'string' || !targetPath) return false;
+    const resolved = path.resolve(targetPath);
+    if (!fs.existsSync(resolved)) return false;
+    if (fs.statSync(resolved).isDirectory()) {
+      shell.openPath(resolved);
+    } else {
+      shell.showItemInFolder(resolved);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+});
+
 if (!app.requestSingleInstanceLock()) {
   // 已有实例：直接退出，由已有实例把窗口拉到前台
   app.quit();

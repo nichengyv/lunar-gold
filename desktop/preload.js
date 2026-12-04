@@ -17,3 +17,11 @@ contextBridge.exposeInMainWorld('lunarWin', {
     return () => ipcRenderer.removeListener('win:maximize-changed', handler);
   }
 });
+
+/**
+ * 文件桥：在系统文件管理器中显示指定路径（文件则在所在目录中选中，目录则直接打开）。
+ * 主进程只校验路径真实存在；路径不存在或失败返回 false。
+ */
+contextBridge.exposeInMainWorld('lunarFiles', {
+  revealPath: (path) => ipcRenderer.invoke('files:reveal', path)
+});

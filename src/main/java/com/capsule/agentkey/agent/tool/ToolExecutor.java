@@ -80,7 +80,7 @@ public class ToolExecutor {
     public Outcome execute(String toolName, String arguments, Long userId, Long sessionId,
                            AgentPolicy.Permission policyPermission, AtomicBoolean cancelRequested,
                            ApprovalUi ui) {
-        AgentPolicy.Permission permission = permissionTracker.get(sessionId, policyPermission);
+        AgentPolicy.Permission permission = effectivePermission(sessionId, policyPermission);
         ApprovalGate.Risk risk = gate.assess(toolName, arguments, permission, sessionId);
         if (risk.requiresApproval()) {
             ToolApprovalRegistry.Pending pending =
@@ -94,6 +94,33 @@ public class ToolExecutor {
             }
         }
         return new Outcome(gate.dispatch(toolName, arguments, permission), risk.level(), false);
+    }
+
+    /** root 沿用会话实时权限；child 再受自身权限上限约束，只能收窄不能提权。 */
+    private AgentPolicy.Permission effectivePermission(Long sessionId,
+                                                       AgentPolicy.Permission policyPermission) {
+        AgentPolicy.Permission current = permissionTracker.get(sessionId, policyPermission);
+        WorkspaceContext context = WorkspaceContext.get();
+        AgentPolicy.Permission ceiling = context == null
+                ? null : context.runContext().permissionCeiling();
+        if (ceiling == null) {
+            return current;
+        }
+        if (current == null) {
+            return ceiling;
+        }
+        if (current == AgentPolicy.Permission.READ_ONLY
+                || ceiling == AgentPolicy.Permission.READ_ONLY) {
+            return AgentPolicy.Permission.READ_ONLY;
+        }
+        if (current == AgentPolicy.Permission.MANUAL
+                || ceiling == AgentPolicy.Permission.MANUAL) {
+            return AgentPolicy.Permission.MANUAL;
+        }
+        if (current == AgentPolicy.Permission.AUTO || ceiling == AgentPolicy.Permission.AUTO) {
+            return AgentPolicy.Permission.AUTO;
+        }
+        return AgentPolicy.Permission.FULL;
     }
 
     /**
@@ -129,7 +156,7 @@ public class ToolExecutor {
             return Map.of();
         }
 
-        AgentPolicy.Permission permission = permissionTracker.get(sessionId, policy.permission());
+        AgentPolicy.Permission permission = effectivePermission(sessionId, policy.permission());
         WorkspaceContext parent = WorkspaceContext.get();
         List<Future<ToolResult>> futures = new ArrayList<>(size);
         for (int i = start; i < end; i++) {

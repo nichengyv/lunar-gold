@@ -93,9 +93,15 @@ async function runStream(
   const thinkingThrottle = createFrameThrottle<string>((thought) => {
     aiMsg.thinking = thought;
   });
+  // 真实推理内容按增量到达，这里累计后合帧写入，避免每片都触发重渲染
+  let reasoningText = '';
+  const reasoningThrottle = createFrameThrottle<string>((full) => {
+    aiMsg.reasoning = full;
+  });
   const flushStreamedText = () => {
     contentThrottle.flush();
     thinkingThrottle.flush();
+    reasoningThrottle.flush();
   };
 
   try {
@@ -113,6 +119,10 @@ async function runStream(
         },
         onThinking: (thought) => {
           thinkingThrottle.push(thought);
+        },
+        onReasoning: (delta) => {
+          reasoningText += delta;
+          reasoningThrottle.push(reasoningText);
         },
         onSources: (sources) => {
           aiMsg.sources = sources;
@@ -153,6 +163,7 @@ async function runStream(
             objective: update.objective ?? prev.objective,
             startedAt: update.startedAt ?? prev.startedAt,
             finishedAt: update.finishedAt ?? prev.finishedAt,
+            stepId: update.stepId ?? prev.stepId,
             eventSeq: update.eventSeq ?? prev.eventSeq,
             eventCount: update.eventCount ?? prev.eventCount
           };
@@ -183,8 +194,14 @@ async function runStream(
           else aiMsg.changes.push(change);
           deps.markStage('modify');
         },
-        onToolCall: (tool, args) => {
-          aiMsg.tools.push({ name: tool, args, status: 'running', startedAt: Date.now() } as ToolInvocation);
+        onToolCall: (tool, args, stepId) => {
+          aiMsg.tools.push({
+            name: tool,
+            args,
+            status: 'running',
+            startedAt: Date.now(),
+            stepId
+          } as ToolInvocation);
           const stage = stageForTool(tool, !!stream.liveStageMarks.modify);
           if (stage) deps.markStage(stage);
         },

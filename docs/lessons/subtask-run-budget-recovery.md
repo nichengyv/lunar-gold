@@ -3,7 +3,7 @@
 > 日期：2026-12-01。
 > 状态：RS-01 已完成；64 例定向测试与后端全量 `mvn clean test` 均通过。
 > 范围：子智能体共享预算、断点续跑、成功结果复用与终态一致性。功能仍默认关闭，不包含并发或真实模型验收。
-> 实施规划：[analysis-reasoning-effort-and-subagents.md](../analysis-reasoning-effort-and-subagents.md)。
+> 实施规划：[子智能体实现总结](../agent-subtasks-summary.md)。
 
 ## 1. 缺陷现象
 

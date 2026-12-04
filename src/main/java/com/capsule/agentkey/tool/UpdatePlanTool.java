@@ -178,6 +178,7 @@ public class UpdatePlanTool implements BaseTool {
         Set<String> seenIds = new HashSet<>();
         List<String> correctedStepIds = new ArrayList<>();
         List<String> overriddenPaths = new ArrayList<>();
+        List<Integer> truncatedSteps = new ArrayList<>();
         int inProgress = 0;
         for (int i = 0; i < stepsNode.size(); i++) {
             JsonNode node = stepsNode.get(i);
@@ -186,7 +187,10 @@ public class UpdatePlanTool implements BaseTool {
                 return ToolResult.fail("第 " + (i + 1) + " 步缺少标题");
             }
             if (title.length() > MAX_TITLE_LENGTH) {
-                return ToolResult.fail("第 " + (i + 1) + " 步标题超过 " + MAX_TITLE_LENGTH + " 字");
+                // 子智能体实测会把整段目标抄成标题；截断而不是整次失败，避免一步写错让整份计划白提交
+                log.warn("第 {} 步标题超过 {} 字，已截断：{}", i + 1, MAX_TITLE_LENGTH, title);
+                truncatedSteps.add(i + 1);
+                title = title.substring(0, MAX_TITLE_LENGTH).trim();
             }
             String status = node.path("status").asText("").trim();
             if (!VALID_STATUS.contains(status)) {
@@ -296,6 +300,17 @@ public class UpdatePlanTool implements BaseTool {
         if (!overriddenPaths.isEmpty()) {
             message += "\n以下文件的验收断言以任务规格为准（已替换你声明的文本，规格断言不可改写）："
                     + String.join("、", new LinkedHashSet<>(overriddenPaths));
+        }
+        if (!truncatedSteps.isEmpty()) {
+            StringBuilder list = new StringBuilder();
+            for (int i = 0; i < truncatedSteps.size(); i++) {
+                if (i > 0) {
+                    list.append('、');
+                }
+                list.append(truncatedSteps.get(i));
+            }
+            message += "\n第 " + list + " 步标题超过 " + MAX_TITLE_LENGTH + " 字，已自动截断；"
+                    + "后续请用 " + MAX_TITLE_LENGTH + " 字以内重新描述";
         }
         return ToolResult.ok(declarationWarnings.isEmpty()
                 ? message

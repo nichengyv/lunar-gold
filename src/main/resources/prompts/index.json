@@ -13,7 +13,7 @@
       "version": "v2",
       "scenario": "coding",
       "path": "prompts/coding/system-v2.md",
-      "sha256": "07cde8e0e08d480c79cb6b560f1e25ab486ec98b90bab2afbc81bfa3fe863986",
+      "sha256": "ebc7e6e3e1f8a06b872bbf4b1d603b93acaa132783955f4996788139daa27fdf",
       "default": true
     },
     {
@@ -21,7 +21,7 @@
       "version": "v1",
       "scenario": "qa",
       "path": "prompts/qa/system-v1.md",
-      "sha256": "2bd68ad028962278c2e6b32fffc81251d343655f6a5c1c4732dde913dadb3548",
+      "sha256": "a986e2076c1d4bb5ca30c4e0aeb4e7a17ca50045467e273a01d51d2640e24f9e",
       "default": true
     },
     {
@@ -38,6 +38,14 @@
       "scenario": "tool-terminal",
       "path": "prompts/tool-notes/terminal-v1.md",
       "sha256": "66b2cf9242410c89d5cd1776bd125993b9a6dcea410bd701213986f0ec3b4ea9",
+      "default": true
+    },
+    {
+      "id": "tool-subtasks",
+      "version": "v1",
+      "scenario": "tool-subtasks",
+      "path": "prompts/tool-notes/subtask-delegation-v1.md",
+      "sha256": "178026bcafacd396581939ec76f35b4cf517284f10d9d9ccef4cac2fe52ec48d",
       "default": true
     }
   ]

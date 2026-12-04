@@ -96,7 +96,42 @@ CompletionStatus：COMPLETED / UNVERIFIED / INCOMPLETE
 
 - 自然结束时，只有模型通过 `update_plan` 显式提交的 `completed` 才保留；`pending/in_progress` 一律收口为 `aborted`。
 - 取消路径也会发送 completion 与 `onComplete`，避免 Run 停在 `RUNNING`。
-- 因为 P5-05/P5-06 未落地，当前不存在“文件修改后 `COMPLETED` 且已验证”的真实路径，验证覆盖率如实为 0。
+- 文件修改后的完成判定：verify 可用时按 `VERIFY_PASSED` / `VERIFY_FAILED` / `VERIFY_NOT_CONFIGURED` / `VERIFY_UNAVAILABLE` 判定；没有 verify 结果时退回编译诊断（`DIAGNOSTICS_PASSED` / `DIAGNOSTICS_FAILED`）；两者都没有才是 `UNVERIFIED`。不存在“改完即 `COMPLETED`”的路径。
+
+### 4.1 落库与传输位置
+
+| 状态 | 落库位置 | 传输位置 |
+|---|---|---|
+| `RunState` | `agent_run.state`（终态 `SUCCEEDED/FAILED/CANCELLED` 不可再迁移） | 运行状态接口（如会话最近一轮状态）与聊天 SSE 的 Run 状态字段 |
+| `CompletionStatus` | `agent_run_event`，事件类型 `COMPLETION`（`ChatStreamBridge.appendRunEvent`） | 聊天 SSE `completion` 事件（`status` + `reason`）；变更集结论由 `ChangeSetService` 重放 `COMPLETION` 事件得出 |
+
+判定规则：**判断任务是否成功看 `completion.status`，不看 `RunState`**。`RunState.SUCCEEDED` 只表示执行循环正常结束——取消、预算耗尽、审批拒绝也会以 `SUCCEEDED` 结束 Run，但 completion 是 `INCOMPLETE`。
+
+### 4.2 消费方清单与核对结论（G5-03）
+
+| 消费方 | 用法 | 结论 |
+|---|---|---|
+| 后端 `RunTermination` | 父 Run 收口前要求子 Run 全部 `SUCCEEDED` | 这是执行生命周期；子任务验收另由 `SubtaskResult.SUCCEEDED`（证据核对）表达，两者不混用 |
+| 后端 `ChangeSetService` | 重放 `COMPLETION` 事件，按 `INCOMPLETE` / `UNVERIFIED` 写变更集结论 | 正确 |
+| 后端 `ChatStreamBridge` | 发送 `completion` SSE 载荷并落事件表 | 正确 |
+| 前端 `ChatMessage.vue` / `ExecutionTimeline.vue` | 按 `completion.status` 渲染「未验证 / 未完成」 | 正确 |
+| 前端 `stores/chat.ts`（恢复轮询） | `result.state === 'SUCCEEDED'` 只表示传输恢复完成，随后重新拉取落库消息 | 语义正确，注释已说明模型/工具终态另由现有 UI 表达 |
+| 评测 `SubtaskDelegationLiveRunner` | `runSucceeded` 与 `qualityPassed` 分开统计 | 正确 |
+
+核对结论：未发现把 `RunState.SUCCEEDED` 直接当任务成功的调用方；本批只补文档，不改状态机。
+
+### 4.3 用量口径（G2-03）
+
+每次模型调用后由 `StreamPublisher` 给出 `usageStatus`：
+
+| 取值 | 含义 | 是否计入预算/账本 |
+|---|---|---|
+| `REPORTED` | provider 返回了 usage | 是 |
+| `ESTIMATED` | 流中断且已有部分输出，用 `TokenEstimator` 估算 | 是 |
+| `UNKNOWN` | 流中断且没有任何输出（或没有任何消息） | 否，不伪造 0 |
+
+- 预算账本（`RunBudget` 与 `AgentRun` 的 token 累计）扣减 `REPORTED + ESTIMATED`，保证「失败调用也付费」。
+- 分列展示在评测报告 `modelCallDetails[].usageStatus`；产品库只保存数值合计，不单列来源。
 
 ---
 

@@ -14,6 +14,7 @@ import com.capsule.agentkey.agent.subtask.SubtaskSpec;
 import com.capsule.agentkey.agent.tool.ToolExecutor;
 import com.capsule.agentkey.client.AgentClient;
 import com.capsule.agentkey.client.ModelCallOptions;
+import com.capsule.agentkey.exception.TokenBudgetExceededException;
 import com.capsule.agentkey.service.ReActAgentService.Completion;
 import com.capsule.agentkey.service.ReActAgentService.CompletionStatus;
 import com.capsule.agentkey.service.ReActAgentService.StreamCallback;
@@ -101,7 +102,21 @@ public class AgentOrchestrator {
                              /** R8c：固定段预算；为 null 时不上报上下文报告 */
                              ContextPipeline.SegmentBudget contextBudget,
                              /** R8c：每轮模型调用前的上下文报告出口；为 null 时不上报 */
-                             java.util.function.Consumer<Map<String, Object>> contextReportSink) {
+                             java.util.function.Consumer<Map<String, Object>> contextReportSink,
+                             /** G4-02：计划驱动暴露；always 模式为 null（工具已在进入循环前装配） */
+                             SubtaskExposure subtaskExposure) {
+    }
+
+    /**
+     * G4-02：运行中「补暴露」的描述。
+     *
+     * <p>起始轮未满足暴露条件时，{@code delegate_subtasks} 及其准入提示都不在上下文里；
+     * 主循环每轮模型调用前用 {@code shouldExposeNow} 读取最新计划，一旦出现第二个文件路径，
+     * 就把工具加入本轮 tools 并注入一次准入提示。已暴露不回收：模型可能已经基于它写过
+     * tool_calls，中途移除会在历史里留下悬空引用。
+     */
+    public record SubtaskExposure(ToolCallback tool, String admissionNote,
+                                  java.util.function.BooleanSupplier shouldExposeNow) {
     }
 
     private final AgentClient springAiClient;
@@ -121,6 +136,13 @@ public class AgentOrchestrator {
      * 大工作区里「每改一个文件就全量编译」会吃掉整轮时间预算，导致计划未完成就被迫收尾。
      */
     private static final long VERIFY_ROUND_THROTTLE_MS = 15_000L;
+
+    /**
+     * G3-06：委派工具结果的上下文上限。facts 清单 + 每个 child ≤2000 字摘要本身已有界，
+     * 不能沿用推理档位的工具结果上限（FAST=500）：那会把事实清单截成头 250 字符，
+     * 父 Agent 只能看到前两条事实，其余靠编（L3 实测漏项与幻觉的直接来源）。
+     */
+    private static final int DELEGATION_TOOL_CONTENT_LIMIT = 6000;
 
     public AgentOrchestrator(AgentClient springAiClient,
                              ToolExecutor toolExecutor,
@@ -150,7 +172,7 @@ public class AgentOrchestrator {
     public void run(Invocation invocation) {
         AgentPolicy policy = invocation.policy();
         List<ObjectNode> messages = invocation.messages();
-        List<ToolCallback> tools = invocation.tools();
+        List<ToolCallback> tools = new ArrayList<>(invocation.tools());
         String advisorSummary = invocation.advisorSummary();
         String workspacePath = invocation.workspacePath();
         Long userId = invocation.userId();
@@ -260,7 +282,12 @@ public class AgentOrchestrator {
             log.info("断点恢复委派：{}/{} 个子任务已产生结果", recovered.size(),
                     pending.getSpecs() == null ? 0 : pending.getSpecs().size());
         }
-        while (round < policy.reasoning().maxToolRounds()) {
+        // G2-01：child Run 可以带有自己的轮次硬上限，取档位上限与 child 上限的较小值；
+        // root 不设置，行为与旧版一致。
+        int roundLimit = runContext.maxToolRounds() > 0
+                ? Math.min(policy.reasoning().maxToolRounds(), runContext.maxToolRounds())
+                : policy.reasoning().maxToolRounds();
+        while (round < roundLimit) {
             //P6-06：只有用户显式停止才中止；客户端断流不会进入这里，Run 继续执行
             if (cancelRequested != null && cancelRequested.get()) {
                 log.info("用户已停止生成，中止 ReAct 推理 [round={}]", round + 1);
@@ -290,7 +317,7 @@ public class AgentOrchestrator {
             // R4：流式调用、chunk/usage 转发、tool_calls 聚合与 token 预算统一由 StreamPublisher 处理。
 
             // 预算告警：剩余 3 轮时提醒模型收口，避免把轮次浪费在无谓探索上
-            int remainingRounds = policy.reasoning().maxToolRounds() - round;
+            int remainingRounds = roundLimit - round;
             if (!budgetHintSent && remainingRounds <= 3) {
                 budgetHintSent = true;
                 ObjectNode hint = mapper.createObjectNode();
@@ -301,22 +328,50 @@ public class AgentOrchestrator {
             }
 
             long localUsedTokens = promptTokensTotal.get() + completionTokensTotal.get();
-            long turnMaxTokens = turnTokenLimit(budget, limits.maxTokensPerRun(), localUsedTokens);
-            StreamPublisher.UsageSink usageSink = (promptTokens, completionTokens) -> {
+            long turnMaxTokens = effectiveTokenLimit(budget, limits.maxTokensPerRun(),
+                    localUsedTokens, runContext.maxTokens());
+            StreamPublisher.UsageSink usageSink = (promptTokens, completionTokens, status) -> {
                 callback.onUsage(promptTokens, completionTokens);
                 if (budget != null) {
+                    // REPORTED + ESTIMATED 一并扣减；UNKNOWN 不扣（无法估算）
                     budget.addTokens(promptTokens + completionTokens);
                 }
             };
+            // G4-02：计划驱动暴露——每轮模型调用前按最新计划重判，
+            // 起始轮没暴露、计划补出第二个文件路径时，在本轮补入工具与准入提示。
+            revealSubtaskExposure(invocation.subtaskExposure(), tools, messages, round);
             List<ObjectNode> modelMessages = prepareContext(contextAssembler, messages, round,
                     initialContextStats, initialMessageCount, contextBudget, contextReportSink,
                     advisorSummary);
-            StreamPublisher.Turn turn = streamPublisher.stream(
-                    springAiClient, invocation.apiKey(), policy.model(),
-                    modelMessages, tools, advisorSummary,
-                    ModelCallOptions.ofEffort(policy.reasoningEffort().name(), runContext.modelBaseUrl()),
-                    callback::onChunk, usageSink,
-                    promptTokensTotal, completionTokensTotal, turnMaxTokens);
+            StreamPublisher.Turn turn;
+            try {
+                turn = streamPublisher.stream(
+                        springAiClient, invocation.apiKey(), policy.model(),
+                        modelMessages, tools, advisorSummary,
+                        modelCallOptions(policy, runContext),
+                        new StreamPublisher.ChunkSink() {
+                            @Override
+                            public void onChunk(String chunk) {
+                                callback.onChunk(chunk);
+                            }
+
+                            @Override
+                            public void onReasoning(String reasoning) {
+                                callback.onReasoning(reasoning);
+                            }
+                        }, usageSink,
+                        promptTokensTotal, completionTokensTotal, turnMaxTokens);
+            } catch (TokenBudgetExceededException e) {
+                if (runContext.maxTokens() > 0) {
+                    termination.stopWithCompletion(callback, workspaceChanged,
+                            "CHILD_TOKEN_BUDGET_EXCEEDED",
+                            "子任务超出 token 上限（agent.subtasks.child-max-tokens="
+                                    + runContext.maxTokens() + "），已停止。"
+                                    + "可以调高该配置后重试，或缩小子任务范围。");
+                    return;
+                }
+                throw e;
+            }
             String streamedText = turn.text();
             List<ObjectNode> streamedToolCalls = turn.toolCalls();
 
@@ -427,6 +482,10 @@ public class AgentOrchestrator {
                                     com.capsule.agentkey.agent.subtask.SubtaskSpec
                                             .MAX_SUBTASKS_PER_DELEGATION);
                         } catch (Exception e) {
+                            // G2-01：参数解析失败属于准入拒绝，父模型应直接自己完成而不是再次委派
+                            if (budget != null) {
+                                budget.markDelegationRejected("POLICY");
+                            }
                             delegated = ToolResult.fail("委派参数非法：" + e.getMessage());
                         }
                         if (specs != null) {
@@ -492,7 +551,7 @@ public class AgentOrchestrator {
                     String delegatedContent = delegated.isSuccess()
                             ? delegated.getContent() : "错误: " + delegated.getError();
                     delegatedMsg.put("content", toolContentFormatter.format(delegatedContent,
-                            policy.reasoning().toolContentLimit()));
+                            DELEGATION_TOOL_CONTENT_LIMIT));
                     messages.add(delegatedMsg);
                     if (cancelRequested != null && cancelRequested.get()) {
                         log.info("用户已停止生成，子智能体委派已中止");
@@ -763,20 +822,58 @@ public class AgentOrchestrator {
         messages.add(finalInstruction);
         //第三个参数传空工具列表：收尾这一次调用模型不能再发起 tool_calls，只能输出文本答案
         //R4：统一走 StreamPublisher，chunk/usage/预算判定与主循环一致
-        streamPublisher.stream(springAiClient, invocation.apiKey(), policy.model(),
-                prepareContext(contextAssembler, messages, round,
-                        initialContextStats, initialMessageCount, contextBudget, contextReportSink,
-                        advisorSummary), List.of(),
-                advisorSummary,
-                ModelCallOptions.ofEffort(policy.reasoningEffort().name(), runContext.modelBaseUrl()),
-                callback::onChunk, callback::onUsage,
-                promptTokensTotal, completionTokensTotal, limits.maxTokensPerRun());
+        try {
+            streamPublisher.stream(springAiClient, invocation.apiKey(), policy.model(),
+                    prepareContext(contextAssembler, messages, round,
+                            initialContextStats, initialMessageCount, contextBudget, contextReportSink,
+                            advisorSummary), List.of(),
+                    advisorSummary,
+                    modelCallOptions(policy, runContext),
+                    new StreamPublisher.ChunkSink() {
+                        @Override
+                        public void onChunk(String chunk) {
+                            callback.onChunk(chunk);
+                        }
+
+                        @Override
+                        public void onReasoning(String reasoning) {
+                            callback.onReasoning(reasoning);
+                        }
+                    }, (p, c, s) -> callback.onUsage(p, c),
+                    promptTokensTotal, completionTokensTotal,
+                    effectiveTokenLimit(budget, limits.maxTokensPerRun(),
+                            promptTokensTotal.get() + completionTokensTotal.get(),
+                            runContext.maxTokens()));
+        } catch (TokenBudgetExceededException e) {
+            if (runContext.maxTokens() > 0) {
+                termination.stopWithCompletion(callback, workspaceChanged,
+                        "CHILD_TOKEN_BUDGET_EXCEEDED",
+                        "子任务超出 token 上限（agent.subtasks.child-max-tokens="
+                                + runContext.maxTokens() + "），已停止。"
+                                + "可以调高该配置后重试，或缩小子任务范围。");
+                return;
+            }
+            throw e;
+        }
         // 批次 B 修复：finalizePlan 必须在 onComplete 之前推 plan 事件，
         // 因为 onComplete 发 SSE done 后前端就停止处理后续事件了
         termination.finalizePlan(callback);
-        callback.onCompletion(new Completion(CompletionStatus.INCOMPLETE, "MAX_TOOL_ROUNDS",
-                "已达到最大工具调用轮次，任务尚未确认完成。", workspaceChanged));
+        boolean childRoundCap = runContext.maxToolRounds() > 0
+                && roundLimit < policy.reasoning().maxToolRounds();
+        callback.onCompletion(new Completion(CompletionStatus.INCOMPLETE,
+                childRoundCap ? "CHILD_MAX_TOOL_ROUNDS" : "MAX_TOOL_ROUNDS",
+                childRoundCap
+                        ? "子任务达到工具轮次上限（" + runContext.maxToolRounds()
+                                + " 轮），任务尚未确认完成。"
+                        : "已达到最大工具调用轮次，任务尚未确认完成。",
+                workspaceChanged));
         callback.onComplete();
+    }
+
+    /** 本轮模型调用的选项；child Run 可带自己的空闲超时覆盖，root 保持全局配置 */
+    private static ModelCallOptions modelCallOptions(AgentPolicy policy, RunContext runContext) {
+        return ModelCallOptions.ofEffort(policy.reasoningEffort().name(),
+                runContext.modelBaseUrl(), runContext.idleTimeoutSeconds());
     }
 
     /**
@@ -790,6 +887,22 @@ public class AgentOrchestrator {
         }
         long remaining = budget.remainingTokens(fallbackMax);
         return remaining > 0 ? Math.max(0, localUsedTokens) + remaining : 0;
+    }
+
+    /**
+     * G2-01：本轮实际生效的 token 上限。
+     *
+     * <p>{@code runTokenCap <= 0} 时等价于 {@link #turnTokenLimit}（root 行为不变）；
+     * child Run 设置硬上限后取“共享预算剩余”与“child 累计上限”的较小正值，
+     * 保证 child 不会因为父共享预算宽松而无限膨胀。
+     */
+    static long effectiveTokenLimit(com.capsule.agentkey.agent.run.RunBudget budget,
+                                    long fallbackMax, long localUsedTokens, long runTokenCap) {
+        long limit = turnTokenLimit(budget, fallbackMax, localUsedTokens);
+        if (runTokenCap <= 0) {
+            return limit;
+        }
+        return limit <= 0 ? runTokenCap : Math.min(limit, runTokenCap);
     }
 
 
@@ -965,6 +1078,23 @@ public class AgentOrchestrator {
             Map<String, SubtaskSpec.FailurePolicy> policyById) {
         long accepted = results.stream().filter(SubtaskResult::accepted).count();
         StringBuilder sb = new StringBuilder();
+        // G3-06：结构化事实必须原样交给父 Agent。此前这里只回自然语言摘要，父 Agent 从未拿到
+        // facts 数组，只能重新转录，长答案下漏项严重（L3 实测每例漏 1-2 条）。
+        // 事实清单放在最前面：工具结果超限时按头尾截断，放尾部会被整段吃掉。
+        List<SubtaskResult> withFacts = results.stream()
+                .filter(r -> !r.facts().isEmpty()).toList();
+        if (!withFacts.isEmpty()) {
+            sb.append("结构化事实清单（唯一事实源；最终答案中的常量名、字面值、行号必须逐字复制，"
+                    + "不得改写、截断或省略）：\n");
+            for (SubtaskResult result : withFacts) {
+                for (com.capsule.agentkey.agent.subtask.Fact fact : result.facts()) {
+                    sb.append("- [").append(result.subtaskId()).append("] ")
+                            .append(fact.name()).append(" = ").append(fact.value())
+                            .append(" @ line ").append(fact.line())
+                            .append(" @ ").append(fact.path()).append('\n');
+                }
+            }
+        }
         sb.append("子任务执行结果（通过 ").append(accepted).append('/')
                 .append(results.size()).append("）：\n");
         for (SubtaskResult result : results) {
@@ -976,6 +1106,9 @@ public class AgentOrchestrator {
                 sb.append(" (run ").append(result.childRunId()).append(')');
             }
             sb.append("：").append(result.message() == null ? result.reason() : result.message());
+            if (result.accepted() && result.facts().isEmpty()) {
+                sb.append("（factsComplete=false：该子任务未产出结构化事实，作答前必须自行 read_file 核对）");
+            }
             sb.append('\n');
         }
         long requiredFailed = results.stream()
@@ -1008,6 +1141,33 @@ public class AgentOrchestrator {
         }
         messages.add(userMessage(content));
     }
+
+    /**
+     * G4-02：按最新计划决定是否补暴露 {@code delegate_subtasks}。
+     *
+     * <p>只在 plan-driven 模式（exposure 非 null）、工具尚未出现且门控判定为 true 时执行；
+     * 已暴露不回收，避免历史里出现「调用了本轮不存在的工具」的悬空引用。
+     * 工具与准入提示同进同退：只加工具不加提示会让模型用错，只加提示不加工具会让模型调用不存在的工具。
+     */
+    private void revealSubtaskExposure(SubtaskExposure exposure, List<ToolCallback> tools,
+                                       List<ObjectNode> messages, int round) {
+        if (exposure == null || exposure.tool() == null || exposure.shouldExposeNow() == null) {
+            return;
+        }
+        String toolName = exposure.tool().getToolDefinition().name();
+        for (ToolCallback tool : tools) {
+            if (toolName.equals(tool.getToolDefinition().name())) {
+                return;
+            }
+        }
+        if (!exposure.shouldExposeNow().getAsBoolean()) {
+            return;
+        }
+        tools.add(exposure.tool());
+        addUserMessage(messages, exposure.admissionNote());
+        log.info("计划驱动暴露：第 {} 轮补入 {} 与准入提示", round + 1, toolName);
+    }
+
 
     /** R4：统一的 user 消息节点，供 nudge / 诊断 / 计划快照复用 */
     private ObjectNode userMessage(String content) {

@@ -42,7 +42,7 @@ class SubtaskStreamCallbackTest {
 
     private SubtaskSpec exploreSpec() {
         return new SubtaskSpec("sub-a", "调查登录流程", SubtaskSpec.Role.EXPLORE, null,
-                SubtaskSpec.FailurePolicy.REQUIRED, new PlanStep.Acceptance(List.of(), false, true));
+                SubtaskSpec.FailurePolicy.REQUIRED, new PlanStep.Acceptance(List.of(), false, true), null);
     }
 
     @Test

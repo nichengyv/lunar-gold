@@ -262,27 +262,32 @@ public class AgentRunService {
      *
      * <p>只在子 Run 到达终态后调用一次：会话用量查询只统计顶层 Run，
      * 子 Run 行保留用于审计，但不会与父 Run 双计。
+     *
+     * @return 本次实际汇总的 prompt + completion；没有可汇总用量时为 0
      */
     @Transactional
-    public void addSubtaskUsageToParent(Long parentRunId, Long childRunId) {
+    public long addSubtaskUsageToParent(Long parentRunId, Long childRunId) {
         if (parentRunId == null || childRunId == null) {
-            return;
+            return 0L;
         }
         AgentRun child = runRepo.findById(childRunId).orElse(null);
         if (child == null) {
-            return;
+            return 0L;
         }
         long prompt = child.getPromptTokens();
         long completion = child.getCompletionTokens();
         if (prompt <= 0 && completion <= 0) {
-            return;
+            return 0L;
         }
-        runRepo.findById(parentRunId).ifPresent(parent -> {
-            parent.setPromptTokens(parent.getPromptTokens() + prompt);
-            parent.setCompletionTokens(parent.getCompletionTokens() + completion);
-            parent.setTotalTokens(parent.getPromptTokens() + parent.getCompletionTokens());
-            runRepo.save(parent);
-        });
+        AgentRun parent = runRepo.findById(parentRunId).orElse(null);
+        if (parent == null) {
+            return 0L;
+        }
+        parent.setPromptTokens(parent.getPromptTokens() + prompt);
+        parent.setCompletionTokens(parent.getCompletionTokens() + completion);
+        parent.setTotalTokens(parent.getPromptTokens() + parent.getCompletionTokens());
+        runRepo.save(parent);
+        return prompt + completion;
     }
 
     // ---------------------------------------------------------------------
@@ -753,5 +758,46 @@ public class AgentRunService {
         appendInternal(runId, EventType.STATE_CHANGED, payload);
         log.info("显式续跑运行：runId={}, from={}", runId, from);
         return saved;
+    }
+
+    /**
+     * G2-02：只读 child 在已输出部分内容后流中断，允许把<b>同一个</b> child Run
+     * 放回 RUNNING 做一次有界重试。
+     *
+     * <p>单独开这个入口而不是放宽 {@link #isResumable}：显式续跑面向用户，
+     * 只认「进程重启中断」；这里的自动化重试只接受协调器写入的
+     * {@code CHILD_PROVIDER_STALL_AFTER_PARTIAL}，且必须已有断点，避免重复执行已发生副作用。
+     *
+     * @return true 表示已置回 RUNNING，可以安全复用原 delegationId 继续；false 表示不具备重试条件
+     */
+    @Transactional
+    public boolean prepareStallRetry(Long runId) {
+        if (runId == null) {
+            return false;
+        }
+        AgentRun run = runRepo.findById(runId).orElse(null);
+        if (run == null
+                || run.getState() != RunState.FAILED
+                || !com.capsule.agentkey.agent.subtask.SubtaskFailureClassifier
+                        .CODE_PROVIDER_STALL_AFTER_PARTIAL.equals(run.getErrorCode())
+                || run.getCheckpointJson() == null
+                || run.getCheckpointJson().isBlank()) {
+            return false;
+        }
+        RunState from = run.getState();
+        run.setState(RunState.RUNNING);
+        run.setErrorCode(null);
+        run.setErrorMessage(null);
+        run.setEndTime(null);
+        runRepo.save(run);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("fromState", from);
+        payload.put("targetState", RunState.RUNNING);
+        payload.put("retried", true);
+        payload.put("reason", com.capsule.agentkey.agent.subtask.SubtaskFailureClassifier
+                .CODE_PROVIDER_STALL_AFTER_PARTIAL);
+        appendInternal(runId, EventType.STATE_CHANGED, payload);
+        log.info("只读子任务中断重试：runId={}, from={}", runId, from);
+        return true;
     }
 }

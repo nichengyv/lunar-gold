@@ -64,6 +64,20 @@ function storedDensity(): Density {
   return localStorage.getItem(DENSITY_KEY) === 'compact' ? 'compact' : 'comfortable';
 }
 
+/** 字号由用户自选（px），默认 14px（对齐 DeepSeek 正文档），范围 12–18px */
+export const DEFAULT_FONT_PX = 14;
+export const FONT_MIN_PX = 12;
+export const FONT_MAX_PX = 18;
+/** 老版本存的是 small/medium/large 三档，读到的旧值迁移成对应 px */
+const LEGACY_FONT_PX: Record<string, number> = { small: 13, medium: 14, large: 15 };
+
+function storedFontPx(): number {
+  const raw = localStorage.getItem(FONT_KEY);
+  if (raw && LEGACY_FONT_PX[raw] !== undefined) return LEGACY_FONT_PX[raw];
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= FONT_MIN_PX && n <= FONT_MAX_PX ? Math.round(n) : DEFAULT_FONT_PX;
+}
+
 /** 写入 data-density；舒适档移除属性，样式默认即为舒适 */
 function applyDensity(density: Density) {
   const root = document.documentElement;
@@ -71,20 +85,17 @@ function applyDensity(density: Density) {
   else root.removeAttribute('data-density');
 }
 
-function applyFont(size: 'small' | 'medium' | 'large') {
-  const root = document.documentElement;
-  const map: Record<string, string> = { small: '13px', medium: '14px', large: '15px' };
-  root.style.setProperty('--fs-base', map[size]);
-  root.style.setProperty('--fs-sm', size === 'small' ? '12px' : size === 'medium' ? '13px' : '14px');
-  root.style.setProperty('--fs-xs', size === 'small' ? '11px' : size === 'medium' ? '12px' : '13px');
-  localStorage.setItem(FONT_KEY, size);
+/** 字号只作用于会话内容（用户提问与模型回答），界面其余部分固定用 --fs-* 设计档 */
+function applyFont(px: number) {
+  document.documentElement.style.setProperty('--chat-font-size', `${px}px`);
+  localStorage.setItem(FONT_KEY, String(px));
 }
 
 export const useThemeStore = defineStore('theme', {
   state: () => ({
     // 默认深色：开发者工具的使用场景多在编辑器旁边，亮色太刺眼；用户手动切换后以 localStorage 为准
     isDark: resolveInitialDark(),
-    fontSize: (localStorage.getItem(FONT_KEY) as 'small' | 'medium' | 'large') || 'medium',
+    fontSize: storedFontPx(),
     reduceMotion: initialReduceMotion(),
     density: storedDensity() as Density
   }),
@@ -103,9 +114,10 @@ export const useThemeStore = defineStore('theme', {
     toggle() {
       this.set(!this.isDark);
     },
-    setFont(size: 'small' | 'medium' | 'large') {
-      this.fontSize = size;
-      applyFont(size);
+    setFont(px: number) {
+      const clamped = Math.min(FONT_MAX_PX, Math.max(FONT_MIN_PX, Math.round(px)));
+      this.fontSize = clamped;
+      applyFont(clamped);
     },
     /** P5-09：切换消息密度，只改根节点属性与持久化值 */
     setDensity(density: Density) {
