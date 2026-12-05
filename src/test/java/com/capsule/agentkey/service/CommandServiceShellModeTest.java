@@ -1,0 +1,110 @@
+package com.capsule.agentkey.service;
+
+import com.capsule.agentkey.exception.BusinessException;
+import com.capsule.agentkey.service.sandbox.ProcessSandbox;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Locale;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** P1-2：shell 执行分支（docs/COMMAND_SHELL_MODE_PLAN.md） */
+class CommandServiceShellModeTest {
+
+    private CommandService svc;
+    private Path tempDir;
+
+    @BeforeEach
+    void setup() throws Exception {
+        tempDir = Files.createTempDirectory("shellmode-");
+        tempDir.toFile().deleteOnExit();
+        svc = new CommandService(new WorkspaceFileService(), ProcessSandbox.NONE);
+        set("enabled", true);
+        set("commandMode", "shell");
+        set("commandShell", "cmd");
+        set("defaultTimeoutSeconds", 10);
+        set("maxTimeoutSeconds", 30);
+        set("maxOutputBytes", 8192);
+        set("dockerMode", "never");
+        set("shellAllowRaw", "echo *, ping *, sleep *, python *");
+    }
+
+    private void set(String field, Object value) throws Exception {
+        Field f = CommandService.class.getDeclaredField(field);
+        f.setAccessible(true);
+        f.set(svc, value);
+    }
+
+    private static boolean windows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    @Test
+    void shell模式执行串联命令() {
+        String command = windows() ? "echo hello & echo world" : "echo hello; echo world";
+        CommandService.CommandResult result = svc.run(tempDir.toString(), command, null, 10, null);
+        assertEquals(0, result.exitCode(), result.output());
+        assertTrue(result.output().contains("hello"), result.output());
+        assertTrue(result.output().contains("world"), result.output());
+        assertFalse(result.timedOut());
+    }
+
+    @Test
+    void 引号内分号在shell模式下不被误判() {
+        assertDoesNotThrow(() -> svc.validate(tempDir.toString(), "echo \"a;b\"", null));
+    }
+
+    @Test
+    void 内联python通过策略预检() {
+        // restricted 模式会以 eval 参数拒绝；shell 模式交给策略与审批
+        assertDoesNotThrow(() -> svc.validate(tempDir.toString(), "python -c \"print('hi')\"", null));
+    }
+
+    @Test
+    void 内置拒绝列表仍然优先() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> svc.validate(tempDir.toString(), "git push --force origin main", null));
+        assertTrue(ex.getMessage().contains("git push --force"), ex.getMessage());
+    }
+
+    @Test
+    void 未命中允许列表时拒绝() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> svc.validate(tempDir.toString(), "npm test", null));
+        assertTrue(ex.getMessage().contains("允许列表"), ex.getMessage());
+    }
+
+    @Test
+    void 输出超限时截断() throws Exception {
+        set("maxOutputBytes", 10);
+        CommandService.CommandResult result = svc.run(tempDir.toString(),
+                "echo 12345678901234567890", null, 10, null);
+        assertTrue(result.truncated());
+        assertTrue(result.output().length() <= 10, result.output());
+    }
+
+    @Test
+    void 超时终止shell命令() {
+        String command = windows() ? "ping -n 5 127.0.0.1" : "sleep 3";
+        CommandService.CommandResult result = svc.run(tempDir.toString(), command, null, 1, null);
+        assertTrue(result.timedOut());
+        assertNotEquals(0, result.exitCode());
+    }
+
+    @Test
+    void restricted模式不受shell开关影响() throws Exception {
+        set("commandMode", "restricted");
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> svc.validate(tempDir.toString(), "npm test; npm run build", null));
+        assertTrue(ex.getMessage().contains("拆成多次"), ex.getMessage());
+    }
+}

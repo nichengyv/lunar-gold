@@ -43,7 +43,9 @@ class SettingsControllerDefaultsTest {
     void setUp() {
         settingRepo = mock(UserSettingRepository.class);
         controller = new SettingsController(settingRepo, mock(ApiKeyService.class),
-                mock(WebSearchSettingsService.class), new ModelCapabilityRegistry(null),
+                mock(WebSearchSettingsService.class),
+                mock(com.capsule.agentkey.service.CommandSettingsService.class),
+                new ModelCapabilityRegistry(null),
                 new com.capsule.agentkey.client.ProviderCatalog());
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(USER_ID, null, List.of()));

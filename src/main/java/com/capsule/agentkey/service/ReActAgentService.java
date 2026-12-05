@@ -117,6 +117,10 @@ public class ReActAgentService {
             "${agent.budget.tool-spill-dir:${user.home}/.lunargold/tool-results}")
     private String toolSpillDir = System.getProperty("user.home") + "/.lunargold/tool-results";
 
+    /** 命令执行模式：shell 时审批卡片提示「由系统 shell 解释」，与 RunCommandTool 的描述保持一致 */
+    @org.springframework.beans.factory.annotation.Value("${workspace.command.mode:restricted}")
+    private String commandMode = "restricted";
+
     // P5-13：连续相同调用/失败达到阈值后安全停止，0 表示关闭对应检测
     @org.springframework.beans.factory.annotation.Value("${agent.loop.no-progress.max-repeats:3}")
     private int maxRepeatedToolCalls = 3;
@@ -315,6 +319,9 @@ public class ReActAgentService {
                     String cwd = node.path("cwd").asText("");
                     int timeout = node.path("timeout").asInt(0);
                     String note = timeout > 0 ? "超时上限 " + timeout + " 秒" : "默认超时 120 秒";
+                    if ("shell".equalsIgnoreCase(commandMode == null ? "" : commandMode.trim())) {
+                        note = "Shell 模式 · " + note;
+                    }
                     return new com.capsule.agentkey.dto.ApprovalPreview(
                             "command", cwd, command, null, 0, 0, false, note);
                 }

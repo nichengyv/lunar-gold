@@ -33,6 +33,15 @@ public interface BaseTool {
     Map<String, Object> getParametersSchema();
 
     /**
+     * 审批前预检：返回 null 表示通过；返回非空字符串表示这条调用注定会失败，
+     * 直接把错误回给模型，不创建审批。用于命令语法/白名单等确定性校验，
+     * 避免用户批准一条无论如何都执行不了的操作。
+     */
+    default String preflight(JsonNode arguments) {
+        return null;
+    }
+
+    /**
      * 执行工具
      * @param arguments 拿LLM 传来的参数 JSON（执行逻辑）
      *                  执行业务，由dispatch调度执行

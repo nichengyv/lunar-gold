@@ -76,3 +76,30 @@ export function updateWebSearch(enabled: boolean): Promise<WebSearchState> {
 export function getHealth(): Promise<HealthInfo> {
   return http.get<never, ApiResponse<HealthInfo>>('/api/health').then(unwrap);
 }
+
+// ========== 命令执行规则（docs/COMMAND_SHELL_MODE_PLAN.md P1-4） ==========
+
+export interface CommandSettings {
+  /** 服务端执行模式：shell / restricted（只读，不提供 UI 切换） */
+  mode: string;
+  /** Windows 下使用的 shell：cmd / powershell */
+  shellType: string;
+  /** 当前是否 shell 执行 */
+  shellMode: boolean;
+  /** 用户配置的允许规则原文；为空表示使用内置默认列表 */
+  allow: string;
+  /** 用户追加的拒绝规则原文 */
+  deny: string;
+  /** 内置默认允许规则（只读） */
+  defaultAllow: string[];
+  /** 内置拒绝规则（只读，不可删除） */
+  builtinDeny: string[];
+}
+
+export function getCommandSettings(): Promise<CommandSettings> {
+  return http.get<never, ApiResponse<CommandSettings>>('/api/settings/command').then(unwrap);
+}
+
+export function updateCommandSettings(body: { allow: string; deny: string }): Promise<CommandSettings> {
+  return http.put<never, ApiResponse<CommandSettings>>('/api/settings/command', body).then(unwrap);
+}

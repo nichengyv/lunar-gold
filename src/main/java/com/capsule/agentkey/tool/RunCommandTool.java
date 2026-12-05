@@ -23,6 +23,10 @@ public class RunCommandTool implements BaseTool {
     private final ProjectService projectService;
     private final CommandService commandService;
 
+    /** 执行模式决定给模型的说明：shell 允许管道/串联/内联脚本，restricted 不允许 */
+    @org.springframework.beans.factory.annotation.Value("${workspace.command.mode:restricted}")
+    private String commandMode = "restricted";
+
     /** 这些目录里通常是依赖/构建产物，内容变化不展示给用户，避免「改了 3000 个文件」的噪音 */
     private static final Set<String> SKIP_DIRS = Set.of(
             ".git", "node_modules", "target", "build", "dist", ".idea", ".gradle",
@@ -47,6 +51,19 @@ public class RunCommandTool implements BaseTool {
 
     @Override
     public String getDescription() {
+        if (shellMode()) {
+            return "在项目工作区内执行终端命令（由系统 shell 解释）。用途：构建（mvn/gradle/npm build）、"
+                    + "测试（mvn test/npm test）、查看版本（mvn -version/node -v）、"
+                    + "启动开发服务器（npm run dev）、git 状态等。"
+                    + "规则：\n"
+                    + "1. 直接写完整命令，可使用管道（|）、串联（&& 或 ;）、重定向（>）与内联脚本（如 python -c）\n"
+                    + "2. 命令需命中允许列表；拒绝列表中的危险命令会被直接拦截\n"
+                    + "3. 默认 120 秒超时，构建/测试类命令请显式传 timeout=300（最大 600）\n"
+                    + "4. 执行前可能需要用户审批；被拒绝时请换方案，不要重复提交同一条命令\n"
+                    + "5. 命令失败会返回退出码和输出，请据此修复后重试\n"
+                    + "6. 浏览目录或读文件请用 list_dir / read_file，不要用 dir/cat/ls\n"
+                    + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd";
+        }
         return "在项目工作区内执行终端命令。用途：构建（mvn/gradle/npm build）、"
                 + "测试（mvn test/npm test）、查看版本（mvn -version/node -v）、"
                 + "启动开发服务器（npm run dev）、git 状态等。"
@@ -57,10 +74,14 @@ public class RunCommandTool implements BaseTool {
                 + "   Windows/macOS/Linux 自动找 .cmd/.exe 后缀变体\n"
                 + "2. 只允许安全的开发工具：npm/node/pnpm/yarn/git/mvn/java/python/go/pip/gradle 等\n"
                 + "3. 默认 120 秒超时，构建/测试类命令请显式传 timeout=300（最大 600）\n"
-                + "4. 不支持管道(|)、重定向(>)、命令串联(&&)；需要的话写脚本文件再用解释器执行\n"
+                + "4. 不支持管道(|)、重定向(>)、命令串联(&& 或 ;)；多条命令请分多次调用本工具\n"
                 + "5. 命令失败会返回退出码和输出，请据此修复后重试\n"
                 + "6. 浏览目录或读文件请用 list_dir / read_file，不要用 dir/cat/ls\n"
                 + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd";
+    }
+
+    private boolean shellMode() {
+        return "shell".equalsIgnoreCase(commandMode == null ? "" : commandMode.trim());
     }
 
     @Override
@@ -71,7 +92,9 @@ public class RunCommandTool implements BaseTool {
 
         Map<String, Object> command = new HashMap<>();
         command.put("type", "string");
-        command.put("description", "完整命令行，不含 shell 管道或重定向，如 'npm run build'");
+        command.put("description", shellMode()
+                ? "完整命令行，由系统 shell 解释，可用管道、串联与内联脚本，如 'npm test && npm run build'"
+                : "完整命令行，不含 shell 管道或重定向，如 'npm run build'");
         props.put("command", command);
 
         Map<String, Object> cwd = new HashMap<>();
@@ -87,6 +110,33 @@ public class RunCommandTool implements BaseTool {
         schema.put("properties", props);
         schema.put("required", new String[]{"command"});
         return schema;
+    }
+
+    /**
+     * 审批前预检：命令语法、白名单、路径这类确定性错误直接回给模型，不弹审批。
+     * 否则用户批准了一条注定执行不了的命令，还得再看一次报错。
+     */
+    @Override
+    public String preflight(JsonNode arguments) {
+        WorkspaceContext ctx = WorkspaceContext.get();
+        if (ctx == null) {
+            return null;
+        }
+        try {
+            Project p = projectService.getOwned(ctx.userId(), ctx.projectId());
+            if (p.getWorkspacePath() == null) {
+                return null;
+            }
+            String command = arguments.path("command").asText("");
+            String cwd = arguments.path("cwd").asText(null);
+            if (cwd != null && (cwd.isBlank() || ".".equals(cwd) || "null".equalsIgnoreCase(cwd))) {
+                cwd = null;
+            }
+            commandService.validate(p.getWorkspacePath(), command, cwd);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage();
+        }
     }
 
     @Override

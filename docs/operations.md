@@ -176,7 +176,11 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop-runtime.ps1
 | `SERVER_PORT` | `8080` | |
 | `WORKSPACE_COMMAND_TIMEOUT_SECONDS` | **120** | 默认命令超时（已从 60 升级）|
 | `WORKSPACE_COMMAND_MAX_TIMEOUT_SECONDS` | **600** | Agent 可传的最大 timeout（已从 300 升级）|
-| `WORKSPACE_COMMAND_ALLOWED` | npm,node,git,mvn,... | 白名单，不含 cmd/powershell/sh |
+| `WORKSPACE_COMMAND_ALLOWED` | npm,node,git,mvn,... | restricted 模式白名单；shell 模式的默认允许列表与之同源 |
+| `WORKSPACE_COMMAND_MODE` | `restricted` | `shell` / `restricted`；desktop 在 `application-desktop.yml` 覆盖为 `shell`，Web/多租户保持 `restricted` |
+| `WORKSPACE_COMMAND_SHELL_TYPE` | `cmd` | 仅 Windows：`cmd` / `powershell`；POSIX 固定 `/bin/sh` |
+| `WORKSPACE_COMMAND_ALLOW` | 空 | shell 模式允许规则兜底（换行/逗号分隔）；用户在设置页保存后优先用用户规则 |
+| `WORKSPACE_COMMAND_DENY` | 空 | shell 模式额外拒绝规则；内置拒绝项始终生效 |
 | `WORKSPACE_JAVA_HOME` | C:/Users/16680/.jdks/ms-21.0.11 | 找不到 java 时的兜底 |
 | `WORKSPACE_MAVEN_HOME` | D:/IDEA/.../maven3 | 找不到 mvn 时的兜底 |
 | `DESKTOP_PG_RUNTIME` | 空 | 仅 desktop：含 pgvector 的 PostgreSQL 运行时压缩包路径，由 `scripts/build-pg-runtime.ps1` 产出；留空则用依赖内置二进制（不含 pgvector） |
@@ -216,11 +220,12 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop-runtime.ps1
 
 dev 环境关闭 Flyway，以 `ddl-auto=update` 自动建表；prod 与 desktop 启动时自动执行 Flyway，并以 `ddl-auto=validate` 校验实体。
 
-当前迁移到 **Flyway V23**：
+当前迁移到 **Flyway V35**：
 - V13 为 `pending_file_change` 增加 `turn_id`，支持按轮次撤回；V14 补建该表，V15 为 `user.email` 增加唯一索引。
 - V16/V17/V18 增加 `agent_run`、`agent_run_event`、`tool_approval` 与 Run token 统计。
 - V19/V21 增加审批决策来源与客户端标识，V20 增加 API 客户端凭证。
 - V22 增加 `agent_run.plan_json`（计划快照）；V23 增加 `agent_run.checkpoint_json`（Run 断点续跑）。
+- V33 增加 `agent_rule.migrated`（规则文件迁移标记）；V34 清理已并入系统提示的内置规则；V35 增加 `user_setting.command_allow/command_deny`（命令执行允许/拒绝列表，见 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md)）。
 - **全新库顺序缺陷已修复**：原始 V13 会先于 V14 对不存在的表执行 ALTER。PR-06 新增 `PendingFileChangePrecheckCallback`，在 `beforeMigrate` 一次幂等预检中按 V14 最终结构预建该表，随后 V13/V14 均为空操作；存量库不受影响，已执行迁移未被修改。
 - **Boot 4 依赖要求**：必须使用 `spring-boot-starter-flyway`。只引 `flyway-core` 时 Flyway 自动配置不会加载，启动会跳过迁移并直接被 JPA `validate` 报 `missing table`。
 
@@ -248,7 +253,7 @@ MCP 默认关闭：`MCP_ENABLED=false` 时不创建 MCP client、不注册工具
 | 前端"网络连接不稳定" | CorsFilter allowedMethods 补 PATCH |
 | CodeMirror 绿标记错位 | 编辑后 diff 过时（预期行为），重新生成 diff |
 | vue-tsc `DecorationSet only refers to a type` | `Decoration.set(entries, true)` 第二个参数 instance |
-| Agent 试 `cmd /c mvn` 被拦 | 预期行为，看后端友好错误提示让 Agent 直接用 `mvn` |
+| Agent 试 `cmd /c mvn` 被拦 | `restricted` 模式的预期行为，看后端友好错误提示让 Agent 直接用 `mvn`；桌面 shell 模式（默认）允许，但会进入审批 |
 | Agent 审批卡批准后下一张不显示 | **已修复**，刷新前端即可（加了 `!a.resolved` 过滤）|
 | 监控面板 P95 显示 0 | **已修复**，需要 Timer 配 `publishPercentiles` 且有足够样本 |
 | `SessionMemoryAdvisor` 不生效 | 必须 `@Bean` 注册到 Spring AI advisor 链 |
@@ -270,4 +275,21 @@ MCP 默认关闭：`MCP_ENABLED=false` 时不创建 MCP client、不注册工具
 | 7 | 文件审查 | 审批通过后看输入框上方 | "1 个文件改动待审查" → 点展开看 inline diff |
 | 8 | 监控面板 | 右侧 dock 点「监控」tab | 有 overview 卡片 + 工具排行表（刚跑过工具调用）|
 | 9 | 追踪面板 | 右侧 dock 点「追踪」tab | Overview 轮次 ≥ 1、工具调用 ≥ 1 |
-| 10 | 命令沙箱 | 后端日志搜白名单拦截 | `cmd /c mvn` 被友好拦截；`mvn.cmd` 不被拦 |
+| 10 | 命令规则 | 设置页「命令执行」保存 `npm *`，再让 Agent 跑 `npm test` | shell：进入审批并执行；命令未命中允许列表时**审批前**就返回提示；`git push --force` 在审批前被拒 |
+
+---
+
+## 8. 命令执行（shell 模式与允许列表）
+
+> 设计、批次与验收见 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md)。
+
+| 项 | 说明 |
+|---|---|
+| 执行模式 | `workspace.command.mode`：`shell` 把整条命令交给平台 shell（desktop 默认）；`restricted` 走 token 化 + 程序白名单（Web/多租户/测试）。设置页不暴露该开关 |
+| Windows shell | `workspace.command.shell-type=cmd`（默认）或 `powershell`；POSIX 固定 `/bin/sh -c` |
+| 允许列表 | 用户级 `user_setting.command_allow`，设置页「命令执行」维护；留空使用内置默认（`ShellCommandPolicy.defaultAllow()`） |
+| 拒绝列表 | 用户级 `command_deny` 追加在内置拒绝项之后；内置项（`rm -rf /`、`git push --force`、`| sh` 等）不可删除 |
+| 审批 | `MANUAL`/`AUTO` 逐条审批，shell 模式在审批卡标注「Shell 模式」；`FULL` 自动执行，切换时二次确认「金月将拥有完全权限」 |
+| 预检 | 模式、元字符（restricted）、允许/拒绝列表中的确定性错误在创建审批**之前**返回模型，不会出现「批准后才报错」 |
+| 排查 | 后端日志 `CommandService` 记录命令、退出码、耗时、超时/取消；规则被拒时错误文案包含命中的规则或「未在允许列表内」 |
+| 多租户 | 规则按 `userId` 存储，工具执行时经 `WorkspaceContext.userId` 读取；系统后台命令无用户上下文时回落 yml 配置 |

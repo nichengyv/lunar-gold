@@ -343,6 +343,7 @@ import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
 import { useThemeStore } from '../stores/theme';
 import { formatDateTime, formatRelativeTime } from '../utils/format';
+import { confirmFullPermission } from '../utils/fullPermission';
 import * as workspaceApi from '../api/workspace';
 import * as agentApi from '../api/agent';
 import WorkbenchDock from '../components/WorkbenchDock.vue';
@@ -529,6 +530,13 @@ function openWorkspaceSettings() {
 }
 
 async function saveInstruction() {
+  // 完全权限会跳过命令与写文件的审批；取消时回滚下拉框且不保存其他字段
+  const currentPermission = project.currentProject?.defaultPermission || '';
+  if (permissionDraft.value === 'FULL' && currentPermission !== 'FULL'
+      && !(await confirmFullPermission())) {
+    permissionDraft.value = currentPermission;
+    return;
+  }
   instructionSaving.value = true;
   try {
     await project.updateInstruction(instructionDraft.value.trim());

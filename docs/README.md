@@ -15,6 +15,7 @@
 | [decisions-remediation-and-positioning.md](decisions-remediation-and-positioning.md) | 决策记录 D1–D26（为什么这么定） |
 | [agent-subtasks-summary.md](agent-subtasks-summary.md) | **子智能体实现总结（G1–G6）**：功能、里程碑、踩坑与解决、实测效果与技术栈 |
 | [agent-rules-files.md](agent-rules-files.md) | **Agent 指令文件化**：规则文件来源、注入顺序、DB 迁移与批次进度 |
+| [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md) | **命令执行对齐 shell 方案**：统一 shell 执行、允许/拒绝列表、审批与沙箱三阶段规划 |
 | [README.md](README.md) | 本索引与书写规则 |
 
 ## 架构现状文档

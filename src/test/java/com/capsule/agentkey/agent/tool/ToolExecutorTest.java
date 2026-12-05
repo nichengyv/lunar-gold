@@ -58,6 +58,22 @@ class ToolExecutorTest {
     }
 
     @Test
+    void 预检失败时不创建审批直接回给模型() {
+        com.capsule.agentkey.tool.BaseTool tool = mock(com.capsule.agentkey.tool.BaseTool.class);
+        when(registry.getTool("run_command")).thenReturn(tool);
+        when(tool.preflight(any())).thenReturn("不支持用分号串联多条命令：请拆成多次 run_command 调用");
+
+        ToolExecutor.Outcome outcome = executor.execute("run_command",
+                "{\"command\":\"npm test; npm run build\"}", 1L, 1L,
+                AgentPolicy.Permission.MANUAL, new AtomicBoolean(), ui);
+
+        assertFalse(outcome.result().isSuccess());
+        assertTrue(outcome.result().getError().contains("拆成多次"));
+        verify(approvals, never()).create(anyLong(), anyLong(), anyString(), anyString(), anyString());
+        verifyNoInteractions(ui);
+    }
+
+    @Test
     void 需要审批时先询问再执行() {
         ToolApprovalRegistry.Pending pending = pending("write_file");
         when(gate.assess("write_file", "{}", AgentPolicy.Permission.MANUAL, 1L))

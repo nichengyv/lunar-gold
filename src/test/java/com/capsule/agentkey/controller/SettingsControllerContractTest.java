@@ -39,7 +39,9 @@ class SettingsControllerContractTest {
 
     private final MockMvc mockMvc = MockMvcBuilders
             .standaloneSetup(new SettingsController(settingRepo, apiKeyService,
-                    webSearchSettingsService, capabilityRegistry, providerCatalog))
+                    webSearchSettingsService,
+                    mock(com.capsule.agentkey.service.CommandSettingsService.class),
+                    capabilityRegistry, providerCatalog))
             .setControllerAdvice(new GlobalExceptionHandler())
             .build();
 

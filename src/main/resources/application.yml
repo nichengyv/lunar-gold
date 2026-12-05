@@ -350,6 +350,14 @@ workspace:
     max-output-bytes: ${WORKSPACE_COMMAND_MAX_OUTPUT_BYTES:8192}
     # 可执行程序白名单，逗号分隔；不配置则用代码里的默认开发工具列表
     allowed: ${WORKSPACE_COMMAND_ALLOWED:npm,npx,node,pnpm,yarn,git,mvn,mvnw,java,javac,gradle,gradlew,python,python3,pip,pip3,pytest,go,dotnet,cargo,make,cmake,tsc,vite}
+    # 执行模式：restricted=token 化 + 程序白名单（默认，Web/多租户/测试）；
+    # shell=整条命令交给系统 shell，管道/串联/内联脚本可用（桌面端在 application-desktop.yml 覆盖）
+    mode: ${WORKSPACE_COMMAND_MODE:restricted}
+    # Windows 下使用的 shell：cmd / powershell；POSIX 固定 /bin/sh
+    shell-type: ${WORKSPACE_COMMAND_SHELL_TYPE:cmd}
+    # shell 模式的允许/拒绝规则（换行或逗号分隔）；允许列表留空时使用代码内置默认值
+    allow: ${WORKSPACE_COMMAND_ALLOW:}
+    deny: ${WORKSPACE_COMMAND_DENY:}
     # 找不到 java/mvn 时的兜底：显式指定安装目录（IDEA 能编译不代表它们在系统 PATH 里）。
     # 下面两个是当前机器的默认值，换机器时改成自己的，或用环境变量覆盖；
     # 目录不存在会自动忽略并回退到 JAVA_HOME / MAVEN_HOME / PATH。

@@ -78,6 +78,29 @@ public class CommandService {
     @Value("${workspace.command.extra-path:}")
     private String extraPathRaw;
 
+    /**
+     * 执行模式：shell=整条命令交给系统 shell（管道/串联/内联脚本都可用）；
+     * restricted=token 化 + 程序白名单。默认 restricted，桌面端在 application-desktop.yml 切到 shell；
+     * Web、多租户与测试保持 restricted，兜底不暴露 shell 能力。
+     */
+    @Value("${workspace.command.mode:restricted}")
+    private String commandMode = "restricted";
+
+    /** Windows 下使用的 shell：cmd / powershell；POSIX 固定 /bin/sh */
+    @Value("${workspace.command.shell-type:cmd}")
+    private String commandShell = "cmd";
+
+    /** shell 模式的允许/拒绝规则；允许列表留空时回落 ShellCommandPolicy 的默认值 */
+    @Value("${workspace.command.allow:}")
+    private String shellAllowRaw = "";
+
+    @Value("${workspace.command.deny:}")
+    private String shellDenyRaw = "";
+
+    /** 用户级允许/拒绝列表（P1-4）；测试手动 new 时为 null，回落到上面的配置 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private CommandSettingsService commandSettingsService;
+
     /** 命令字符串本身的上限，避免异常输入 */
     private static final int MAX_COMMAND_LENGTH = 1000;
 
@@ -191,7 +214,9 @@ public class CommandService {
         if (command == null || command.isBlank()) {
             throw new BusinessException("命令不能为空");
         }
-        if (command.length() > MAX_COMMAND_LENGTH) {
+        boolean shellMode = shellMode();
+        int maxLength = shellMode ? ShellCommandPolicy.MAX_COMMAND_LENGTH : MAX_COMMAND_LENGTH;
+        if (command.length() > maxLength) {
             throw new BusinessException("命令过长，请拆分成多条更小的命令");
         }
 
@@ -201,96 +226,29 @@ public class CommandService {
             throw new BusinessException("执行目录不存在：" + (cwd == null ? "." : cwd));
         }
 
-        List<String> tokens = tokenize(command);
-        if (tokens.isEmpty()) {
-            throw new BusinessException("命令不能为空");
-        }
-        for (String token : tokens) {
-            for (char c : SHELL_META.toCharArray()) {
-                if (token.indexOf(c) >= 0) {
-                    throw new BusinessException("命令包含不允许的字符：" + c);
-                }
-            }
-        }
-
-        // ======== 批次 B：额外安全校验 ========
-        String programBase = stripExtension(tokens.get(0)).toLowerCase(Locale.ROOT);
-
-        // 校验 1：解释器 eval 参数绕过白名单（node -e / python -c 等）
-        if (INTERPRETERS.contains(programBase)) {
-            for (int i = 1; i < tokens.size(); i++) {
-                if (EVAL_FLAGS.contains(tokens.get(i))) {
-                    throw new BusinessException(
-                            "命令包含解释器 eval 参数（" + tokens.get(i) + "），会绕过白名单安全限制，"
-                                    + "请改用脚本文件（写入工作区后 'npm run xxx' / 'python script.py'）执行");
-                }
-            }
-        }
-
-        // 校验 2：git 破坏性子命令拦截（push/reset/checkout/clean/revert/am 的危险变体）
-        if ("git".equals(programBase) && tokens.size() >= 2) {
-            String sub = tokens.get(1);
-            if ("push".equals(sub)) {
-                if (tokens.stream().anyMatch(t -> t.startsWith("--force") || t.equals("-f"))) {
-                    throw new BusinessException("git push --force 不在允许范围内，避免强制推送覆盖远程历史");
-                }
-            } else if ("reset".equals(sub)) {
-                if (tokens.stream().anyMatch(t -> t.equals("--hard") || t.equals("--merge") || t.equals("--keep") || t.equals("--mixed"))) {
-                    throw new BusinessException("git reset --hard 不在允许范围内，避免丢失工作区修改");
-                }
-            } else if ("checkout".equals(sub)) {
-                if (tokens.stream().anyMatch(t -> t.equals("-f") || t.equals("--force"))) {
-                    throw new BusinessException("git checkout --force 不在允许范围内，避免覆盖本地未提交修改");
-                }
-            } else if ("clean".equals(sub)) {
-                throw new BusinessException("git clean 不在允许范围内，避免删除未跟踪文件");
-            } else if ("revert".equals(sub)) {
-                throw new BusinessException("git revert 不在允许范围内，请手动在终端执行");
-            } else if ("am".equals(sub)) {
-                throw new BusinessException("git am 不在允许范围内，请手动在终端执行");
-            }
-        }
-
-        // 校验 3：参数里的绝对路径（防止工具读写系统位置，如 'cat C:\\\\Windows\\\\System32\\\\xxx'）
-        // 例外：mvn -f /some/path、git -C /some/path 这类工具自身接受绝对路径
-        if (!PROGRAMS_ALLOWING_ABS_PATH.contains(programBase)) {
-            for (int i = 1; i < tokens.size(); i++) {
-                checkNoSensitivePath(tokens.get(i), command, root);
-            }
-        }
-        // mvn -f /path、git -C /path 也检查敏感路径（只是允许带绝对路径的格式）
-        else {
-            for (int i = 1; i < tokens.size(); i++) {
-                String t = tokens.get(i);
-                // -f /path 取下一个 token 做检查
-                if ("-f".equals(t) || "--file".equals(t) || "-C".equals(t) || "--git-dir".equals(t)) {
-                    if (i + 1 < tokens.size()) checkNoSensitivePath(tokens.get(i + 1), command, root);
-                } else {
-                    // git checkout /etc/passwd 这种路径参数也拦住
-                    checkNoSensitivePath(t, command, root);
-                }
-            }
-        }
-
-        // 校验 4：绝对禁止执行工作区内的相对脚本（./evil.py / ./script.sh）
-        // 理由：Agent 可以先 write_file 写恶意脚本再执行，绕过白名单对解释器本身的限制
-        boolean relative = tokens.get(0).startsWith("./");
-        if (relative) {
-            throw new BusinessException(
-                    "不允许执行工作区内的相对脚本（" + tokens.get(0) + "），"
-                            + "请改用对应的解释器程序名（如 'python script.py' / 'node script.js'）");
-        }
-
-        Path executable = resolveExecutable(tokens.get(0), workDir);
         int timeout = clampTimeout(timeoutSeconds);
 
         // C3: Docker 沙箱——daemon 可用且不是 Windows 时，在容器里执行
         ProcessBuilder pb;
-        if (shouldUseDocker()) {
-            pb = buildDockerProcessBuilder(workDir, tokens, timeout);
-            log.info("C3 沙箱模式: docker run (image={})", dockerImage);
+        if (shellMode) {
+            // 安全边界：审批 + 允许/拒绝列表；命令原样交给 shell，不再做参数级过滤
+            checkShellPolicy(command);
+            if (shouldUseDocker()) {
+                pb = buildDockerShellProcessBuilder(workDir, command);
+                log.info("C3 沙箱模式: docker run /bin/sh -c (image={})", dockerImage);
+            } else {
+                pb = buildShellProcessBuilder(command, workDir);
+            }
         } else {
-            pb = buildHostProcessBuilder(executable, tokens, workDir);
+            Prepared prepared = prepare(root, command, workDir);
+            List<String> tokens = prepared.tokens();
+            Path executable = prepared.executable();
+            if (shouldUseDocker()) {
+                pb = buildDockerProcessBuilder(workDir, tokens, timeout);
+                log.info("C3 沙箱模式: docker run (image={})", dockerImage);
+            } else {
+                pb = buildHostProcessBuilder(executable, tokens, workDir);
+            }
         }
 
         long start = System.currentTimeMillis();
@@ -358,6 +316,167 @@ public class CommandService {
         log.info("命令结束: exit={}, cost={}ms, timedOut={}, cancelled={}",
                 exitCode, duration, timedOut, stopped);
         return new CommandResult(exitCode, output.toString(), truncated.get(), timedOut, stopped, duration);
+    }
+
+    /**
+     * 预检：只做与执行完全相同的安全校验，不启动进程。
+     * 审批前调用——命中了白名单/语法等确定性错误时直接把原因回给模型，不打扰用户。
+     */
+    public void validate(String workspaceRoot, String command, String cwd) {
+        if (!enabled) {
+            throw new BusinessException("终端命令执行已被管理员禁用");
+        }
+        if (command == null || command.isBlank()) {
+            throw new BusinessException("命令不能为空");
+        }
+        boolean shellMode = shellMode();
+        int maxLength = shellMode ? ShellCommandPolicy.MAX_COMMAND_LENGTH : MAX_COMMAND_LENGTH;
+        if (command.length() > maxLength) {
+            throw new BusinessException("命令过长，请拆分成多条更小的命令");
+        }
+        Path root = Paths.get(workspaceRoot);
+        Path workDir = workspaceFileService.resolveInWorkspace(root, cwd);
+        if (!Files.isDirectory(workDir)) {
+            throw new BusinessException("执行目录不存在：" + (cwd == null ? "." : cwd));
+        }
+        if (shellMode) {
+            checkShellPolicy(command);
+            return;
+        }
+        prepare(root, command, workDir);
+    }
+
+    /** 当前是否走系统 shell（桌面端默认开启，Web/测试保持 restricted） */
+    private boolean shellMode() {
+        return "shell".equalsIgnoreCase(commandMode == null ? "" : commandMode.trim());
+    }
+
+    /** 规则很少，解析成本可忽略；有用户设置时以用户设置为准（P1-4） */
+    private ShellCommandPolicy.Rules shellRules() {
+        if (commandSettingsService != null) {
+            com.capsule.agentkey.tool.WorkspaceContext ctx =
+                    com.capsule.agentkey.tool.WorkspaceContext.get();
+            if (ctx != null && ctx.userId() != null) {
+                return commandSettingsService.rulesFor(ctx.userId());
+            }
+        }
+        return ShellCommandPolicy.parse(shellAllowRaw, shellDenyRaw);
+    }
+
+    /** shell 模式的审批前校验：拒绝列表优先，其次允许列表；不启动进程 */
+    private void checkShellPolicy(String command) {
+        ShellCommandPolicy.Decision decision = ShellCommandPolicy.check(command, shellRules());
+        if (!decision.allowed()) {
+            throw new BusinessException(decision.reason());
+        }
+    }
+
+    private record Prepared(List<String> tokens, Path executable) {
+    }
+
+    /** run 与 validate 共用的校验链：分词 → 元字符（忽略引号内）→ eval → git → 路径 → 程序白名单 */
+    private Prepared prepare(Path root, String command, Path workDir) {
+        List<String> tokens = tokenize(command);
+        if (tokens.isEmpty()) {
+            throw new BusinessException("命令不能为空");
+        }
+        checkShellMeta(command);
+
+        String programBase = stripExtension(tokens.get(0)).toLowerCase(Locale.ROOT);
+
+        // 校验 1：解释器 eval 参数绕过白名单（node -e / python -c 等）
+        if (INTERPRETERS.contains(programBase)) {
+            for (int i = 1; i < tokens.size(); i++) {
+                if (EVAL_FLAGS.contains(tokens.get(i))) {
+                    throw new BusinessException(
+                            "命令包含解释器 eval 参数（" + tokens.get(i) + "），会绕过白名单安全限制，"
+                                    + "请改用脚本文件（写入工作区后 'npm run xxx' / 'python script.py'）执行");
+                }
+            }
+        }
+
+        // 校验 2：git 破坏性子命令拦截（push/reset/checkout/clean/revert/am 的危险变体）
+        if ("git".equals(programBase) && tokens.size() >= 2) {
+            String sub = tokens.get(1);
+            if ("push".equals(sub)) {
+                if (tokens.stream().anyMatch(t -> t.startsWith("--force") || t.equals("-f"))) {
+                    throw new BusinessException("git push --force 不在允许范围内，避免强制推送覆盖远程历史");
+                }
+            } else if ("reset".equals(sub)) {
+                if (tokens.stream().anyMatch(t -> t.equals("--hard") || t.equals("--merge") || t.equals("--keep") || t.equals("--mixed"))) {
+                    throw new BusinessException("git reset --hard 不在允许范围内，避免丢失工作区修改");
+                }
+            } else if ("checkout".equals(sub)) {
+                if (tokens.stream().anyMatch(t -> t.equals("-f") || t.equals("--force"))) {
+                    throw new BusinessException("git checkout --force 不在允许范围内，避免覆盖本地未提交修改");
+                }
+            } else if ("clean".equals(sub)) {
+                throw new BusinessException("git clean 不在允许范围内，避免删除未跟踪文件");
+            } else if ("revert".equals(sub)) {
+                throw new BusinessException("git revert 不在允许范围内，请手动在终端执行");
+            } else if ("am".equals(sub)) {
+                throw new BusinessException("git am 不在允许范围内，请手动在终端执行");
+            }
+        }
+
+        // 校验 3：参数里的绝对路径（防止工具读写系统位置，如 'cat C:\\\\Windows\\\\System32\\\\xxx'）
+        // 例外：mvn -f /some/path、git -C /some/path 这类工具自身接受绝对路径
+        if (!PROGRAMS_ALLOWING_ABS_PATH.contains(programBase)) {
+            for (int i = 1; i < tokens.size(); i++) {
+                checkNoSensitivePath(tokens.get(i), command, root);
+            }
+        }
+        // mvn -f /path、git -C /path 也检查敏感路径（只是允许带绝对路径的格式）
+        else {
+            for (int i = 1; i < tokens.size(); i++) {
+                String t = tokens.get(i);
+                // -f /path 取下一个 token 做检查
+                if ("-f".equals(t) || "--file".equals(t) || "-C".equals(t) || "--git-dir".equals(t)) {
+                    if (i + 1 < tokens.size()) checkNoSensitivePath(tokens.get(i + 1), command, root);
+                } else {
+                    // git checkout /etc/passwd 这种路径参数也拦住
+                    checkNoSensitivePath(t, command, root);
+                }
+            }
+        }
+
+        // 校验 4：绝对禁止执行工作区内的相对脚本（./evil.py / ./script.sh）
+        // 理由：Agent 可以先 write_file 写恶意脚本再执行，绕过白名单对解释器本身的限制
+        if (tokens.get(0).startsWith("./")) {
+            throw new BusinessException(
+                    "不允许执行工作区内的相对脚本（" + tokens.get(0) + "），"
+                            + "请改用对应的解释器程序名（如 'python script.py' / 'node script.js'）");
+        }
+
+        return new Prepared(tokens, resolveExecutable(tokens.get(0), workDir));
+    }
+
+    /**
+     * 元字符校验只看引号外：`git commit -m "fix; typo"` 里的分号是普通参数，
+     * 而 `npm test; npm run build` 里的分号确实在串联命令。
+     */
+    private static void checkShellMeta(String command) {
+        boolean inSingle = false;
+        boolean inDouble = false;
+        for (char c : command.toCharArray()) {
+            if (c == '\'' && !inDouble) {
+                inSingle = !inSingle;
+            } else if (c == '"' && !inSingle) {
+                inDouble = !inDouble;
+            } else if (!inSingle && !inDouble && SHELL_META.indexOf(c) >= 0) {
+                throw new BusinessException(shellMetaMessage(c));
+            }
+        }
+    }
+
+    /** 不同的元字符给不同的修复建议，比统一「包含不允许的字符」更容易让模型一次改对 */
+    private static String shellMetaMessage(char c) {
+        return switch (c) {
+            case ';' -> "不支持用分号串联多条命令：请拆成多次 run_command 调用，每次只执行一条命令";
+            case '&', '|' -> "不支持管道或命令串联（" + c + "）：请拆成多次 run_command 调用";
+            case '>', '<' -> "不支持重定向（" + c + "）：请改用专用工具，或把逻辑写进脚本文件再执行";
+            default -> "命令包含不允许的字符：" + c;
+        };
     }
 
     /** 把命令行按空白拆分，支持单/双引号包裹含空格的参数（如 git commit -m "fix bug"） */
@@ -665,6 +784,44 @@ public class CommandService {
         ProcessBuilder pb = new ProcessBuilder(argv);
         pb.directory(workDir.toFile());
         pb.redirectErrorStream(true);
+        applyHostEnvironment(pb);
+        return pb;
+    }
+
+    /**
+     * shell 模式执行：整条命令原样交给平台 shell 解释。
+     * 管道、串联、重定向、内联脚本都由 shell 处理；安全边界是审批 + ShellCommandPolicy。
+     */
+    private ProcessBuilder buildShellProcessBuilder(String command, Path workDir) {
+        List<String> argv = new ArrayList<>();
+        if (isWindows()) {
+            if ("powershell".equalsIgnoreCase(commandShell == null ? "" : commandShell.trim())) {
+                argv.add("powershell.exe");
+                argv.add("-NoProfile");
+                argv.add("-NonInteractive");
+                argv.add("-Command");
+            } else {
+                String comspec = System.getenv("COMSPEC");
+                argv.add(comspec == null || comspec.isBlank() ? "cmd.exe" : comspec);
+                argv.add("/d");
+                argv.add("/s");
+                argv.add("/c");
+            }
+        } else {
+            argv.add("/bin/sh");
+            argv.add("-c");
+        }
+        argv.add(command);
+
+        ProcessBuilder pb = new ProcessBuilder(argv);
+        pb.directory(workDir.toFile());
+        pb.redirectErrorStream(true);
+        applyHostEnvironment(pb);
+        return pb;
+    }
+
+    /** 子进程环境：只保留工具链必需变量，并关闭交互式提示 */
+    private void applyHostEnvironment(ProcessBuilder pb) {
         sanitizeEnvironment(pb);
         // 关闭交互：git 凭据提示、分页器都会让子进程一直等输入
         pb.environment().put("GIT_TERMINAL_PROMPT", "0");
@@ -683,7 +840,10 @@ public class CommandService {
         if (mavenHome != null) {
             pb.environment().put("MAVEN_HOME", mavenHome.toString());
         }
-        return pb;
+    }
+
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
     }
 
     /** Docker 沙箱执行：docker run --rm -v workspace:/work -w /work image cmd args */
@@ -691,6 +851,22 @@ public class CommandService {
         // 宿主工作区路径 → 容器 /work
         // alpine 镜像里需要工具预装（或用 toolbox 镜像），否则容器里找不到 npm/mvn/git
         // 这里只做框架——实际部署 Linux 时建议用带 toolchain 的自定义镜像
+        List<String> argv = dockerArgv(workDir);
+        argv.addAll(tokens);
+        return dockerProcessBuilder(argv);
+    }
+
+    /** Docker 沙箱执行 shell：命令原样交给容器内 /bin/sh -c */
+    private ProcessBuilder buildDockerShellProcessBuilder(Path workDir, String command) {
+        List<String> argv = dockerArgv(workDir);
+        argv.add("/bin/sh");
+        argv.add("-c");
+        argv.add(command);
+        return dockerProcessBuilder(argv);
+    }
+
+    /** docker run 的公共参数：断网、只读根文件系统、进程/内存/CPU 上限、工作区挂载 */
+    private List<String> dockerArgv(Path workDir) {
         List<String> argv = new ArrayList<>();
         argv.add("docker");
         argv.add("run");
@@ -705,8 +881,10 @@ public class CommandService {
         argv.add("-w");
         argv.add("/work");
         argv.add(dockerImage);
-        argv.addAll(tokens);
+        return argv;
+    }
 
+    private ProcessBuilder dockerProcessBuilder(List<String> argv) {
         ProcessBuilder pb = new ProcessBuilder(argv);
         pb.redirectErrorStream(true);
         sanitizeEnvironment(pb);

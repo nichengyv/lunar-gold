@@ -10,6 +10,7 @@ import com.capsule.agentkey.exception.BusinessException;
 import com.capsule.agentkey.exception.ErrorCode;
 import com.capsule.agentkey.repository.UserSettingRepository;
 import com.capsule.agentkey.service.ApiKeyService;
+import com.capsule.agentkey.service.CommandSettingsService;
 import com.capsule.agentkey.service.WebSearchSettingsService;
 import com.capsule.agentkey.util.CurrentUser;
 import lombok.RequiredArgsConstructor;
@@ -43,6 +44,7 @@ public class SettingsController {
     private final UserSettingRepository settingRepo;
     private final ApiKeyService apiKeyService;
     private final WebSearchSettingsService webSearchSettingsService;
+    private final CommandSettingsService commandSettingsService;
     private final ModelCapabilityRegistry capabilityRegistry;
     private final ProviderCatalog providerCatalog;
 
@@ -106,6 +108,24 @@ public class SettingsController {
                     "推理强度只能是 AUTO / LOW / MEDIUM / HIGH");
         }
         return v;
+    }
+
+    // ========== 命令执行规则（docs/COMMAND_SHELL_MODE_PLAN.md P1-4） ==========
+
+    /** 命令执行设置：模式只读展示，允许/拒绝列表用户可编辑 */
+    @GetMapping("/command")
+    public ApiResponse<CommandSettingsService.State> getCommandSettings() {
+        return ApiResponse.success(commandSettingsService.state(CurrentUser.requireId()));
+    }
+
+    /** 保存允许/拒绝列表；非法规则（星号不在末尾、裸星号）当场拒绝 */
+    @PutMapping("/command")
+    public ApiResponse<CommandSettingsService.State> updateCommandSettings(
+            @RequestBody Map<String, String> body) {
+        String allow = body == null ? "" : body.getOrDefault("allow", "");
+        String deny = body == null ? "" : body.getOrDefault("deny", "");
+        return ApiResponse.success(
+                commandSettingsService.save(CurrentUser.requireId(), allow, deny));
     }
 
     // ========== 联网搜索 ==========

@@ -74,6 +74,34 @@
             </div>
 
             <div class="card">
+              <h3><Icon name="terminal" :size="15" /> 命令执行</h3>
+              <p class="hint">
+                允许列表决定 Agent 能执行哪些命令，留空使用内置默认；拒绝列表始终优先，内置拒绝项不可删除。
+                {{ commandSettings.shellMode ? '当前由系统 shell 解释命令，管道、串联与内联脚本可用。' : '' }}
+              </p>
+              <p class="hint">允许列表（每行一条）</p>
+              <el-input
+                v-model="commandSettings.allow"
+                type="textarea"
+                :rows="5"
+                placeholder="例如：&#10;npm *&#10;git status"
+              />
+              <p class="hint" style="margin-top:10px">拒绝列表（每行一条，优先级高于允许列表）</p>
+              <el-input
+                v-model="commandSettings.deny"
+                type="textarea"
+                :rows="3"
+                placeholder="例如：npm publish"
+              />
+              <p class="hint">
+                内置拒绝项：{{ commandSettings.builtinDeny.join('、') || '加载中…' }}
+              </p>
+              <el-button type="primary" :loading="commandSaving" @click="saveCommandSettings">
+                保存命令规则
+              </el-button>
+            </div>
+
+            <div class="card">
               <h3><Icon name="keyboard" :size="15" /> 快捷键</h3>
               <table class="shortcuts">
                 <tbody>
@@ -300,6 +328,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { useChatStore } from '../stores/chat';
 import { useThemeStore } from '../stores/theme';
+import { confirmFullPermission } from '../utils/fullPermission';
 import { useAuthStore } from '../stores/auth';
 import { useMetaStore } from '../stores/meta';
 import * as authApi from '../api/auth';
@@ -367,6 +396,8 @@ const showAcceptanceMetrics = ref(localStorage.getItem(ACCEPTANCE_KEY) === '1');
 watch(showAcceptanceMetrics, (val) => localStorage.setItem(ACCEPTANCE_KEY, val ? '1' : '0'));
 
 // 对话默认 —— 本地副本避免写一半错乱
+/** 切换前的权限值：完全权限确认被取消时用它回滚单选 */
+let lastPermission: ChatDefaults['permission'] = 'MANUAL';
 const local = reactive<{
   defaultModel: string;
   defaultProvider: string;
@@ -388,6 +419,7 @@ watch(
     local.defaultProvider = chat.defaultProvider;
     local.defaultReasoningEffort = chat.defaultReasoningEffort;
     local.defaultPermission = chat.defaultPermission;
+    lastPermission = chat.defaultPermission;
   }
 );
 
@@ -454,6 +486,7 @@ async function loadDefaults() {
     local.defaultProvider = d.provider ?? '';
     local.defaultReasoningEffort = d.reasoningEffort ?? 'AUTO';
     local.defaultPermission = normalizePermission(d.permission);
+    lastPermission = local.defaultPermission;
     // 同步到 chatStore（新会话启动用 store 的 default 字段）
     chat.defaultModel = d.model;
     chat.defaultProvider = local.defaultProvider;
@@ -466,11 +499,54 @@ async function loadDefaults() {
 const mcpStatus = ref<McpStatusResponse | null>(null);
 const mcpLoading = ref(false);
 
+// 命令执行规则：允许/拒绝列表（docs/COMMAND_SHELL_MODE_PLAN.md P1-4）
+const commandSaving = ref(false);
+const commandSettings = reactive({
+  allow: '',
+  deny: '',
+  shellMode: false,
+  mode: '',
+  shellType: '',
+  defaultAllow: [] as string[],
+  builtinDeny: [] as string[],
+});
+
+function applyCommandState(state: settingsApi.CommandSettings) {
+  commandSettings.allow = state.allow ?? '';
+  commandSettings.deny = state.deny ?? '';
+  commandSettings.shellMode = state.shellMode;
+  commandSettings.mode = state.mode;
+  commandSettings.shellType = state.shellType;
+  commandSettings.defaultAllow = state.defaultAllow ?? [];
+  commandSettings.builtinDeny = state.builtinDeny ?? [];
+}
+
+async function loadCommandSettings() {
+  try {
+    applyCommandState(await settingsApi.getCommandSettings());
+  } catch { /* 静默：后端未就绪时保持空列表 */ }
+}
+
+async function saveCommandSettings() {
+  commandSaving.value = true;
+  try {
+    applyCommandState(await settingsApi.updateCommandSettings({
+      allow: commandSettings.allow,
+      deny: commandSettings.deny,
+    }));
+    ElMessage.success('命令执行规则已保存，下一轮对话生效');
+  } catch (e) {
+    ElMessage.error(e instanceof Error && e.message ? e.message : '命令规则保存失败');
+  } finally {
+    commandSaving.value = false;
+  }
+}
+
 // 初始化
 onMounted(async () => {
   if (meta.has('MCP_READ')) loadMcp();
   await loadAccount();
-  await Promise.all([loadDefaults(), loadModels()]);
+  await Promise.all([loadDefaults(), loadModels(), loadCommandSettings()]);
   applyModelFallback();
   clampDefaultEffort();
 });
@@ -494,6 +570,12 @@ async function loadAccount() {
 }
 
 async function saveChatDefaults() {
+  // 完全权限会跳过命令与写文件的审批；取消时把单选回滚到切换前的值
+  if (local.defaultPermission === 'FULL' && lastPermission !== 'FULL'
+      && !(await confirmFullPermission())) {
+    local.defaultPermission = lastPermission;
+    return;
+  }
   // provider 以模型列表为准：用户换了默认模型，默认服务也应跟着换
   const provider = models.value.find((m) => m.id === local.defaultModel)?.provider
     ?? local.defaultProvider;
@@ -502,6 +584,7 @@ async function saveChatDefaults() {
   chat.defaultProvider = provider;
   chat.defaultReasoningEffort = local.defaultReasoningEffort;
   chat.defaultPermission = local.defaultPermission;
+  lastPermission = local.defaultPermission;
   try {
     await settingsApi.updateDefaults({
       model: local.defaultModel,

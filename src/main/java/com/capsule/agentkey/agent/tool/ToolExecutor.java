@@ -3,9 +3,12 @@ package com.capsule.agentkey.agent.tool;
 import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.service.SessionPermissionTracker;
 import com.capsule.agentkey.service.ToolApprovalRegistry;
+import com.capsule.agentkey.tool.BaseTool;
 import com.capsule.agentkey.tool.ToolRegistry;
 import com.capsule.agentkey.tool.ToolResult;
 import com.capsule.agentkey.tool.WorkspaceContext;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.extern.slf4j.Slf4j;
 
@@ -62,6 +65,8 @@ public class ToolExecutor {
     /** 只读批执行池：daemon 线程，按需初始化；关闭时中断未完成任务 */
     private volatile ExecutorService readOnlyPool;
 
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
     public ToolExecutor(ToolRegistry registry, ToolApprovalRegistry approvals, ApprovalGate gate,
                         SessionPermissionTracker permissionTracker, int maxConcurrency) {
         this.registry = registry;
@@ -81,6 +86,12 @@ public class ToolExecutor {
                            AgentPolicy.Permission policyPermission, AtomicBoolean cancelRequested,
                            ApprovalUi ui) {
         AgentPolicy.Permission permission = effectivePermission(sessionId, policyPermission);
+        // 确定性错误（如命令里带 ; 串联）在审批前就拦掉：用户批准了也执行不了，只会多一次报错
+        ToolResult preflightFailure = preflight(toolName, arguments);
+        if (preflightFailure != null) {
+            log.info("工具预检未通过，跳过审批: tool={}", toolName);
+            return new Outcome(preflightFailure, null, false);
+        }
         ApprovalGate.Risk risk = gate.assess(toolName, arguments, permission, sessionId);
         if (risk.requiresApproval()) {
             ToolApprovalRegistry.Pending pending =
@@ -96,8 +107,26 @@ public class ToolExecutor {
         return new Outcome(gate.dispatch(toolName, arguments, permission), risk.level(), false);
     }
 
-    /** root 沿用会话实时权限；child 再受自身权限上限约束，只能收窄不能提权。 */
-    private AgentPolicy.Permission effectivePermission(Long sessionId,
+    /**
+     * 调用工具自带的预检；工具不存在、参数不是合法 JSON 或预检本身异常时放行，
+     * 真正的错误仍由执行阶段返回，避免预检成为新的故障点。
+     */
+    private ToolResult preflight(String toolName, String arguments) {
+        BaseTool tool = registry.getTool(toolName);
+        if (tool == null) {
+            return null;
+        }
+        try {
+            JsonNode args = MAPPER.readTree(arguments == null || arguments.isBlank() ? "{}" : arguments);
+            String error = tool.preflight(args);
+            return error == null || error.isBlank() ? null : ToolResult.fail(error);
+        } catch (Exception e) {
+            log.debug("工具预检解析失败，交由执行阶段处理: tool={}, error={}", toolName, e.getMessage());
+            return null;
+        }
+    }
+
+    /** root 沿用会话实时权限；child 再受自身权限上限约束，只能收窄不能提权。 */    private AgentPolicy.Permission effectivePermission(Long sessionId,
                                                        AgentPolicy.Permission policyPermission) {
         AgentPolicy.Permission current = permissionTracker.get(sessionId, policyPermission);
         WorkspaceContext context = WorkspaceContext.get();

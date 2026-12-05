@@ -63,6 +63,32 @@ class CommandServiceTest {
                 () -> "拒绝信息应指明是上跳路径，实际：" + ex.getMessage());
     }
 
+    // ======== 校验 0：元字符只在引号外生效 ========
+
+    @Test
+    void 引号内的分号不再被误判为命令串联() {
+        // 回归：python -c "import sys; print(...)" / git commit -m "fix; typo" 曾被当成串联直接拒绝
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                () -> svc.validate(tempDir.toString(), "npm run test -- --grep \"a;b\"", null));
+    }
+
+    @Test
+    void 分号串联多条命令时给出拆分建议() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> svc.validate(tempDir.toString(), "npm test; npm run build", null));
+        org.junit.jupiter.api.Assertions.assertTrue(
+                ex.getMessage().contains("拆成多次 run_command"),
+                () -> "拒绝信息应指导模型拆成多次调用，实际：" + ex.getMessage());
+    }
+
+    @Test
+    void 引号内的分号不会绕过eval参数拦截() {
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> svc.validate(tempDir.toString(), "python -c \"import sys; print(sys.version)\"", null));
+        org.junit.jupiter.api.Assertions.assertTrue(ex.getMessage().contains("eval 参数"),
+                () -> "python -c 仍必须拦截，实际：" + ex.getMessage());
+    }
+
     // ======== 校验 1：解释器 eval 参数 ========
 
     @Test

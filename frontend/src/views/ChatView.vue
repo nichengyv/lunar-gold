@@ -346,6 +346,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { ElMessage } from 'element-plus';
 import { isBatchApprovable, normalizeReasoningEffort, useChatStore } from '../stores/chat';
+import { confirmFullPermission } from '../utils/fullPermission';
 import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
 import * as workspaceApi from '../api/workspace';
@@ -478,7 +479,11 @@ function onModelChange(model: string) {
 function onReasoningChange(effort: string) {
   chat.reasoningEffort = normalizeReasoningEffort(effort);
 }
-function onPermissionChange(permission: string) {
+async function onPermissionChange(permission: string) {
+  // 完全权限会跳过命令与写文件的审批，切换前必须让用户明确知晓
+  if (permission === 'FULL' && chat.permission !== 'FULL' && !(await confirmFullPermission())) {
+    return;
+  }
   chat.setPermission(permission as PermissionLevel);
 }
 

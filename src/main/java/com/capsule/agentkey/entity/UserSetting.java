@@ -49,6 +49,14 @@ public class UserSetting {
     @Column(nullable = false)
     private Boolean webSearchEnabled = false;
 
+    /** shell 模式的命令允许规则（换行/逗号分隔）；为空时使用内置默认列表 */
+    @Column(columnDefinition = "TEXT")
+    private String commandAllow;
+
+    /** shell 模式的额外拒绝规则；内置拒绝项始终生效，不随这里清空 */
+    @Column(columnDefinition = "TEXT")
+    private String commandDeny;
+
     @CreatedDate
     @Column(updatable = false)
     private LocalDateTime createdAt;
