@@ -181,6 +181,10 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop-runtime.ps1
 | `WORKSPACE_COMMAND_SHELL_TYPE` | `cmd` | 仅 Windows：`cmd` / `powershell`；POSIX 固定 `/bin/sh` |
 | `WORKSPACE_COMMAND_ALLOW` | 空 | shell 模式允许规则兜底（换行/逗号分隔）；用户在设置页保存后优先用用户规则 |
 | `WORKSPACE_COMMAND_DENY` | 空 | shell 模式额外拒绝规则；内置拒绝项始终生效 |
+| `WORKSPACE_COMMAND_SANDBOX_MODE` | `full` | 沙箱档位：`read-only` / `workspace-write` / `full`；桌面端也默认 `full`，需显式开启（工具链目录未授权，见 SANDBOX_PLAN P2-6） |
+| `WORKSPACE_COMMAND_SANDBOX_NETWORK` | `false` | 隔离生效时是否允许联网（`full` 档无意义） |
+| `WORKSPACE_COMMAND_SANDBOX_WINDOWS_LAUNCHER` | `auto` | Windows 启动器：`auto` / `appcontainer` / `job-object`；P2-2 起生效 |
+| `WORKSPACE_COMMAND_SANDBOX_RELAX_ALLOWLIST` | `true` | 沙箱隔离生效时允许列表放宽为任意命令（内置/用户拒绝列表仍生效） |
 | `WORKSPACE_JAVA_HOME` | C:/Users/16680/.jdks/ms-21.0.11 | 找不到 java 时的兜底 |
 | `WORKSPACE_MAVEN_HOME` | D:/IDEA/.../maven3 | 找不到 mvn 时的兜底 |
 | `DESKTOP_PG_RUNTIME` | 空 | 仅 desktop：含 pgvector 的 PostgreSQL 运行时压缩包路径，由 `scripts/build-pg-runtime.ps1` 产出；留空则用依赖内置二进制（不含 pgvector） |
@@ -281,7 +285,7 @@ MCP 默认关闭：`MCP_ENABLED=false` 时不创建 MCP client、不注册工具
 
 ## 8. 命令执行（shell 模式与允许列表）
 
-> 设计、批次与验收见 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md)。
+> 设计、批次与验收见 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md)；沙箱选型见 [SANDBOX_PLAN.md](SANDBOX_PLAN.md)。
 
 | 项 | 说明 |
 |---|---|
@@ -291,5 +295,7 @@ MCP 默认关闭：`MCP_ENABLED=false` 时不创建 MCP client、不注册工具
 | 拒绝列表 | 用户级 `command_deny` 追加在内置拒绝项之后；内置项（`rm -rf /`、`git push --force`、`| sh` 等）不可删除 |
 | 审批 | `MANUAL`/`AUTO` 逐条审批，shell 模式在审批卡标注「Shell 模式」；`FULL` 自动执行，切换时二次确认「金月将拥有完全权限」 |
 | 预检 | 模式、元字符（restricted）、允许/拒绝列表中的确定性错误在创建审批**之前**返回模型，不会出现「批准后才报错」 |
+| 沙箱档位 | `workspace.command.sandbox.mode`：`read-only` / `workspace-write` / `full`；默认 `full`（工具链目录授权完成后再切 `workspace-write`）。Windows 用 AppContainer 隔离，失败自动回退宿主并在输出尾部标注「沙箱未生效」；隔离未生效时审批卡与工具描述写「未强制」 |
+| 沙箱网络 | 默认断网：AppContainer 不追加 `internetClient`，Docker 用 `--network=none`；`workspace.command.sandbox.network=true` 放开（Docker 对应 `--network=bridge`）。当前是服务端开关，项目级开关后续再做 |
 | 排查 | 后端日志 `CommandService` 记录命令、退出码、耗时、超时/取消；规则被拒时错误文案包含命中的规则或「未在允许列表内」 |
 | 多租户 | 规则按 `userId` 存储，工具执行时经 `WorkspaceContext.userId` 读取；系统后台命令无用户上下文时回落 yml 配置 |

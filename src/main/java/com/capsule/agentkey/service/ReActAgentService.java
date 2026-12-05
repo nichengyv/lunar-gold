@@ -121,6 +121,10 @@ public class ReActAgentService {
     @org.springframework.beans.factory.annotation.Value("${workspace.command.mode:restricted}")
     private String commandMode = "restricted";
 
+    /** 沙箱档位只用于审批 note 标注（P2-1），测试手动构造时为 null */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.capsule.agentkey.service.sandbox.SandboxSettings sandboxSettings;
+
     // P5-13：连续相同调用/失败达到阈值后安全停止，0 表示关闭对应检测
     @org.springframework.beans.factory.annotation.Value("${agent.loop.no-progress.max-repeats:3}")
     private int maxRepeatedToolCalls = 3;
@@ -321,6 +325,11 @@ public class ReActAgentService {
                     String note = timeout > 0 ? "超时上限 " + timeout + " 秒" : "默认超时 120 秒";
                     if ("shell".equalsIgnoreCase(commandMode == null ? "" : commandMode.trim())) {
                         note = "Shell 模式 · " + note;
+                    }
+                    // P2-1：full 档不标注，避免给用户「有沙箱」的错觉
+                    String sandboxNote = sandboxSettings == null ? null : sandboxSettings.commandNote();
+                    if (sandboxNote != null) {
+                        note = note + " · " + sandboxNote;
                     }
                     return new com.capsule.agentkey.dto.ApprovalPreview(
                             "command", cwd, command, null, 0, 0, false, note);

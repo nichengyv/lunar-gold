@@ -2,6 +2,7 @@ package com.capsule.agentkey.tool;
 
 import com.capsule.agentkey.service.CommandService;
 import com.capsule.agentkey.service.ProjectService;
+import com.capsule.agentkey.service.sandbox.SandboxSettings;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
@@ -44,6 +45,21 @@ class RunCommandToolDescriptionTest {
         assertTrue(commandDescription(tool("shell")).contains("可用管道"), commandDescription(tool("shell")));
         assertTrue(commandDescription(tool("restricted")).contains("不含 shell 管道"),
                 commandDescription(tool("restricted")));
+    }
+
+    @Test
+    void 沙箱档位写入工具说明_full档保持不变() throws Exception {
+        RunCommandTool tool = tool("shell");
+        assertFalse(tool.getDescription().contains("沙箱档位"), "默认 full 档不应改变工具描述");
+
+        Field field = RunCommandTool.class.getDeclaredField("sandboxSettings");
+        field.setAccessible(true);
+        field.set(tool, new SandboxSettings("workspace-write", false, "auto"));
+
+        String description = tool.getDescription();
+        assertTrue(description.contains("沙箱档位"), description);
+        assertTrue(description.contains("工作区可写"), description);
+        assertTrue(description.contains("隔离尚未生效"), description);
     }
 
     @SuppressWarnings("unchecked")

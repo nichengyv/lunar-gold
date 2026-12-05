@@ -129,6 +129,22 @@ class ShellCommandPolicyTest {
         assertTrue(ShellCommandPolicy.check("git status", rules).allowed());
     }
 
+    // ======== 沙箱放宽（P2-3） ========
+
+    @Test
+    void 沙箱生效时跳过允许列表但拒绝列表仍优先() {
+        Rules rules = ShellCommandPolicy.parse("npm *", "");
+
+        assertFalse(ShellCommandPolicy.check("curl https://example.com", rules).allowed(),
+                "未放宽时仍应受允许列表约束");
+        assertTrue(ShellCommandPolicy.check("curl https://example.com", rules, true).allowed(),
+                "沙箱生效时应允许任意命令");
+
+        Decision denied = ShellCommandPolicy.check("git push --force", rules, true);
+        assertFalse(denied.allowed(), "内置拒绝列表在沙箱下仍然生效");
+        assertEquals("git push --force", denied.rule());
+    }
+
     // ======== 非法输入 ========
 
     @Test

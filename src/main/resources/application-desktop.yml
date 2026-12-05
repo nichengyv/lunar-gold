@@ -55,6 +55,11 @@ workspace:
     # 桌面端默认走系统 shell：管道、串联与内联脚本可用（docs/COMMAND_SHELL_MODE_PLAN.md）。
     # 安全边界是审批 + 允许/拒绝列表；Web/多租户保持 application.yml 的 restricted。
     mode: ${WORKSPACE_COMMAND_MODE:shell}
+    sandbox:
+      # 桌面端默认仍为 full：AppContainer 实测读不到用户目录下的 mvn/java/node，
+      # npm/mvn 构建会直接失败；等工具链目录授权（P2-6）落地后再切 workspace-write。
+      # 需要试用沙箱可显式设 WORKSPACE_COMMAND_SANDBOX_MODE=workspace-write。
+      mode: ${WORKSPACE_COMMAND_SANDBOX_MODE:full}
 
 server:
   port: ${DESKTOP_SERVER_PORT:8080}

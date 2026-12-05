@@ -23,6 +23,15 @@ public interface ProcessSandbox {
      */
     Handle attach(Process process);
 
+    /**
+     * 按 pid 接入：P2-2 的 AppContainer 启动器在进程还处于挂起状态时就要挂进 Job，
+     * 避免「先启动后 attach」之间派生的子进程逃出 Job。
+     * 默认实现不支持，返回 {@link Handle#NOOP}。
+     */
+    default Handle attachByPid(long pid) {
+        return Handle.NOOP;
+    }
+
     /** 沙箱句柄：close() = 释放约束并回收残留进程 */
     interface Handle {
         void close();

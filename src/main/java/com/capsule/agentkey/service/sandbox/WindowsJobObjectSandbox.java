@@ -70,6 +70,14 @@ public class WindowsJobObjectSandbox implements ProcessSandbox {
         if (!enabled || process == null || !process.isAlive()) {
             return Handle.NOOP;
         }
+        return attachByPid(process.pid());
+    }
+
+    @Override
+    public Handle attachByPid(long pid) {
+        if (!enabled || pid <= 0) {
+            return Handle.NOOP;
+        }
         Pointer job = null;
         try {
             Kernel32Job api = kernel32();
@@ -93,18 +101,17 @@ public class WindowsJobObjectSandbox implements ProcessSandbox {
                         Native.getLastError());
             }
 
-            Pointer hProcess = api.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false,
-                    (int) process.pid());
+            Pointer hProcess = api.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, (int) pid);
             if (hProcess == null) {
                 log.warn("P4-01 沙箱: OpenProcess(pid={}) 失败（err={}），本条命令退回进程树强杀",
-                        process.pid(), Native.getLastError());
+                        pid, Native.getLastError());
                 api.CloseHandle(job);
                 return Handle.NOOP;
             }
             try {
                 if (!api.AssignProcessToJobObject(job, hProcess)) {
                     log.warn("P4-01 沙箱: AssignProcessToJobObject(pid={}) 失败（err={}），"
-                            + "本条命令退回进程树强杀", process.pid(), Native.getLastError());
+                            + "本条命令退回进程树强杀", pid, Native.getLastError());
                     api.CloseHandle(job);
                     return Handle.NOOP;
                 }
@@ -113,7 +120,7 @@ public class WindowsJobObjectSandbox implements ProcessSandbox {
             }
 
             log.info("P4-01 沙箱: 命令 pid={} 已挂入 Job Object（memory={}MB, maxProcesses={}）",
-                    process.pid(), memoryLimitMb, maxProcesses);
+                    pid, memoryLimitMb, maxProcesses);
             return new JobHandle(api, job);
         } catch (Throwable t) {
             // 沙箱接入失败不能影响命令本身，降级为原来的进程树强杀

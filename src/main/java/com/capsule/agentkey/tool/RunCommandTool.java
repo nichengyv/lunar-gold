@@ -27,6 +27,10 @@ public class RunCommandTool implements BaseTool {
     @org.springframework.beans.factory.annotation.Value("${workspace.command.mode:restricted}")
     private String commandMode = "restricted";
 
+    /** 沙箱档位只影响描述文案（P2-1）；执行路径在 P2-2 接入，测试手动构造时为 null */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.capsule.agentkey.service.sandbox.SandboxSettings sandboxSettings;
+
     /** 这些目录里通常是依赖/构建产物，内容变化不展示给用户，避免「改了 3000 个文件」的噪音 */
     private static final Set<String> SKIP_DIRS = Set.of(
             ".git", "node_modules", "target", "build", "dist", ".idea", ".gradle",
@@ -62,7 +66,8 @@ public class RunCommandTool implements BaseTool {
                     + "4. 执行前可能需要用户审批；被拒绝时请换方案，不要重复提交同一条命令\n"
                     + "5. 命令失败会返回退出码和输出，请据此修复后重试\n"
                     + "6. 浏览目录或读文件请用 list_dir / read_file，不要用 dir/cat/ls\n"
-                    + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd";
+                    + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd"
+                    + sandboxHint();
         }
         return "在项目工作区内执行终端命令。用途：构建（mvn/gradle/npm build）、"
                 + "测试（mvn test/npm test）、查看版本（mvn -version/node -v）、"
@@ -77,7 +82,13 @@ public class RunCommandTool implements BaseTool {
                 + "4. 不支持管道(|)、重定向(>)、命令串联(&& 或 ;)；多条命令请分多次调用本工具\n"
                 + "5. 命令失败会返回退出码和输出，请据此修复后重试\n"
                 + "6. 浏览目录或读文件请用 list_dir / read_file，不要用 dir/cat/ls\n"
-                + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd";
+                + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd"
+                + sandboxHint();
+    }
+
+    /** full 档返回空串，保持既有描述不变 */
+    private String sandboxHint() {
+        return sandboxSettings == null ? "" : sandboxSettings.toolHint();
     }
 
     private boolean shellMode() {

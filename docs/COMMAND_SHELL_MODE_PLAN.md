@@ -1,6 +1,6 @@
 # 命令执行对齐 shell 方案（P1 已完成）
 
-> 更新日期：2026-12-05。状态：P1 已完成（P1-1～P1-5）；P2 沙箱、P3 审批体验未开始。
+> 更新日期：2026-12-05。状态：P1 已完成（P1-1～P1-5）；P2 沙箱已完成（默认关闭，选型与验收见 [SANDBOX_PLAN.md](SANDBOX_PLAN.md)）；P3 审批体验未开始。
 > 关联文档：[architecture/03-tools-approval-sandbox.md](architecture/03-tools-approval-sandbox.md)、[architecture/09-security.md](architecture/09-security.md)、[decisions-remediation-and-positioning.md](decisions-remediation-and-positioning.md)、[operations.md](operations.md)。
 
 ## 背景
@@ -156,14 +156,16 @@
 
 审批卡片（`ApprovalCard.vue`）复用现有完整命令展示，shell 模式由后端 preview note 标注「Shell 模式」，前端未额外加标签。
 
-## P2：沙箱（未开始）
+## P2：沙箱（进行中）
 
-- 与主流对齐的沙箱档位：只读 / 工作区可写 / 完全放开；
-- Windows：Job Object（已有）+ 受限写目录；评估 AppContainer 或 Docker Desktop；
-- Linux/macOS：Docker（已有 auto 探测）或系统级沙箱；
-- 沙箱内允许「任意命令」，沙箱外保持允许列表；
-- 网络访问默认关闭，按项目开启；
-- 沙箱落地后，`restricted` 模式可评估彻底移除。
+选型与分阶段设计见 [SANDBOX_PLAN.md](SANDBOX_PLAN.md)。结论：Windows 用户态同时做文件 + 网络隔离只有 AppContainer 可行，Job Object 继续作为进程回收底座，Docker 继续服务 Linux/macOS。
+
+- P2-1（已完成）：沙箱档位 `read-only` / `workspace-write` / `full` 的枚举、配置、启动日志与文案标注，执行路径未改；
+- P2-2（已完成）：Windows AppContainer 启动器（profile/SID/ACL 授权/自建管道/`CREATE_SUSPENDED` 后挂 Job），失败抛错由调用方回退 Job Object；12 例 Windows 测试通过；
+- P2-3（已完成）：按档位接入执行链；沙箱内放宽允许列表为任意命令；失败回退宿主并标注；桌面端默认仍为 `full`（工具链未兼容，见 P2-6）；
+- P2-4（已完成，服务端开关）：网络默认关闭（AppContainer 无 `internetClient`、Docker `--network=none`），`workspace.command.sandbox.network=true` 放开；项目级开关后续单独做；
+- P2-5（已完成）：全量回归 1056 例通过；验收清单结果入档；`restricted` 评估结论为暂不移除（保留一个版本周期）；
+- P2-6（未开始）：工具链兼容——授权 `mvn`/`java`/`node` 目录与包管理器缓存后，再把桌面端默认切 `workspace-write`。
 
 ## P3：审批体验（未开始）
 
@@ -223,7 +225,7 @@
 | P1-3 审批接线 | 已完成 | `run_command` 描述与 `command` 参数说明按模式动态生成；审批卡片 note 标注「Shell 模式」；`FULL` 切换三处（会话下拉 / 设置默认 / 工作区默认）统一二次确认，提示语「金月将拥有完全权限」；`RunCommandToolDescriptionTest` 3 例 | — |
 | P1-4 设置与迁移 | 已完成 | `V35` 迁移两列；`GET/PUT /api/settings/command`；设置页「命令执行」区块（允许/拒绝列表 + 内置拒绝只读展示 + 保存即校验）；执行侧经 `WorkspaceContext.userId` 读取用户规则，无记录时回落内置默认；`CommandSettingsServiceTest` 5 例 | — |
 | P1-5 文档与验收 | 已完成 | 验收清单按「自动化已验证 / 待端到端」分列；`operations.md` 新增命令执行章节、4 个环境变量、V33～V35 迁移记录；`STATUS.md` 记录 P1 完成与能力边界 | — |
-| P2 沙箱 | 未开始 | — | 沙箱档位、Windows 方案选型 |
+| P2 沙箱 | 已完成（默认关闭） | P2-1 档位模型；P2-2 AppContainer 启动器；P2-3 接入执行链；P2-4 网络默认关闭 + 服务端开关；P2-5 全量回归 1056 例通过、验收清单入档、`restricted` 暂不移除 | P2-6 工具链兼容（之后切桌面端默认 `workspace-write`）、项目级网络开关 |
 | P3 审批体验 | 未开始 | — | 风险标注、历史回放、前缀记忆 |
 
 ## 已定决策
@@ -235,6 +237,6 @@
 
 ## 待定问题
 
-1. Windows 沙箱落地方式：Job Object 扩展、AppContainer、还是 Docker Desktop？需要单独选型文档。
+1. ~~Windows 沙箱落地方式~~：已定 AppContainer 为主方案，Job Object 继续做进程回收，Docker 只服务 Linux/macOS，详见 [SANDBOX_PLAN.md](SANDBOX_PLAN.md) §3～§4。
 2. 允许规则是否需要参数级约束（如 `git commit *`）？v1 只做前缀，后续按需扩展。
 3. `restricted` 兜底模式在 P2 完成后是否移除？建议先保留一个版本周期用于回滚。

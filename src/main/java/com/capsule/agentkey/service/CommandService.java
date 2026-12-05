@@ -101,6 +101,13 @@ public class CommandService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CommandSettingsService commandSettingsService;
 
+    /** 沙箱档位与隔离启动器（P2-3）；测试手动 new 时为 null，走宿主进程 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.capsule.agentkey.service.sandbox.SandboxSettings sandboxSettings;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.capsule.agentkey.service.sandbox.SandboxLauncher sandboxLauncher;
+
     /** 命令字符串本身的上限，避免异常输入 */
     private static final int MAX_COMMAND_LENGTH = 1000;
 
@@ -229,14 +236,36 @@ public class CommandService {
         int timeout = clampTimeout(timeoutSeconds);
 
         // C3: Docker 沙箱——daemon 可用且不是 Windows 时，在容器里执行
-        ProcessBuilder pb;
+        // P2-3: Windows 且沙箱档位非 full 时，交给 AppContainer 启动器；失败回退宿主进程
+        ProcessBuilder pb = null;
+        Process process = null;
+        String sandboxFallback = null;
         if (shellMode) {
-            // 安全边界：审批 + 允许/拒绝列表；命令原样交给 shell，不再做参数级过滤
+            // 安全边界：审批 + 拒绝列表 + 沙箱；命令原样交给 shell，不再做参数级过滤
             checkShellPolicy(command);
             if (shouldUseDocker()) {
                 pb = buildDockerShellProcessBuilder(workDir, command);
                 log.info("C3 沙箱模式: docker run /bin/sh -c (image={})", dockerImage);
-            } else {
+            } else if (useAppContainer()) {
+                try {
+                    process = sandboxLauncher.launch(new com.capsule.agentkey.service.sandbox.SandboxLauncher.Spec(
+                            shellArgv(command), workDir, sandboxSettings.tier(),
+                            sandboxSettings.networkAllowed(), hostEnvironment()));
+                    log.info("P2-3 沙箱: AppContainer 执行 tier={}, network={}",
+                            sandboxSettings.tier().wireName(), sandboxSettings.networkAllowed());
+                } catch (Exception e) {
+                    sandboxFallback = e.getMessage();
+                    sandboxSettings.markRuntimeFailure(sandboxFallback);
+                    log.warn("P2-3 沙箱: AppContainer 启动失败，回退宿主进程: {}", e.toString());
+                    // 放宽允许列表的前提是命令真的进了沙箱；回退到宿主前必须按未隔离规则复检
+                    ShellCommandPolicy.Decision fallback =
+                            ShellCommandPolicy.check(command, shellRules(), false);
+                    if (!fallback.allowed()) {
+                        throw new BusinessException("沙箱启动失败，且命令不在允许列表内：" + fallback.reason());
+                    }
+                }
+            }
+            if (process == null && pb == null) {
                 pb = buildShellProcessBuilder(command, workDir);
             }
         } else {
@@ -252,9 +281,11 @@ public class CommandService {
         }
 
         long start = System.currentTimeMillis();
-        Process process;
+        boolean appContainer = process != null;
         try {
-            process = pb.start();
+            if (process == null) {
+                process = pb.start();
+            }
             // 立刻关闭 stdin：子进程若尝试读输入会收到 EOF 而不是挂起
             process.getOutputStream().close();
         } catch (IOException e) {
@@ -262,15 +293,20 @@ public class CommandService {
         }
 
         // P4-01：挂进 OS 级沙箱。句柄 close() 时由内核回收整棵进程树，
-        // 覆盖 descendants() 枚举不到的后台 daemon；接入失败会退化为 NONE，不影响命令本身
-        ProcessSandbox.Handle sandboxHandle = processSandbox.attach(process);
+        // 覆盖 descendants() 枚举不到的后台 daemon；接入失败会退化为 NONE，不影响命令本身。
+        // AppContainer 启动器内部已在挂起态挂过 Job，这里不再重复 attach
+        ProcessSandbox.Handle sandboxHandle = appContainer
+                ? ProcessSandbox.Handle.NOOP
+                : processSandbox.attach(process);
 
         log.info("执行命令: {} (cwd={}, timeout={}s)", command, cwd == null ? "." : cwd, timeout);
 
+        // 启动成功后再取最终引用：process 在分支里可能被赋值多次，lambda 需要 effectively final
+        final Process running = process;
         StringBuilder output = new StringBuilder();
         AtomicBoolean truncated = new AtomicBoolean(false);
-        Thread reader = new Thread(() -> readOutput(process.getInputStream(), output, truncated),
-                "cmd-output-" + process.pid());
+        Thread reader = new Thread(() -> readOutput(running.getInputStream(), output, truncated),
+                "cmd-output-" + running.pid());
         reader.setDaemon(true);
         reader.start();
 
@@ -280,25 +316,25 @@ public class CommandService {
         try {
             try {
                 while (true) {
-                    if (process.waitFor(200, TimeUnit.MILLISECONDS)) {
+                    if (running.waitFor(200, TimeUnit.MILLISECONDS)) {
                         break;
                     }
                     if (cancelled != null && cancelled.get()) {
                         stopped = true;
-                        killTree(process);
+                        killTree(running);
                         break;
                     }
                     if (System.currentTimeMillis() - start > timeout * 1000L) {
                         timedOut = true;
-                        killTree(process);
+                        killTree(running);
                         break;
                     }
                 }
                 // 给被强杀的子进程一点收尾时间，避免 exitValue 抛 IllegalThreadStateException
-                process.waitFor(3, TimeUnit.SECONDS);
+                running.waitFor(3, TimeUnit.SECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                killTree(process);
+                killTree(running);
             }
 
             try {
@@ -307,9 +343,16 @@ public class CommandService {
                 Thread.currentThread().interrupt();
             }
 
-            exitCode = process.isAlive() ? -1 : process.exitValue();
+            exitCode = running.isAlive() ? -1 : running.exitValue();
+            if (sandboxFallback != null) {
+                // 降级必须让用户和模型看见，不能假装隔离成功
+                output.append("\n[沙箱未生效，已回退宿主进程] ").append(sandboxFallback);
+            }
         } finally {
             sandboxHandle.close();
+            if (appContainer) {
+                releaseSandboxProcess(running);
+            }
         }
 
         long duration = System.currentTimeMillis() - start;
@@ -363,11 +406,32 @@ public class CommandService {
         return ShellCommandPolicy.parse(shellAllowRaw, shellDenyRaw);
     }
 
-    /** shell 模式的审批前校验：拒绝列表优先，其次允许列表；不启动进程 */
+    /** shell 模式的审批前校验：拒绝列表优先，其次允许列表（沙箱生效时可放宽）；不启动进程 */
     private void checkShellPolicy(String command) {
-        ShellCommandPolicy.Decision decision = ShellCommandPolicy.check(command, shellRules());
+        boolean allowAny = useAppContainer() && sandboxSettings.relaxAllowlist();
+        ShellCommandPolicy.Decision decision = ShellCommandPolicy.check(command, shellRules(), allowAny);
         if (!decision.allowed()) {
             throw new BusinessException(decision.reason());
+        }
+    }
+
+    /** 当前是否用 AppContainer 执行：shell 模式、档位声明隔离、启动器可用且不走 Docker */
+    private boolean useAppContainer() {
+        return shellMode()
+                && sandboxSettings != null && sandboxLauncher != null
+                && sandboxSettings.tier().isolates()
+                && sandboxLauncher.supported()
+                && !shouldUseDocker();
+    }
+
+    /** AppContainer 进程的句柄需要显式释放（Process 本身没有 close） */
+    private static void releaseSandboxProcess(Process process) {
+        if (process instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Exception ignore) {
+                // 进程已结束，释放失败不影响结果
+            }
         }
     }
 
@@ -759,15 +823,17 @@ public class CommandService {
      * 子进程只继承运行工具链所需的少量变量，避免 JWT、数据库密码、云端凭据等随进程泄露。
      * 各工具需要的安装目录随后由配置显式补回，不继承 *_KEY / *_TOKEN / *_SECRET。
      */
+    /** 子进程只继承工具链需要的变量，JWT、数据库密码、云凭据等一律不带 */
+    private static final Set<String> ENV_ALLOWLIST = Set.of(
+            "PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+            "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
+            "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "OS", "PROCESSOR_ARCHITECTURE");
+
     private void sanitizeEnvironment(ProcessBuilder pb) {
-        Set<String> allowlist = Set.of(
-                "PATH", "PATHEXT", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
-                "TEMP", "TMP", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
-                "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "OS", "PROCESSOR_ARCHITECTURE");
         Map<String, String> environment = pb.environment();
         Map<String, String> safeValues = new java.util.LinkedHashMap<>();
         environment.forEach((name, value) -> {
-            if (allowlist.contains(name.toUpperCase(Locale.ROOT))) {
+            if (ENV_ALLOWLIST.contains(name.toUpperCase(Locale.ROOT))) {
                 safeValues.put(name, value);
             }
         });
@@ -793,6 +859,15 @@ public class CommandService {
      * 管道、串联、重定向、内联脚本都由 shell 处理；安全边界是审批 + ShellCommandPolicy。
      */
     private ProcessBuilder buildShellProcessBuilder(String command, Path workDir) {
+        ProcessBuilder pb = new ProcessBuilder(shellArgv(command));
+        pb.directory(workDir.toFile());
+        pb.redirectErrorStream(true);
+        applyHostEnvironment(pb);
+        return pb;
+    }
+
+    /** shell 启动参数：宿主与 AppContainer 启动器共用，避免两处拼参不一致 */
+    private List<String> shellArgv(String command) {
         List<String> argv = new ArrayList<>();
         if (isWindows()) {
             if ("powershell".equalsIgnoreCase(commandShell == null ? "" : commandShell.trim())) {
@@ -812,34 +887,41 @@ public class CommandService {
             argv.add("-c");
         }
         argv.add(command);
-
-        ProcessBuilder pb = new ProcessBuilder(argv);
-        pb.directory(workDir.toFile());
-        pb.redirectErrorStream(true);
-        applyHostEnvironment(pb);
-        return pb;
+        return argv;
     }
 
     /** 子进程环境：只保留工具链必需变量，并关闭交互式提示 */
     private void applyHostEnvironment(ProcessBuilder pb) {
-        sanitizeEnvironment(pb);
+        pb.environment().clear();
+        pb.environment().putAll(hostEnvironment());
+    }
+
+    /** 宿主与 AppContainer 启动器共用的环境变量（净化 + 工具链兜底） */
+    private Map<String, String> hostEnvironment() {
+        Map<String, String> env = new java.util.LinkedHashMap<>();
+        System.getenv().forEach((name, value) -> {
+            if (ENV_ALLOWLIST.contains(name.toUpperCase(Locale.ROOT))) {
+                env.put(name, value);
+            }
+        });
         // 关闭交互：git 凭据提示、分页器都会让子进程一直等输入
-        pb.environment().put("GIT_TERMINAL_PROMPT", "0");
-        pb.environment().put("GIT_PAGER", "cat");
-        pb.environment().put("PAGER", "cat");
-        pb.environment().put("NO_COLOR", "1");
+        env.put("GIT_TERMINAL_PROMPT", "0");
+        env.put("GIT_PAGER", "cat");
+        env.put("PAGER", "cat");
+        env.put("NO_COLOR", "1");
         // 显式 JDK/Maven，避免子进程找不到
         Path javaHome = resolveJavaHome();
         if (javaHome != null) {
-            pb.environment().put("JAVA_HOME", javaHome.toString());
-            String oldPath = pb.environment().get("PATH");
-            pb.environment().put("PATH",
+            env.put("JAVA_HOME", javaHome.toString());
+            String oldPath = env.get("PATH");
+            env.put("PATH",
                     javaHome.resolve("bin") + File.pathSeparator + (oldPath == null ? "" : oldPath));
         }
         Path mavenHome = resolveMavenHome();
         if (mavenHome != null) {
-            pb.environment().put("MAVEN_HOME", mavenHome.toString());
+            env.put("MAVEN_HOME", mavenHome.toString());
         }
+        return env;
     }
 
     private static boolean isWindows() {
@@ -871,7 +953,9 @@ public class CommandService {
         argv.add("docker");
         argv.add("run");
         argv.add("--rm");
-        argv.add("--network=none");              // 断网！Agent 无法外连
+        // P2-4：默认断网；workspace.command.sandbox.network=true 时放开为 bridge
+        boolean networkAllowed = sandboxSettings != null && sandboxSettings.networkAllowed();
+        argv.add(networkAllowed ? "--network=bridge" : "--network=none");
         argv.add("--read-only");                 // 根文件系统只读
         argv.add("--pids-limit=64");             // 进程数上限
         argv.add("--memory=512m");               // 内存上限

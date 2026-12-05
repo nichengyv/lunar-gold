@@ -369,6 +369,16 @@ workspace:
     # 超时/取消/结束关闭句柄时由内核回收整棵进程树（含脱离父进程的后台 daemon）
     sandbox:
       enabled: ${WORKSPACE_COMMAND_SANDBOX_ENABLED:true}
+      # 沙箱档位：read-only / workspace-write / full（docs/SANDBOX_PLAN.md §2）。
+      # 文件/网络隔离（Windows AppContainer）已在 P2-2～P2-4 接入；默认 full，
+      # 工具链目录未授权前桌面端也保持 full（P2-6 后再切 workspace-write）。
+      mode: ${WORKSPACE_COMMAND_SANDBOX_MODE:full}
+      # 隔离生效时是否允许联网；默认关闭（full 档无意义）
+      network: ${WORKSPACE_COMMAND_SANDBOX_NETWORK:false}
+      # Windows 启动器：auto / appcontainer / job-object（P2-2 起生效）
+      windows-launcher: ${WORKSPACE_COMMAND_SANDBOX_WINDOWS_LAUNCHER:auto}
+      # 沙箱隔离生效时是否放宽允许列表（内置/用户拒绝列表仍然生效）
+      relax-allowlist: ${WORKSPACE_COMMAND_SANDBOX_RELAX_ALLOWLIST:true}
       # 单进程提交内存上限（MB），0 = 不限
       memory-limit-mb: ${WORKSPACE_COMMAND_SANDBOX_MEMORY_MB:4096}
       # Job 内并发进程数上限，0 = 不限；npm/mvn 会派生子进程，别设太小

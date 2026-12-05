@@ -150,6 +150,14 @@ public final class ShellCommandPolicy {
      * 顺序：空/超长 → 内置拒绝 → 用户拒绝 → 允许列表 → 未命中。
      */
     public static Decision check(String command, Rules rules) {
+        return check(command, rules, false);
+    }
+
+    /**
+     * @param allowAny 沙箱隔离生效时为 true：跳过允许列表（内置/用户拒绝列表仍然生效），
+     *                 对应 docs/SANDBOX_PLAN.md「沙箱内放开、沙箱外收紧」
+     */
+    public static Decision check(String command, Rules rules, boolean allowAny) {
         if (command == null || command.isBlank()) {
             return Decision.deny(null, "命令不能为空");
         }
@@ -168,6 +176,9 @@ public final class ShellCommandPolicy {
             if (!d.isEmpty() && normalized.contains(d)) {
                 return Decision.deny(deny, "命令命中拒绝规则：" + deny);
             }
+        }
+        if (allowAny) {
+            return Decision.allow("sandbox");
         }
         for (String rule : rules.allow()) {
             if (matches(rule, normalized)) {
