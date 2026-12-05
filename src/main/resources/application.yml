@@ -182,16 +182,17 @@ agent:
       max-fragment-chars: ${AGENT_CONTEXT_RETRIEVAL_MAX_FRAGMENT_CHARS:1500}
       max-total-chars: ${AGENT_CONTEXT_RETRIEVAL_MAX_TOTAL_CHARS:6000}
       min-score: ${AGENT_CONTEXT_RETRIEVAL_MIN_SCORE:6}
-  # 【R7c / P8-03 / SA-03】子智能体：默认关闭；只有根 Run 能看到 delegate_subtasks，
-  # 子运行深度固定为 1，单次最多 4 个；连续 Explore/Review 只读批最多 2 路并行，
-  # Implement 与前后批次保持串行；read-only-parallelism 只能下调到 1。
+  # 【R7c / P8-03 / SA-03】子智能体：默认开启；只有根 Run 能看到 delegate_subtasks，
+  # 子运行深度固定为 1，单次最多 4 个；连续 Explore/Review 只读批默认 1 路（串行），
+  # 可上调至 2；G1 实测并行相比串行只快 5% 却多耗 9% token，故默认取 1。
+  # Implement 与前后批次保持串行；read-only-parallelism 取值范围 1..2。
   subtasks:
-    enabled: ${AGENT_SUBTASKS_ENABLED:false}
+    enabled: ${AGENT_SUBTASKS_ENABLED:true}
     # G4-01：委派工具暴露模式。always=常驻（G3 行为，默认）；plan-driven=仅当用户 prompt
     # 或当前计划出现至少两个不同文件路径时暴露，把简单请求上约 1 441 token/次的固定成本摘掉。
     exposure: ${AGENT_SUBTASKS_EXPOSURE:always}
     max-subtasks: ${AGENT_SUBTASKS_MAX:4}
-    read-only-parallelism: ${AGENT_SUBTASKS_READ_ONLY_PARALLELISM:2}
+    read-only-parallelism: ${AGENT_SUBTASKS_READ_ONLY_PARALLELISM:1}
     # G2-01：child Run 硬上限（0=沿用推理档位 / 不额外限制）
     # 按角色区分：EXPLORE/REVIEW 只读任务边界清晰，轮次需求低；IMPLEMENT 需改-编-调迭代，轮次需求高。
     # 参考 Goose subagent 默认 25-50 轮、SWE-agent 修 bug 平均 50+ 轮，只读取 12（G1 峰值 7 + 余量），

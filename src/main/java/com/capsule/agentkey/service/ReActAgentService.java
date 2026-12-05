@@ -180,9 +180,9 @@ public class ReActAgentService {
     @org.springframework.beans.factory.annotation.Value("${agent.context.retrieval.min-score:6}")
     private int retrievalMinScore = 6;
 
-    /** R7c / P8-03：串行子智能体总开关；默认关闭，只有根 Run 能看到 delegate_subtasks */
-    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.enabled:false}")
-    private boolean subtasksEnabled = false;
+    /** R7c / P8-03：串行子智能体总开关；默认开启，只有根 Run 能看到 delegate_subtasks */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.enabled:true}")
+    private boolean subtasksEnabled = true;
 
     /**
      * G4-01：委派工具的暴露模式。
@@ -202,9 +202,9 @@ public class ReActAgentService {
     @org.springframework.beans.factory.annotation.Value("${agent.subtasks.max-subtasks:4}")
     private int maxSubtasks = 4;
 
-    /** SA-03：连续只读子任务的并发上限；默认 2，配置只能下调到 1，Implement 始终串行 */
-    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.read-only-parallelism:2}")
-    private int readOnlySubtaskParallelism = 2;
+    /** SA-03：连续只读子任务的并发上限；默认 1（串行），上限 2；Implement 始终串行 */
+    @org.springframework.beans.factory.annotation.Value("${agent.subtasks.read-only-parallelism:1}")
+    private int readOnlySubtaskParallelism = 1;
 
     /** G2-01：child Run 轮次硬上限（按角色区分）；0 表示沿用推理档位 */
     @org.springframework.beans.factory.annotation.Value("${agent.subtasks.child-max-rounds-readonly:12}")

@@ -60,7 +60,7 @@ $env:DESKTOP_PG_RUNTIME='D:\test-code\agent-gateway-v3\build\pg-runtime\pg-runti
 $env:DESKTOP_DEV_TOKEN='ui-acceptance-token'
 $env:AES_MASTER_KEY='MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY='   # 32 字节的 Base64
 $env:JWT_SECRET='ui-acceptance-jwt-secret-0123456789abcdef'
-# 仅在需要验证子智能体时临时开启（默认关闭，不要改 application.yml）
+# 子智能体自 2026-12-05 起默认开启；这里显式写 true 只是为了验收环境可复现
 $env:AGENT_SUBTASKS_ENABLED='true'
 $env:AGENT_SUBTASKS_EXPOSURE='plan-driven'
 mvn.cmd -o spring-boot:run "-Dspring-boot.run.profiles=desktop"
@@ -105,4 +105,4 @@ mvn.cmd -o "-Dtest=SubtaskDelegationLiveRunner#runLiveG1" "-DfailIfNoTests=false
 
 ## 一句话定位
 
-Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台。子智能体专项（G1–G6）已收口但默认关闭；当前进入 UI/交互优化阶段，目标是让执行过程“可读、克制、不暴露工程细节”。
+Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台。子智能体专项（G1–G6）已收口并于 2026-12-05 默认开启；当前进入 UI/交互优化阶段，目标是让执行过程“可读、克制、不暴露工程细节”。

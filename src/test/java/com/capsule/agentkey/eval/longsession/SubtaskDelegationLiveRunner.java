@@ -1033,7 +1033,7 @@ public class SubtaskDelegationLiveRunner {
         private final AtomicInteger maxActiveModelCalls = new AtomicInteger();
         private final List<CallMetric> calls = new CopyOnWriteArrayList<>();
 
-        private MetricsClient(AgentClient delegate) {
+        MetricsClient(AgentClient delegate) {
             this.delegate = delegate;
         }
 
