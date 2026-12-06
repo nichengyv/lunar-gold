@@ -54,21 +54,28 @@ public class DbLifecycleManager {
     private final int configuredPort;
 
     private EmbeddedPostgres postgres;
+    private final boolean useExternalDb;
 
     public DbLifecycleManager(
             @Value("${app.desktop.data-dir:${user.home}/.agentkey/desktop}") String dataDir,
             @Value("${app.desktop.pg-runtime:}") String pgRuntime,
-            @Value("${app.desktop.db-port:0}") int dbPort) {
+            @Value("${app.desktop.db-port:0}") int dbPort,
+            @Value("${app.desktop.external-db-url:}") String externalDbUrl) {
         this.dataDir = Path.of(dataDir).toAbsolutePath().normalize().resolve("db");
         this.pgRuntime = StringUtils.hasText(pgRuntime)
                 ? Path.of(pgRuntime).toAbsolutePath().normalize()
                 : null;
         this.bundledRuntime = this.pgRuntime == null && new ClassPathResource(BUNDLED_RUNTIME).exists();
         this.configuredPort = dbPort;
+        this.useExternalDb = StringUtils.hasText(externalDbUrl);
     }
 
     @PostConstruct
     public synchronized void start() {
+        if (useExternalDb) {
+            log.info("检测到外部数据库配置，跳过内嵌 PostgreSQL 启动");
+            return;
+        }
         if (postgres != null) {
             return;
         }

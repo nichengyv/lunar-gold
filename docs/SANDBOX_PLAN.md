@@ -1,6 +1,6 @@
 # 命令沙箱方案（P2 选型与设计）
 
-> 更新日期：2026-12-06。状态：P2-1～P2-8 已完成；P2-6 的「给工具链目录授包 SID」被推翻并回收（见 §4.2 P2-7），默认启动器改为**低完整性（Low IL）**，`mvn`/`node`/`java` 在沙箱内原地可用；桌面端默认档已切到 `workspace-write`（P2-8）。本文回答 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md) 的待定问题 1。
+> 更新日期：2026-12-06。状态：P2-1～P2-9 已完成；P2-6 的「给工具链目录授包 SID」被推翻并回收（见 §4.2 P2-7），默认启动器改为**低完整性（Low IL）**，`mvn`/`node`/`java` 在沙箱内原地可用；桌面端默认档已切到 `workspace-write`（P2-8）；项目级网络开关已落地（P2-9，`.lunargold/sandbox.json` 的 `network` 字段可覆盖全局值）。本文回答 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md) 的待定问题 1。
 > 关联：[architecture/03-tools-approval-sandbox.md](architecture/03-tools-approval-sandbox.md)、[architecture/09-security.md](architecture/09-security.md)、[operations.md](operations.md)。
 
 ## 1. 背景
@@ -150,7 +150,7 @@ Spec { argv, workDir, tier, networkAllowed, environment, readOnlyDirs, writableD
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
 | `workspace.command.sandbox.mode` | `full`（服务端）/ `workspace-write`（桌面端） | `read-only` / `workspace-write` / `full`；桌面端 P2-8 起默认 `workspace-write`（低完整性，工具链无需授权） |
-| `workspace.command.sandbox.network` | `false` | 隔离生效时是否允许联网（服务端开关；项目级开关后续再做）；`full` 下无意义；低完整性启动器不按此开关断网 |
+| `workspace.command.sandbox.network` | `false` | 隔离生效时是否允许联网（服务端全局开关；项目级可在 `.lunargold/sandbox.json` 用 `network` 字段覆盖）；`full` 下无意义；低完整性启动器不按此开关断网 |
 | `workspace.command.sandbox.windows-launcher` | `auto` | `auto` / `lowil`（默认，低完整性）、`appcontainer`（严格模式，需自行解决工具链可读）、`job-object`（不做隔离） |
 | `workspace.command.sandbox.relax-allowlist` | `true` | 隔离生效时是否放宽允许列表为任意命令 |
 
@@ -219,6 +219,7 @@ P2-5 验收结论：1～5、7、9 已有自动化用例覆盖并通过（工作�
 | P2-6 工具链兼容 | 已推翻 | 曾解析并给 JDK/Maven/Node 安装目录授包 SID、给缓存授可写、祖先目录授 `(X)`；实测 `node`/`mvn` 仍受阻，且包 SID ACE 会破坏低完整性读取，P2-7 已回滚目录授权并回收 ACL（`scripts/sandbox-revoke-grants.ps1`） |
 | P2-7 低完整性启动器 | 已完成 | `WindowsLowIntegrityLauncher`（复制令牌 + 降 IL + `CreateProcessAsUser`、工作区/缓存标 Low、`MAVEN_BASEDIR` 消除噪音）、`LowIntegrityNative`（JNA 声明）、`NativeProcess`（两个启动器共用）、`SandboxLauncherRouter`（`auto`/`lowil`/`appcontainer`/`job-object`）；`WindowsLowIntegrityLauncherTest` 12 例 + `CommandServiceSandboxModeTest` 10 例通过；AppContainer 启动器不再给工具链目录授权 |
 | P2-8 默认档切换 | 已完成 | 桌面端 `application-desktop.yml` 把 `sandbox.mode` 从 `full` 切 `workspace-write`；修复 `markLow` 的 WO 回退触发条件（icacls `/C` 部分失败时退出码仍为 0，需额外检查根目录是否已标 Low）；真机冒烟：`git status` / `mvn --version` 在真实工作区 Low IL 下可用，首次打标签约 20s（72k 文件），`alreadyLow` 抽查命中后秒级；全量 1074 例通过 |
+| P2-9 项目级网络开关 | 已完成 | 工作区 `.lunargold/sandbox.json` 的 `network` 字段可覆盖全局 `sandbox.network`；`CommandService.resolveNetworkAllowed()` 按 workspaceRoot 读取项目配置，未配置/解析失败回退全局值；Docker `--network` 与沙箱启动器都走项目级值；`CommandServiceSandboxModeTest` 新增 2 例（覆盖 true / 回退 false） |
 
 ## 9. 已确认（2026-12-05）
 

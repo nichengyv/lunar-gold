@@ -190,6 +190,32 @@ class CommandServiceSandboxModeTest {
         assertNull(launcher.lastSpec);
     }
 
+    @Test
+    void 项目级sandbox_json可覆盖全局network() throws Exception {
+        // 全局 network=false（setup 里设的），项目级 network=true 应覆盖
+        Path cfg = tempDir.resolve(".lunargold");
+        Files.createDirectories(cfg);
+        Files.writeString(cfg.resolve("sandbox.json"), "{\"network\":true}");
+
+        launcher.result = hostProcess("echo net-on");
+        CommandService.CommandResult result = svc.run(tempDir.toString(), "echo hi", null, 10, null);
+
+        assertEquals(0, result.exitCode(), result.output());
+        assertNotNull(launcher.lastSpec);
+        assertTrue(launcher.lastSpec.networkAllowed(), "项目级 network=true 应覆盖全局 false");
+    }
+
+    @Test
+    void 无项目配置时回退全局network() throws Exception {
+        // 不写 sandbox.json，应用全局 network=false
+        launcher.result = hostProcess("echo net-off");
+        CommandService.CommandResult result = svc.run(tempDir.toString(), "echo hi", null, 10, null);
+
+        assertEquals(0, result.exitCode(), result.output());
+        assertNotNull(launcher.lastSpec);
+        assertFalse(launcher.lastSpec.networkAllowed(), "无项目配置时回退全局 false");
+    }
+
     // —— helpers ——
 
     private void setSandboxSettings(SandboxSettings settings) {

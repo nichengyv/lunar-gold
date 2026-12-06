@@ -82,7 +82,7 @@ public class AgentRule {
      * 避免与文件内容双轨重复；导出失败保持 false，DB 注入继续兜底。
      * SESSION 与 builtin 规则不迁移。
      */
-    @Column(nullable = false)
+    @Column(nullable = false, columnDefinition = "boolean default false")
     private boolean migrated = false;
 
     @CreatedDate

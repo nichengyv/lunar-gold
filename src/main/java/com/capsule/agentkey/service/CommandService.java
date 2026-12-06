@@ -2,6 +2,8 @@ package com.capsule.agentkey.service;
 
 import com.capsule.agentkey.exception.BusinessException;
 import com.capsule.agentkey.service.sandbox.ProcessSandbox;
+import com.capsule.agentkey.service.sandbox.ProjectSandboxConfig;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -107,6 +109,12 @@ public class CommandService {
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.capsule.agentkey.service.sandbox.SandboxLauncher sandboxLauncher;
+
+    /** 项目级沙箱配置（`.lunargold/sandbox.json`）解析 */
+    private static final ObjectMapper SANDBOX_JSON = new ObjectMapper();
+
+    /** 项目级沙箱配置相对工作区根的路径 */
+    private static final String SANDBOX_CONFIG_PATH = ".lunargold/sandbox.json";
 
     /** 命令字符串本身的上限，避免异常输入 */
     private static final int MAX_COMMAND_LENGTH = 1000;
@@ -233,6 +241,9 @@ public class CommandService {
             throw new BusinessException("执行目录不存在：" + (cwd == null ? "." : cwd));
         }
 
+        // 项目级沙箱配置（.lunargold/sandbox.json）可覆盖全局 network；未配置则用全局值
+        boolean effectiveNetwork = resolveNetworkAllowed(root);
+
         int timeout = clampTimeout(timeoutSeconds);
 
         // C3: Docker 沙箱——daemon 可用且不是 Windows 时，在容器里执行
@@ -244,7 +255,7 @@ public class CommandService {
             // 安全边界：审批 + 拒绝列表 + 沙箱；命令原样交给 shell，不再做参数级过滤
             checkShellPolicy(command);
             if (shouldUseDocker()) {
-                pb = buildDockerShellProcessBuilder(workDir, command);
+                pb = buildDockerShellProcessBuilder(workDir, command, effectiveNetwork);
                 log.info("C3 沙箱模式: docker run /bin/sh -c (image={})", dockerImage);
             } else if (useSandboxLauncher()) {
                 try {
@@ -258,10 +269,10 @@ public class CommandService {
                     applyMavenBaseDir(sandboxEnvironment, workDir, root);
                     process = sandboxLauncher.launch(new com.capsule.agentkey.service.sandbox.SandboxLauncher.Spec(
                             shellArgv(command), workDir, sandboxSettings.tier(),
-                            sandboxSettings.networkAllowed(), sandboxEnvironment,
+                            effectiveNetwork, sandboxEnvironment,
                             grants.readOnlyDirs(), grants.writableDirs()));
                     log.info("P2-3 沙箱: {} 执行 tier={}, network={}", sandboxLauncher.name(),
-                            sandboxSettings.tier().wireName(), sandboxSettings.networkAllowed());
+                            sandboxSettings.tier().wireName(), effectiveNetwork);
                 } catch (Exception e) {
                     sandboxFallback = e.getMessage();
                     sandboxSettings.markRuntimeFailure(sandboxFallback);
@@ -282,7 +293,7 @@ public class CommandService {
             List<String> tokens = prepared.tokens();
             Path executable = prepared.executable();
             if (shouldUseDocker()) {
-                pb = buildDockerProcessBuilder(workDir, tokens, timeout);
+                pb = buildDockerProcessBuilder(workDir, tokens, timeout, effectiveNetwork);
                 log.info("C3 沙箱模式: docker run (image={})", dockerImage);
             } else {
                 pb = buildHostProcessBuilder(executable, tokens, workDir);
@@ -431,6 +442,40 @@ public class CommandService {
                 && sandboxSettings.tier().isolates()
                 && sandboxLauncher.supported()
                 && !shouldUseDocker();
+    }
+
+    /**
+     * 解析本工作区的「是否允许联网」：项目级 {@code .lunargold/sandbox.json} 的 network 优先，
+     * 未配置或解析失败时回退到全局 {@code workspace.command.sandbox.network}。
+     */
+    private boolean resolveNetworkAllowed(Path root) {
+        boolean global = sandboxSettings != null && sandboxSettings.networkAllowed();
+        ProjectSandboxConfig cfg = loadProjectSandboxConfig(root);
+        if (cfg != null && cfg.hasNetworkOverride()) {
+            return cfg.networkValue();
+        }
+        return global;
+    }
+
+    /**
+     * 读取工作区 {@code .lunargold/sandbox.json}。
+     * 文件不存在、解析失败或路径越界时返回 null（调用方回退全局配置）。
+     */
+    private ProjectSandboxConfig loadProjectSandboxConfig(Path root) {
+        try {
+            Path file = root.resolve(SANDBOX_CONFIG_PATH).normalize();
+            if (!file.startsWith(root)) {
+                log.warn("项目沙箱配置路径越界：{}", file);
+                return null;
+            }
+            if (!Files.isRegularFile(file)) {
+                return null;
+            }
+            return SANDBOX_JSON.readValue(file.toFile(), ProjectSandboxConfig.class);
+        } catch (Exception e) {
+            log.warn("读取项目沙箱配置失败，回退全局值：{}", e.toString());
+            return null;
+        }
     }
 
     /**
@@ -958,18 +1003,18 @@ public class CommandService {
     }
 
     /** Docker 沙箱执行：docker run --rm -v workspace:/work -w /work image cmd args */
-    private ProcessBuilder buildDockerProcessBuilder(Path workDir, List<String> tokens, int timeout) {
+    private ProcessBuilder buildDockerProcessBuilder(Path workDir, List<String> tokens, int timeout, boolean networkAllowed) {
         // 宿主工作区路径 → 容器 /work
         // alpine 镜像里需要工具预装（或用 toolbox 镜像），否则容器里找不到 npm/mvn/git
         // 这里只做框架——实际部署 Linux 时建议用带 toolchain 的自定义镜像
-        List<String> argv = dockerArgv(workDir);
+        List<String> argv = dockerArgv(workDir, networkAllowed);
         argv.addAll(tokens);
         return dockerProcessBuilder(argv);
     }
 
     /** Docker 沙箱执行 shell：命令原样交给容器内 /bin/sh -c */
-    private ProcessBuilder buildDockerShellProcessBuilder(Path workDir, String command) {
-        List<String> argv = dockerArgv(workDir);
+    private ProcessBuilder buildDockerShellProcessBuilder(Path workDir, String command, boolean networkAllowed) {
+        List<String> argv = dockerArgv(workDir, networkAllowed);
         argv.add("/bin/sh");
         argv.add("-c");
         argv.add(command);
@@ -977,13 +1022,12 @@ public class CommandService {
     }
 
     /** docker run 的公共参数：断网、只读根文件系统、进程/内存/CPU 上限、工作区挂载 */
-    private List<String> dockerArgv(Path workDir) {
+    private List<String> dockerArgv(Path workDir, boolean networkAllowed) {
         List<String> argv = new ArrayList<>();
         argv.add("docker");
         argv.add("run");
         argv.add("--rm");
-        // P2-4：默认断网；workspace.command.sandbox.network=true 时放开为 bridge
-        boolean networkAllowed = sandboxSettings != null && sandboxSettings.networkAllowed();
+        // P2-4：默认断网；全局或项目级 network=true 时放开为 bridge
         argv.add(networkAllowed ? "--network=bridge" : "--network=none");
         argv.add("--read-only");                 // 根文件系统只读
         argv.add("--pids-limit=64");             // 进程数上限
