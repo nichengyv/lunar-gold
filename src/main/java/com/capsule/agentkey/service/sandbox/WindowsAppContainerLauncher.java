@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.lang.ref.Reference;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
@@ -44,6 +45,11 @@ public class WindowsAppContainerLauncher implements SandboxLauncher {
     /** 授权给沙箱的目录右值：只读档只给 RX，工作区可写档给 F */
     private static final String RIGHTS_READ_ONLY = "(OI)(CI)RX";
     private static final String RIGHTS_WRITE = "(OI)(CI)F";
+    /** 单个文件的授权右值：icacls 对文件不接受继承标志 */
+    private static final String RIGHTS_FILE_READ = "(R)";
+    private static final String RIGHTS_FILE_WRITE = "(F)";
+    /** 祖先目录只授「遍历」：工具常从 cwd 逐级向上找 .mvn/.git，但不能列目录或读文件 */
+    private static final String RIGHTS_TRAVERSE = "(X)";
 
     /** 自定义环境块缺失时从父进程补齐的基础变量 */
     private static final List<String> ENV_BASELINE = List.of(
@@ -99,6 +105,10 @@ public class WindowsAppContainerLauncher implements SandboxLauncher {
         if (!grant(workDir, rights)) {
             throw new IOException("无法为工作区授予 AppContainer 访问权限：" + workDir);
         }
+        // P2-6：工具链安装在用户目录/独立盘符时包 SID 读不到，按清单补最小授权
+        grantToolchain(spec);
+        // mvn 等脚本会从 cwd 逐级 cd .. 找 .mvn，祖先目录没有遍历权限会反复报「拒绝访问」
+        grantAncestorTraverse(workDir);
         // 临时目录不在本批授权：给 %TEMP% 加可继承 ACE 会向已有子目录传播，
         // 首次启动要好几秒且污染用户临时目录。P2-3 改为给沙箱单独的 TEMP 并显式传环境块。
 
@@ -295,12 +305,29 @@ public class WindowsAppContainerLauncher implements SandboxLauncher {
         }
     }
 
+    /**
+     * P2-6：工具链授权。安装目录给只读、缓存目录给可写；授权失败只告警，
+     * 不阻断沙箱启动——命令会以「找不到程序 / 拒绝访问」的形式暴露，比整条命令回退宿主更容易定位。
+     */
+    private void grantToolchain(Spec spec) {
+        for (Path dir : spec.readOnlyDirs()) {
+            grant(dir, Files.isRegularFile(dir) ? RIGHTS_FILE_READ : RIGHTS_READ_ONLY);
+        }
+        for (Path dir : spec.writableDirs()) {
+            grant(dir, Files.isRegularFile(dir) ? RIGHTS_FILE_WRITE : RIGHTS_WRITE);
+        }
+    }
+
     /** 用 icacls 给包 SID 授权；同一目录同一档位只授权一次 */
     private boolean grant(Path dir, String rights) {
         if (dir == null || appContainerSidString == null) {
             return false;
         }
         Path normalized = dir.toAbsolutePath().normalize();
+        if (!Files.exists(normalized)) {
+            log.debug("P2-2 沙箱: 授权目标不存在，跳过 {}", normalized);
+            return false;
+        }
         String key = normalized + "|" + rights;
         if (grantedPaths.contains(key)) {
             return true;
@@ -310,21 +337,78 @@ public class WindowsAppContainerLauncher implements SandboxLauncher {
                     "*" + appContainerSidString + ":" + rights, "/C", "/Q")
                     .redirectErrorStream(true)
                     .start();
+            // 先等结束再读输出：先读会一直阻塞到 EOF，20 秒超时形同虚设
             boolean done = process.waitFor(20, TimeUnit.SECONDS);
             int exit = done ? process.exitValue() : -1;
             if (!done) {
                 process.destroyForcibly();
             }
+            String detail = new String(process.getInputStream().readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8).trim();
             if (exit == 0) {
+                // icacls 在个别路径上会返回 0 但实际没写入 ACE（例如文件系统不支持继承），
+                // 读回 ACL 确认一次，避免「日志说授权成功、沙箱里还是拒绝访问」
+                if (!aclContainsSandboxSid(normalized)) {
+                    log.warn("P2-2 沙箱: icacls 返回成功但 ACL 中找不到包 SID path={}, detail={}",
+                            normalized, detail);
+                    logGrantDeniedHint(normalized, rights, detail);
+                    return false;
+                }
                 grantedPaths.add(key);
                 log.info("P2-2 沙箱: 已授权 {} -> {}（{}）", normalized, appContainerSidString, rights);
                 return true;
             }
-            log.warn("P2-2 沙箱: icacls 授权失败 path={}, rights={}, exit={}", normalized, rights, exit);
+            log.warn("P2-2 沙箱: icacls 授权失败 path={}, rights={}, exit={}, detail={}",
+                    normalized, rights, exit, detail);
+            logGrantDeniedHint(normalized, rights, detail);
         } catch (Exception e) {
             log.warn("P2-2 沙箱: icacls 执行失败 path={}: {}", normalized, e.toString());
         }
         return false;
+    }
+
+    /** 管理员/系统所有的目录当前用户改不了 ACL，日志里直接给出可执行的下一步 */
+    private void logGrantDeniedHint(Path path, String rights, String detail) {
+        if (detail == null || RIGHTS_TRAVERSE.equals(rights)) {
+            return;
+        }
+        if (detail.toLowerCase(Locale.ROOT).contains("denied") || detail.contains("拒绝访问")) {
+            log.warn("P2-6 沙箱: {} 不属于当前用户，无法自动授权；请管理员执行一次 "
+                            + "icacls \"{}\" /grant *{}:{} /C，"
+                            + "或把工具链安装到用户目录 / Program Files",
+                    path, path, appContainerSidString, rights);
+        }
+    }
+
+    /**
+     * P2-6：给工作区的祖先目录补「遍历」权限（不含盘根）。
+     *
+     * <p>Maven 的 mvn.cmd 会从当前目录逐级 {@code cd ..} 找 {@code .mvn}，AppContainer
+     * 在祖先目录没有遍历权限时每次 cd 都报「拒绝访问」，最终打不出正常错误信息。
+     * 只授 {@code (X)}：能穿过目录，但不能列目录、不能读里面的文件。</p>
+     */
+    private void grantAncestorTraverse(Path workDir) {
+        Path parent = workDir.getParent();
+        while (parent != null && parent.getParent() != null) {
+            grant(parent, RIGHTS_TRAVERSE);
+            parent = parent.getParent();
+        }
+    }
+
+    /** 读回目标对象自身 ACL，确认包 SID 的授权项真的写进去了 */
+    private boolean aclContainsSandboxSid(Path path) {
+        try {
+            Process process = new ProcessBuilder("icacls", path.toString())
+                    .redirectErrorStream(true)
+                    .start();
+            String acl = new String(process.getInputStream().readAllBytes(),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            process.waitFor(10, TimeUnit.SECONDS);
+            return acl.contains(appContainerSidString);
+        } catch (Exception e) {
+            log.debug("P2-2 沙箱: 读回 ACL 失败 path={}: {}", path, e.toString());
+            return false;
+        }
     }
 
     // —— 启动参数 ——

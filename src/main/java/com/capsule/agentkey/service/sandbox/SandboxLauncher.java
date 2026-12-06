@@ -31,12 +31,19 @@ public interface SandboxLauncher {
      * @param tier           沙箱档位
      * @param networkAllowed 是否允许联网（AppContainer 默认断网）
      * @param environment    子进程环境变量；null 表示继承父进程（生产应传净化后的环境）
+     * @param readOnlyDirs   P2-6：工具链只读授权目录/文件（安装目录、Maven settings）
+     * @param writableDirs   P2-6：缓存与临时目录的可写授权
      */
     record Spec(List<String> argv, Path workDir, SandboxTier tier, boolean networkAllowed,
-                Map<String, String> environment) {
+                Map<String, String> environment, List<Path> readOnlyDirs, List<Path> writableDirs) {
 
         public Spec(List<String> argv, Path workDir, SandboxTier tier, boolean networkAllowed) {
             this(argv, workDir, tier, networkAllowed, null);
+        }
+
+        public Spec(List<String> argv, Path workDir, SandboxTier tier, boolean networkAllowed,
+                    Map<String, String> environment) {
+            this(argv, workDir, tier, networkAllowed, environment, List.of(), List.of());
         }
 
         public Spec {
@@ -48,6 +55,12 @@ public interface SandboxLauncher {
             }
             if (tier == null) {
                 throw new IllegalArgumentException("tier 不能为空");
+            }
+            if (readOnlyDirs == null) {
+                readOnlyDirs = List.of();
+            }
+            if (writableDirs == null) {
+                writableDirs = List.of();
             }
         }
     }

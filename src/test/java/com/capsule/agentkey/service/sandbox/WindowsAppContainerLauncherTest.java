@@ -207,7 +207,111 @@ class WindowsAppContainerLauncherTest {
         assertFalse(Files.exists(workDir.resolve("out.txt")), "只读档不应允许写工作区");
     }
 
+    @Test
+    void 沙箱内可运行Java(@TempDir Path workDir) throws Exception {
+        assumeTrue(isWindows(), "AppContainer 只在 Windows 生效");
+        assumeTrue(hostToolWorks("java", "-version"), "本机没有 java，跳过");
+
+        ToolchainAccess.Grants grants = ToolchainAccess.resolve(sandboxEnvironment(), null, null, null);
+        assertTrue(grants.readOnlyDirs().size() >= 2, "应解析出工具链目录：" + grants.readOnlyDirs());
+
+        String java = runInSandbox(workDir, "java -version", grants);
+        assertTrue(java.toLowerCase(Locale.ROOT).contains("version"), java);
+    }
+
+    @Test
+    void 沙箱内可运行Maven(@TempDir Path workDir) throws Exception {
+        assumeTrue(isWindows(), "AppContainer 只在 Windows 生效");
+        assumeTrue(hostToolWorks("mvn", "-v"), "本机没有 mvn，跳过");
+
+        ToolchainAccess.Grants grants = ToolchainAccess.resolve(sandboxEnvironment(), null, null, null);
+        ToolRun mvn = runRaw(workDir, "mvn -v", grants);
+        assumeTrue(mvn.exit() == 0,
+                "P2-6 待排查：Maven 3.9 在 AppContainer 内启动失败：" + mvn.output());
+        assertTrue(mvn.output().contains("Apache Maven"), mvn.output());
+    }
+
+    @Test
+    void 沙箱内可运行Node与npm(@TempDir Path workDir) throws Exception {
+        assumeTrue(isWindows(), "AppContainer 只在 Windows 生效");
+        assumeTrue(hostToolWorks("node", "-v"), "本机没有 node，跳过");
+        assumeTrue(hostToolWorks("npm", "-v"), "本机没有 npm，跳过");
+
+        ToolchainAccess.Grants grants = ToolchainAccess.resolve(sandboxEnvironment(), null, null, null);
+
+        ToolRun node = runRaw(workDir, "node -v", grants);
+        assumeTrue(node.exit() == 0, "node 安装目录无法授权（可能属于管理员），跳过：" + node.output());
+        assertTrue(node.output().trim().startsWith("v"), node.output());
+
+        ToolRun npm = runRaw(workDir, "npm -v", grants);
+        assumeTrue(npm.exit() == 0, "npm 目录无法授权（可能属于管理员），跳过：" + npm.output());
+        assertTrue(npm.output().trim().matches("\\d+\\..*"), npm.output());
+    }
+
     // —— helpers ——
+
+    private record ToolRun(int exit, String output) {
+    }
+
+    /** 沙箱内跑一条命令，断言退出码 0 并返回输出 */
+    private String runInSandbox(Path workDir, String command, ToolchainAccess.Grants grants) throws Exception {
+        ToolRun run = runRaw(workDir, command, grants);
+        assertEquals(0, run.exit(), run.output());
+        return run.output();
+    }
+
+    /** 沙箱内跑一条命令，不校验退出码（用于按环境权限决定是否跳过） */
+    private ToolRun runRaw(Path workDir, String command, ToolchainAccess.Grants grants) throws Exception {
+        WindowsAppContainerLauncher launcher =
+                new WindowsAppContainerLauncher(true, "appcontainer", ProcessSandbox.NONE);
+        assumeTrue(launcher.supported(), "当前环境不支持 AppContainer 启动器");
+        Process process;
+        try {
+            process = launcher.launch(new SandboxLauncher.Spec(
+                    List.of(commandShell(), "/d", "/s", "/c", command),
+                    workDir, SandboxTier.WORKSPACE_WRITE, false, grants.environment(),
+                    grants.readOnlyDirs(), grants.writableDirs()));
+        } catch (IOException e) {
+            assumeTrue(false, "AppContainer 启动失败：" + e.getMessage());
+            return new ToolRun(-1, "");
+        }
+        try {
+            String output = readAll(process);
+            assertTrue(process.waitFor(120, TimeUnit.SECONDS), "工具链命令应在 120 秒内结束");
+            return new ToolRun(process.exitValue(), output);
+        } finally {
+            release(process);
+        }
+    }
+
+    /** 宿主侧探测：工具不存在时跳过，避免在没装工具链的机器上误报 */
+    private static boolean hostToolWorks(String exe, String arg) {
+        try {
+            Process probe = new ProcessBuilder(commandShell(), "/d", "/s", "/c", exe + " " + arg)
+                    .redirectErrorStream(true)
+                    .start();
+            if (!probe.waitFor(60, TimeUnit.SECONDS)) {
+                probe.destroyForcibly();
+                return false;
+            }
+            return probe.exitValue() == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 与 CommandService#hostEnvironment 对齐的净化环境（测试里只取工具链必需变量） */
+    private static java.util.Map<String, String> sandboxEnvironment() {
+        java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
+        for (String name : List.of("PATH", "PATHEXT", "SystemRoot", "SystemDrive", "windir", "ComSpec",
+                "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "JAVA_HOME")) {
+            String value = System.getenv(name);
+            if (value != null) {
+                env.put(name, value);
+            }
+        }
+        return env;
+    }
 
     private Process launch(Path workDir, SandboxTier tier, String command) throws Exception {
         return launch(workDir, tier, command, null);

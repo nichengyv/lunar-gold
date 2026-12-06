@@ -165,7 +165,7 @@
 - P2-3（已完成）：按档位接入执行链；沙箱内放宽允许列表为任意命令；失败回退宿主并标注；桌面端默认仍为 `full`（工具链未兼容，见 P2-6）；
 - P2-4（已完成，服务端开关）：网络默认关闭（AppContainer 无 `internetClient`、Docker `--network=none`），`workspace.command.sandbox.network=true` 放开；项目级开关后续单独做；
 - P2-5（已完成）：全量回归 1056 例通过；验收清单结果入档；`restricted` 评估结论为暂不移除（保留一个版本周期）；
-- P2-6（未开始）：工具链兼容——授权 `mvn`/`java`/`node` 目录与包管理器缓存后，再把桌面端默认切 `workspace-write`。
+- P2-6（部分完成）：工具链兼容——`ToolchainAccess` 授权安装目录/缓存/独立 TEMP，`java` 沙箱内可用；`node` 需管理员一次性授权安装目录，`mvn` 3.9 在 AppContainer 内启动失败待排查；桌面端默认仍为 `full`。
 
 ## P3：审批体验（未开始）
 
@@ -225,7 +225,7 @@
 | P1-3 审批接线 | 已完成 | `run_command` 描述与 `command` 参数说明按模式动态生成；审批卡片 note 标注「Shell 模式」；`FULL` 切换三处（会话下拉 / 设置默认 / 工作区默认）统一二次确认，提示语「金月将拥有完全权限」；`RunCommandToolDescriptionTest` 3 例 | — |
 | P1-4 设置与迁移 | 已完成 | `V35` 迁移两列；`GET/PUT /api/settings/command`；设置页「命令执行」区块（允许/拒绝列表 + 内置拒绝只读展示 + 保存即校验）；执行侧经 `WorkspaceContext.userId` 读取用户规则，无记录时回落内置默认；`CommandSettingsServiceTest` 5 例 | — |
 | P1-5 文档与验收 | 已完成 | 验收清单按「自动化已验证 / 待端到端」分列；`operations.md` 新增命令执行章节、4 个环境变量、V33～V35 迁移记录；`STATUS.md` 记录 P1 完成与能力边界 | — |
-| P2 沙箱 | 已完成（默认关闭） | P2-1 档位模型；P2-2 AppContainer 启动器；P2-3 接入执行链；P2-4 网络默认关闭 + 服务端开关；P2-5 全量回归 1056 例通过、验收清单入档、`restricted` 暂不移除 | P2-6 工具链兼容（之后切桌面端默认 `workspace-write`）、项目级网络开关 |
+| P2 沙箱 | 已完成（默认关闭） | P2-1 档位模型；P2-2 AppContainer 启动器；P2-3 接入执行链；P2-4 网络默认关闭 + 服务端开关；P2-5 全量回归 1056 例通过、验收清单入档、`restricted` 暂不移除；P2-6 工具链授权部分完成 | P2-7 工具链收尾（Maven 排查 + 管理员授权引导，之后切桌面端默认 `workspace-write`）、项目级网络开关 |
 | P3 审批体验 | 未开始 | — | 风险标注、历史回放、前缀记忆 |
 
 ## 已定决策

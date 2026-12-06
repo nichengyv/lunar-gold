@@ -248,9 +248,15 @@ public class CommandService {
                 log.info("C3 沙箱模式: docker run /bin/sh -c (image={})", dockerImage);
             } else if (useAppContainer()) {
                 try {
+                    // P2-6：把工具链安装目录/缓存目录一起交给启动器授权，并覆盖 TEMP，
+                    // 否则 JDK/Maven/Node 在用户目录里，包 SID 读不到，命令会直接起不来
+                    com.capsule.agentkey.service.sandbox.ToolchainAccess.Grants grants =
+                            com.capsule.agentkey.service.sandbox.ToolchainAccess.resolve(
+                                    hostEnvironment(), javaHomeRaw, mavenHomeRaw, extraPathRaw);
                     process = sandboxLauncher.launch(new com.capsule.agentkey.service.sandbox.SandboxLauncher.Spec(
                             shellArgv(command), workDir, sandboxSettings.tier(),
-                            sandboxSettings.networkAllowed(), hostEnvironment()));
+                            sandboxSettings.networkAllowed(), grants.environment(),
+                            grants.readOnlyDirs(), grants.writableDirs()));
                     log.info("P2-3 沙箱: AppContainer 执行 tier={}, network={}",
                             sandboxSettings.tier().wireName(), sandboxSettings.networkAllowed());
                 } catch (Exception e) {

@@ -56,8 +56,9 @@ workspace:
     # 安全边界是审批 + 允许/拒绝列表；Web/多租户保持 application.yml 的 restricted。
     mode: ${WORKSPACE_COMMAND_MODE:shell}
     sandbox:
-      # 桌面端默认仍为 full：AppContainer 实测读不到用户目录下的 mvn/java/node，
-      # npm/mvn 构建会直接失败；等工具链目录授权（P2-6）落地后再切 workspace-write。
+      # 桌面端默认仍为 full：P2-6 已自动授权工具链目录与缓存（java 可用），
+      # 但 node 安装目录需要管理员一次性授权、mvn 在 AppContainer 内启动失败（P2-7），
+      # 构建类命令仍会失败；两项完成后再切 workspace-write。
       # 需要试用沙箱可显式设 WORKSPACE_COMMAND_SANDBOX_MODE=workspace-write。
       mode: ${WORKSPACE_COMMAND_SANDBOX_MODE:full}
 

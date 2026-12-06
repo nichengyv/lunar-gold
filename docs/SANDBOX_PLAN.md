@@ -1,6 +1,6 @@
 # 命令沙箱方案（P2 选型与设计）
 
-> 更新日期：2026-12-05。状态：选型中；本文回答 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md) 的待定问题 1。
+> 更新日期：2026-12-06。状态：P2-1～P2-5 已完成；P2-6 工具链兼容部分完成（`java` 可用，`node`/`mvn` 受阻，见 §4.2 / §8）。本文回答 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md) 的待定问题 1。
 > 关联：[architecture/03-tools-approval-sandbox.md](architecture/03-tools-approval-sandbox.md)、[architecture/09-security.md](architecture/09-security.md)、[operations.md](operations.md)。
 
 ## 1. 背景
@@ -122,11 +122,19 @@ LaunchSpec { argv, workDir, tier, inheritEnv }
 - 自定义环境块必须包含 `PATH` / `SystemRoot` / `ComSpec` 等基础变量，否则 `CreateProcess` 直接返回 `ERROR_ENVVAR_NOT_FOUND(203)`；启动器已内置基线兜底，调用方只传业务变量即可。
 - 运行期失败（profile、`CreateProcess`、ACL 任一环节）会回退宿主进程，并在命令输出尾部追加「[沙箱未生效，已回退宿主进程]」，同时后续文案改标「未强制」。
 
+**P2-6 工具链实测结论（2026-12-06）**：
+
+- 授权清单由 `ToolchainAccess` 解析：JDK（`java-home` / `JAVA_HOME`）、Maven（`maven-home` / `MAVEN_HOME` / `M2_HOME` / 从 PATH 的 `mvn.cmd` 反推）、Node（PATH 里的 `node.exe`）、npm 全局目录、Maven `settings.xml`（只授文件本身）；可写目录为 `~/.m2/repository`、`%LOCALAPPDATA%\npm-cache`、沙箱独立 TEMP（同时覆盖 `TEMP`/`TMP`）。
+- **祖先目录遍历**：`mvn.cmd` 会从 cwd 逐级 `cd ..` 找 `.mvn`，祖先目录没有遍历权限时每级都报 `Access is denied.`。启动器改为给工作区的祖先目录授 `(X)`（只许穿过，不许列目录/读文件），盘根与 `C:\Users` 这类非当前用户所有的目录无法授权，失败只告警。
+- **`icacls` 假成功**：在无权改 DACL 的目录上，`icacls` 可能返回 0 但实际输出 `Access is denied.` 且没写入 ACE。启动器现在会读回 ACL 校验包 SID，并输出「需管理员一次性授权」的告警。
+- 实测结果：`java -version` 在沙箱内通过；`node` 因安装在 `D:\NodeJs`（SYSTEM 所有，当前用户无 `WRITE_DAC`）无法授权，需要管理员执行一次 `icacls "D:\NodeJs" /grant *<包SID>:(OI)(CI)RX /C`，或把工具链装到 Program Files / 用户目录；`mvn`（Maven 3.9.16）在 AppContainer 内启动失败——classworlds 打印 realm 清单后 `CLIReportingUtils` 因 logger 为 null 抛 NPE，绕开 `mvn.cmd` 直接用 `java -classpath plexus-classworlds Launcher` 同样复现，暂列为 P2-7 待排查。
+- 缓存首次授权成本：`%LOCALAPPDATA%\npm-cache` 约 3.5s、`~/.m2/repository` 约 4s（每个进程首次，之后按路径缓存）；JDK/Maven 安装目录各约 0.1～0.2s。
+
 ### 4.3 配置
 
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
-| `workspace.command.sandbox.mode` | `full` | `read-only` / `workspace-write` / `full`；桌面端也默认 `full`，需显式开启（工具链未授权，见 P2-6） |
+| `workspace.command.sandbox.mode` | `full` | `read-only` / `workspace-write` / `full`；桌面端也默认 `full`，需显式开启（`node`/`mvn` 未打通，见 §4.2 P2-6） |
 | `workspace.command.sandbox.network` | `false` | 隔离生效时是否允许联网（服务端开关；项目级开关后续再做）；`full` 下无意义 |
 | `workspace.command.sandbox.windows-launcher` | `auto` | `auto` / `appcontainer` / `job-object` |
 | `workspace.command.sandbox.relax-allowlist` | `true` | 隔离生效时是否放宽允许列表为任意命令 |
@@ -151,7 +159,8 @@ LaunchSpec { argv, workDir, tier, inheritEnv }
 |---|---|
 | `SandboxTierTest` | 档位解析（大小写、非法值回落）、配置映射、`relaxAllowlist` 判定 |
 | `CommandServiceSandboxModeTest` | `full` 不走沙箱启动器；`workspace-write` 走沙箱（mock launcher）；隔离不可用时回退允许列表 |
-| `WindowsAppContainerLauncherTest`（Windows） | 结构体布局、命令行引号、启动并读回输出、`workspace-write` 写工作区（含 `D:\` 路径）、`read-only` 写失败、不能写用户目录；12 例通过（需在普通终端运行，工具沙箱内会 `E_ACCESSDENIED`） |
+| `WindowsAppContainerLauncherTest`（Windows） | 结构体布局、命令行引号、启动并读回输出、`workspace-write` 写工作区（含 `D:\` 路径）、`read-only` 写失败、不能写用户目录、`java` 在沙箱内可运行；15 例（2 例按环境跳过：`node`/`npm` 授权、`mvn` 待排查）——需在普通终端运行，工具沙箱内会 `E_ACCESSDENIED` |
+| `ToolchainAccessTest` | 工具链目录解析（JDK/Maven/Node/npm/缓存/TEMP）、缺失目录跳过、PATH 查找顺序、额外目录参与查找 |
 | 既有回归 | `WindowsJobObjectSandboxTest`、`CommandServiceShellModeTest`、`ShellCommandPolicyTest` |
 
 ### 手工验收（Windows）
@@ -168,12 +177,12 @@ LaunchSpec { argv, workDir, tier, inheritEnv }
 | 8 | `windows-launcher=job-object` | 回到现状行为 |
 | 9 | `mode=full` | 无隔离，行为与 P1 一致 |
 
-P2-5 验收结论：1～5、7、9 已有自动化用例覆盖并通过（工作区可写、拒绝写用户目录、只读档拒写、默认断网、联网可取页面、Job 回收、`full` 不套沙箱）；**第 6 项（npm/mvn/git 工具链）未通过**——`git` 可用，`mvn`/`java`/`node` 因目录未授权而无法启动，作为 P2-6 的输入；第 8 项由 `windows-launcher=job-object` 分支保证，未单独跑。<br>回归：后端全量 `mvn -o test` 1056 例通过（18 例为既有跳过）。
+P2-5 验收结论：1～5、7、9 已有自动化用例覆盖并通过（工作区可写、拒绝写用户目录、只读档拒写、默认断网、联网可取页面、Job 回收、`full` 不套沙箱）；第 8 项由 `windows-launcher=job-object` 分支保证，未单独跑。<br>回归：后端全量 `mvn -o test` 1056 例通过（18 例为既有跳过）。<br>P2-6 更新：第 6 项仍未整体通过——`java` 已可用；`node`/`npm` 受「安装目录属于 SYSTEM、当前用户无 `WRITE_DAC`」限制；`mvn` 在 AppContainer 内启动失败待排查。因此桌面端默认档**保持 `full`**。
 
 ## 7. 风险与未决
 
 1. **权限不确定性**：已实测普通用户可用 `CreateProcessW + SECURITY_CAPABILITIES` 启动 AppContainer；不需要 `CreateProcessAsUser` 或管理员权限。
-2. **工具链可用性（已实测）**：`git` 可用；`mvn`/`java`/`node` 位于用户目录或 `D:\NodeJs`，AppContainer 读不到，构建会直接失败。P2-6 按「只读工具链目录 + 缓存授权」处理，过宽会削弱隔离，过窄会让构建失败；完成前桌面端默认保持 `full`。
+2. **工具链可用性（P2-6 部分解决）**：`java` 已在沙箱内可用；`node` 安装在 `D:\NodeJs`（SYSTEM 所有），普通用户无法改 ACL，需要管理员一次性授权或换安装位置；`mvn` 3.9.16 在 AppContainer 内启动失败（classworlds / logger null），根因未明。桌面端默认在全部打通前保持 `full`。
 3. **编码**：自建管道后仍需 UTF-8/GBK 双解码（沿用现有 `decode`）。
 4. **AppContainer 兼容性**：依赖命名管道/服务的工具（部分 CLI、Docker CLI）可能不可用，需在验收里单列。
 5. **`read-only` 的临时目录**：完全不给临时目录会让多数工具直接失败；P2-3 用沙箱专用 TEMP + 环境块解决，不污染用户 `%TEMP%`。
@@ -191,7 +200,8 @@ P2-5 验收结论：1～5、7、9 已有自动化用例覆盖并通过（工作�
 | P2-3 接入执行链 | 已完成 | `CommandService` 按档位分派启动器；沙箱生效时放宽允许列表；失败回退前按未隔离规则复检并在输出尾部标注；启动器内置环境变量基线兜底；`CommandServiceSandboxModeTest` 8 例（含真实 AppContainer 端到端）+ 策略放宽用例 |
 | P2-4 网络开关 | 已完成（服务端） | AppContainer 默认不追加 `internetClient`（`S-1-15-3-1`），`sandbox.network=true` 时追加；Docker 默认 `--network=none`，开启时 `--network=bridge`；断网/联网均有真实用例 |
 | P2-5 文档与回归 | 已完成 | 全量回归 1056 例通过；验收清单结果与工具链实测结论入档；`restricted` 评估结论为「暂不移除」；桌面端默认保持 `full`（原 P2-3 切的 `workspace-write` 已回退） |
-| P2-6 工具链兼容 | 未开始 | 授权工具链目录（只读）与包管理器缓存，实测 `npm`/`mvn`/`java`/`node` 可用后再把桌面端默认切 `workspace-write` |
+| P2-6 工具链兼容 | 部分完成 | `ToolchainAccess` 解析并授权 JDK/Maven/Node 安装目录（只读）、`~/.m2/repository` 与 npm 缓存（可写）、独立 TEMP；祖先目录 `(X)` 遍历授权；icacls 假成功回读校验；`java` 沙箱内实测通过；`node`/`mvn` 受阻，明细见 §4.2；`ToolchainAccessTest` 4 例 + 启动器用例更新 |
+| P2-7 工具链收尾 | 未开始 | 排查 Maven 3.9 在 AppContainer 内的启动失败（classworlds / logger null）；为管理员所有的工具链目录提供一次性授权引导（检测 + 提示 + 可复制命令）；两项完成后把桌面端默认切 `workspace-write` |
 
 ## 9. 已确认（2026-12-05）
 
