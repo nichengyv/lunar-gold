@@ -11,13 +11,16 @@ import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 
 /**
- * P2-2：CreateProcess 启动的 AppContainer 进程，用 Win32 句柄模拟 {@link Process}。
+ * 用 Win32 句柄模拟 {@link Process}，供自建启动的沙箱进程复用。
  *
- * <p>stdout 与 stderr 共用同一个管道（等价 redirectErrorStream）；
+ * <p>AppContainer（{@link WindowsAppContainerLauncher}）与低完整性
+ * （{@link WindowsLowIntegrityLauncher}）都用 {@code CreateProcess} 起进程，
+ * 拿到的是一对句柄而不是 {@link ProcessBuilder}，所以在这里包成 {@code Process}。
+ * stdout 与 stderr 共用同一个管道（等价 redirectErrorStream）；
  * stdin 由调用方 close 后变成 EOF。{@link #release()} 关闭全部句柄并释放 Job
  * （KILL_ON_JOB_CLOSE 会回收整棵进程树）。</p>
  */
-class AppContainerProcess extends Process implements AutoCloseable {
+class NativeProcess extends Process implements AutoCloseable {
 
     private final AppContainerNative.Kernel32Ex api;
     private final Pointer processHandle;
@@ -31,8 +34,8 @@ class AppContainerProcess extends Process implements AutoCloseable {
     private volatile boolean stdinClosed;
     private volatile boolean released;
 
-    AppContainerProcess(AppContainerNative.Kernel32Ex api, Pointer processHandle, Pointer threadHandle,
-                        Pointer stdoutRead, Pointer stdinWrite, ProcessSandbox.Handle jobHandle, int pid) {
+    NativeProcess(AppContainerNative.Kernel32Ex api, Pointer processHandle, Pointer threadHandle,
+                  Pointer stdoutRead, Pointer stdinWrite, ProcessSandbox.Handle jobHandle, int pid) {
         this.api = api;
         this.processHandle = processHandle;
         this.threadHandle = threadHandle;
@@ -105,7 +108,7 @@ class AppContainerProcess extends Process implements AutoCloseable {
     public int exitValue() {
         IntByReference code = new IntByReference();
         if (!api.GetExitCodeProcess(processHandle, code)) {
-            throw new IllegalThreadStateException("无法获取 AppContainer 进程退出码");
+            throw new IllegalThreadStateException("无法获取沙箱进程退出码");
         }
         int value = code.getValue();
         if (value == AppContainerNative.STILL_ACTIVE) {

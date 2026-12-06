@@ -1,7 +1,7 @@
 # 测试总览
 
 本文说明项目现有测试分几层、每层测什么、各自的意义与边界，以及如何运行。
-最后更新：2026-11-28。
+最后更新：2026-12-06。
 
 ## 0. 一句话
 
@@ -19,7 +19,7 @@
 
 | 层 | 技术 | 规模 | 单次成本 | 回答什么问题 |
 |---|---|---|---|---|
-| ① 后端单元/集成 | JUnit 5 + Mockito，Maven Surefire | 122 个测试类 / 778 个测试实例（实跑 760，18 个 `@Disabled`），全绿 | 数分钟，¥0 | 代码逻辑是否正确 |
+| ① 后端单元/集成 | JUnit 5 + Mockito，Maven Surefire | 152 个测试类 / 1074 个测试实例（实跑 1056，18 个 `@Disabled`），全绿 | 数分钟，¥0 | 代码逻辑是否正确 |
 | ② 前端单测 | Vitest | 16 个文件 / 121 个用例 | 数十秒，¥0 | UI 状态机、流式解析是否正确 |
 | ③ 前端 E2E | Playwright | 13 个 spec | 数分钟，¥0 | 真实浏览器里关键链路是否通 |
 | ④ 长会话评测 | LongSessionLiveRunner + 真实模型 | 9 个数据集 / 展开 80 个 case | 单 case 5–58 分钟，¥0.1–1.5 | 智能体行为是否达标 |
@@ -39,6 +39,9 @@
 | 上下文管线 | `ContextPipelineTest`、`ContextCondenserTest`、`HistoryTurnSelectorTest`、`TaskStateProjectorTest` | 历史裁剪、压缩、任务态投影 |
 | ReAct 循环 | `ReActAgentServiceTest`、`ScriptedAgentLoopTest`、`AgentOrchestratorSubtaskResumeTest` | 编排主干、子任务续跑 |
 | 工具 | `UpdatePlanToolTest`（21 个）、`CommandServiceTest`（17 个）、`ApprovalGateTest`、`ToolRegistryTest` | 工具契约、命令白名单、审批门 |
+| 命令沙箱 | `SandboxSettingsTest`、`SandboxTierTest`、`ToolchainAccessTest`、`CommandServiceSandboxModeTest`、`WindowsLowIntegrityLauncherTest`（12）、`WindowsAppContainerLauncherTest`（12） | 档位分派、工具链目录解析、低完整性隔离（工作区可写/用户目录拒写/TEMP 可写/`java`·`node`·`mvn` 原地可用）、AppContainer 隔离与断网 |
+
+> 沙箱用例会真实动目录 ACL（`icacls /setintegritylevel`、AppContainer 包 SID 授权），必须在**普通终端**跑，工具自带的命令沙箱里会 `E_ACCESSDENIED`。AppContainer 用例会在工作区及其祖先留下包 SID 的 ACE，之后若要用默认的低完整性模式，先跑 `scripts/sandbox-revoke-grants.ps1 -Apply` 回收。
 | 验证/诊断 | `VerifyServiceTest`（18 个）、`JavaSourceVerifierTest`、`JavacDiagnosticsProviderTest` | javac 诊断与验证证据 |
 | 安全与多租户 | `CrossTenantAccessTest`、`ScopeConstraintServiceTest`（13 个）、`ClientTokenAcceptanceTest` | 越权、作用域约束 |
 | 基础设施 | `FlywayV18MigrationAcceptanceTest`、`McpServerRuntimeTest`、`NoRedisDegradationTest` | 迁移、MCP、降级 |

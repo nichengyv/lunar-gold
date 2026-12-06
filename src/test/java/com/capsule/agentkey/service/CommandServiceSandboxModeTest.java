@@ -143,6 +143,43 @@ class CommandServiceSandboxModeTest {
     }
 
     @Test
+    void 真实低完整性端到端() throws Exception {
+        assumeTrue(windows(), "仅在 Windows 验证真实隔离");
+        com.capsule.agentkey.service.sandbox.WindowsLowIntegrityLauncher real =
+                new com.capsule.agentkey.service.sandbox.WindowsLowIntegrityLauncher(
+                        true, "auto", ProcessSandbox.NONE);
+        assumeTrue(real.supported(), "当前环境不支持低完整性启动器");
+        set("sandboxLauncher", real);
+        setSandboxSettings(new SandboxSettings("workspace-write", false, "auto"));
+
+        CommandService.CommandResult result = svc.run(tempDir.toString(), "echo real-lowil", null, 10, null);
+
+        assertEquals(0, result.exitCode(), result.output());
+        assertTrue(result.output().contains("real-lowil"), result.output());
+        assertFalse(result.output().contains("沙箱未生效"), result.output());
+    }
+
+    @Test
+    void 沙箱内mvn不再打印Access_is_denied() throws Exception {
+        assumeTrue(windows(), "仅在 Windows 验证真实隔离");
+        assumeTrue(hostToolWorks("mvn", "-v"), "本机没有 mvn，跳过");
+        com.capsule.agentkey.service.sandbox.WindowsLowIntegrityLauncher real =
+                new com.capsule.agentkey.service.sandbox.WindowsLowIntegrityLauncher(
+                        true, "auto", ProcessSandbox.NONE);
+        assumeTrue(real.supported(), "当前环境不支持低完整性启动器");
+        set("sandboxLauncher", real);
+        setSandboxSettings(new SandboxSettings("workspace-write", false, "auto"));
+
+        CommandService.CommandResult result = svc.run(tempDir.toString(), "mvn -v", null, 120, null);
+
+        assertEquals(0, result.exitCode(), result.output());
+        assertTrue(result.output().contains("Apache Maven"), result.output());
+        // 低完整性下工作区是 Low，mvn.cmd 的 cd .. 向上找 .mvn 会被拒；CommandService 用
+        // MAVEN_BASEDIR 提前告诉它，这行噪音不应再出现
+        assertFalse(result.output().toLowerCase(Locale.ROOT).contains("access is denied"), result.output());
+    }
+
+    @Test
     void 启动器不支持时保持允许列表() {
         launcher.supported = false;
 
@@ -182,6 +219,24 @@ class CommandServiceSandboxModeTest {
 
     private static boolean windows() {
         return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    /** 宿主侧探测：工具不存在时跳过，避免在没装工具链的机器上误报 */
+    private static boolean hostToolWorks(String exe, String arg) {
+        try {
+            List<String> argv = windows()
+                    ? List.of(System.getenv("COMSPEC") == null ? "cmd.exe" : System.getenv("COMSPEC"),
+                    "/d", "/s", "/c", exe + " " + arg)
+                    : List.of("/bin/sh", "-c", exe + " " + arg);
+            Process probe = new ProcessBuilder(argv).redirectErrorStream(true).start();
+            if (!probe.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)) {
+                probe.destroyForcibly();
+                return false;
+            }
+            return probe.exitValue() == 0;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** 记录调用参数的假启动器 */

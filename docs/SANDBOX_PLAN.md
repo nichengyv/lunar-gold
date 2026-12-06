@@ -1,6 +1,6 @@
 # 命令沙箱方案（P2 选型与设计）
 
-> 更新日期：2026-12-06。状态：P2-1～P2-5 已完成；P2-6 工具链兼容部分完成（`java` 可用，`node`/`mvn` 受阻，见 §4.2 / §8）。本文回答 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md) 的待定问题 1。
+> 更新日期：2026-12-06。状态：P2-1～P2-8 已完成；P2-6 的「给工具链目录授包 SID」被推翻并回收（见 §4.2 P2-7），默认启动器改为**低完整性（Low IL）**，`mvn`/`node`/`java` 在沙箱内原地可用；桌面端默认档已切到 `workspace-write`（P2-8）。本文回答 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md) 的待定问题 1。
 > 关联：[architecture/03-tools-approval-sandbox.md](architecture/03-tools-approval-sandbox.md)、[architecture/09-security.md](architecture/09-security.md)、[operations.md](operations.md)。
 
 ## 1. 背景
@@ -50,8 +50,8 @@ Windows 没有开箱即用的「进程级文件 + 网络隔离」，候选如下
 | 方案 | 文件隔离 | 网络隔离 | 权限要求 | 工程量 | 结论 |
 |---|---|---|---|---|---|
 | Job Object（已有） | 无 | 无 | 无 | 已完成 | 保留，作为进程回收底座 |
-| Restricted Token + Low IL + ACL | 中（按 ACL / 完整性标签） | 无 | 普通用户可用性待验证（`CreateProcessAsUser` 需要特权，`CreateProcessWithTokenW` 需要 `SeImpersonatePrivilege`） | 大（自建进程启动 + 管道） | 备选 |
-| AppContainer | 强（默认拒绝，按包 SID 授权） | 强（默认断网，可显式加能力） | Win8+；启动方式与权限需原型验证 | 大（自建进程启动 + 管道） | **推荐** |
+| Restricted Token + Low IL + ACL | 中（按完整性标签） | 无 | 普通用户可用（复制自身令牌 + 降 IL + `CreateProcessAsUser`，实测无需特权） | 大（自建进程启动 + 管道） | **默认**：工具链装哪儿都能用 |
+| AppContainer | 强（默认拒绝，按包 SID 授权） | 强（默认断网，可显式加能力） | Win8+；启动方式与权限需原型验证 | 大（自建进程启动 + 管道） | 可选严格模式（`windows-launcher=appcontainer`） |
 | Windows Sandbox | 强（独立 VM） | 强 | Pro/Enterprise，需开启 Hyper-V 并重启 | 大且重 | 不采用（无法逐条命令、工作区只能只读映射） |
 | Docker Desktop（Windows） | 强（容器） | 强（`--network=none`） | 需 Docker Desktop | 中 | 不采用（Linux 容器跑不了宿主 `.exe/.cmd` 工具链；Windows 容器需切 daemon 模式与专用镜像） |
 | WDAC / AppLocker | 无（只管能运行什么） | 无 | 管理员策略 | 大 | 不采用 |
@@ -59,19 +59,20 @@ Windows 没有开箱即用的「进程级文件 + 网络隔离」，候选如下
 补充事实：
 
 - **Job Object 不能限制目录写入**。它只提供进程数、内存、CPU、UI 限制和 `KILL_ON_JOB_CLOSE` 回收，扩展它解决不了「只能写工作区」。
-- **Restricted Token 单独用不够**：限制 SID 是 deny-only，文件访问仍由用户原有 ACL 决定；要叠加 Low 完整性级别并给工作区打 Low 标签，但这样一来同机其他 Low 进程也能写工作区，隔离粒度弱于 AppContainer。
-- **AppContainer 是唯一在用户态同时给出文件 + 网络隔离、且不要求管理员/Hyper-V 的机制**。代价是要自己用 JNA 调 `CreateProcess`（自建管道拿 stdout/stderr、`CREATE_SUSPENDED` 后再挂 Job），并解决工具链在受限身份下的可用性。
+- **低完整性够用且零授权**：把进程令牌降到 Low 后，「禁止向上写」天然把写入限制在同级/更低级对象上；读 Medium 对象是允许的，所以 JDK / Maven / Node 装在用户目录、`D:\NodeJs` 还是 Program Files 都能直接用，不需要改安装位置，也不需要管理员。代价是工作区要标成 Low（同机其他 Low 进程也能写工作区），网络不受限。
+- **AppContainer 的代价是「必须授权才能用」**：访问检查是「用户 ACL ∩ 包 SID」，工具链目录必须显式授包 SID；实测 `D:\NodeJs` 属 SYSTEM，当前用户无 `WRITE_DAC`，只能靠管理员一次性授权。更严重的是，P2-7 实测发现**目录 DACL 里只要存在包 SID 的 ACE，普通 Low IL 进程读该目录即「拒绝访问」**——也就是 appcontainer 模式会把默认的 lowil 模式弄坏，所以 P2-6 给工具链目录打的授权必须回收（`scripts/sandbox-revoke-grants.ps1`）。
 
 ## 4. 推荐路线
 
-**AppContainer 作为 Windows 执行隔离主方案，Job Object 继续做进程回收，Docker 继续做 Linux/macOS 方案；分阶段落地，先档位、后隔离。**
+**Windows 默认用低完整性（Low IL）启动器：不需要给工具链装目录任何授权，用户装哪儿都能用；AppContainer 保留为显式可选的严格模式（额外默认断网、按目录授权）；Job Object 继续做进程回收，Docker 继续做 Linux/macOS 方案。**
 
 理由：
 
 1. 档位模型是产品语义，先落地才能让配置、提示词、审批文案、验收标准稳定下来；
-2. AppContainer 是唯一满足「不要求管理员、能断网、能限定写目录」的机制；
-3. 自建进程启动风险高（管道、编码、权限、工具链可用性），必须单独一批做原型，不能和档位混在一起；
-4. Job Object 已经稳定，任何阶段失败都能回退到「Job Object + 允许列表」，不会把产品打挂。
+2. 低完整性是唯一满足「不要求管理员、不要求把 node/mvn 装到指定位置」的机制：读 Medium 对象天然允许，写入被「禁止向上写」限制在 Low 对象里；
+3. AppContainer 隔离更强（默认断网、默认拒绝访问），但每加一个工具链目录都要授权，且会在目录 ACL 里留下包 SID——这类 ACE 会让低完整性进程反而读不了该目录，因此只能作为可选严格模式；
+4. 自建进程启动风险高（管道、编码、权限、工具链可用性），必须单独一批做原型，不能和档位混在一起；
+5. Job Object 已经稳定，任何阶段失败都能回退到「Job Object + 允许列表」，不会把产品打挂。
 
 ### 4.1 阶段划分
 
@@ -82,27 +83,32 @@ Windows 没有开箱即用的「进程级文件 + 网络隔离」，候选如下
 | P2-3 接入执行链 | `CommandService` 按档位选择启动器；沙箱内放宽允许列表为「任意命令」；`read-only` 不授工作区写 ACL | 中 |
 | P2-4 网络开关 | AppContainer 默认不加 `internetClient` 能力 = 断网；按项目开启时追加能力；Docker 侧对应 `--network` 开关 | 低 |
 | P2-5 文档与回归 | 验收清单、operations、STATUS；评估 `restricted` 移除时机（保留一个版本周期） | 低 |
+| P2-6 工具链兼容 | 给工具链装目录授包 SID；**结论被推翻**：管理员所有的目录授不了，且包 SID ACE 会让低完整性进程读不到该目录 | 高（已回收） |
+| P2-7 低完整性启动器 | `WindowsLowIntegrityLauncher`：复制令牌 + 降 IL + `CreateProcessAsUser`；工作区/缓存标 Low；默认启动器切到 lowil，AppContainer 降为可选严格模式 | 中 |
 
 ### 4.2 关键设计
 
-**启动器接口**：在 `ProcessSandbox` 旁新增 `SandboxLauncher`（`launch(LaunchSpec)` 返回 `Process` + `Handle`），`CommandService` 只依赖接口：
+**启动器接口**：在 `ProcessSandbox` 旁新增 `SandboxLauncher`（`launch(LaunchSpec)` 返回 `Process` + `Handle`），`CommandService` 只依赖接口；`SandboxLauncherRouter` 是容器里唯一的实现，按 `windows-launcher` 选具体启动器：
 
 ```text
-LaunchSpec { argv, workDir, tier, inheritEnv }
-  ├─ JobObjectLauncher（现状，所有平台）
-  ├─ AppContainerLauncher（Windows，tier != full）
-  └─ DockerLauncher（Linux/macOS，已有）
+Spec { argv, workDir, tier, networkAllowed, environment, readOnlyDirs, writableDirs }
+  ├─ WindowsLowIntegrityLauncher（默认：auto / lowil）
+  ├─ WindowsAppContainerLauncher（显式：appcontainer，严格模式）
+  ├─ docker run（Linux/macOS 或 Windows 且 Docker 可用，已有）
+  └─ 宿主 ProcessBuilder（full 档或启动器不可用，已有）
 ```
 
-`AppContainerLauncher` 内部步骤：
+`WindowsLowIntegrityLauncher` 内部步骤：
 
-1. `CreateAppContainerProfile("jinyue-sandbox")`（幂等），拿到包 SID；
-2. 授权：`workspace-write` 给工作区 + `%TEMP%` 授包 SID 读写；`read-only` 只授临时目录；工具链缓存（`%APPDATA%\npm`、`%USERPROFILE%\.m2`、`%USERPROFILE%\.gradle`）按需授只读；
-3. 建匿名管道作为 stdin/stdout/stderr，`CreateProcess` 带 `STARTUPINFOEX` + `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES`（`CREATE_SUSPENDED | CREATE_NO_WINDOW`）；
-4. `AssignProcessToJobObject` 后 `ResumeThread`——顺带修掉现有「先启动后 attach」的竞态；
-5. 用管道句柄包成 `Process` 供上层读取（或直接复用现有输出读取逻辑）。
+1. `OpenProcessToken` → `DuplicateTokenEx(TokenPrimary)` → `SetTokenInformation(TokenIntegrityLevel, S-1-16-4096)`，把命令令牌降到 Low；
+2. 工作区（`workspace-write`）、缓存目录与沙箱 TEMP 用 `icacls /setintegritylevel (OI)(CI)L /T` 标成 Low——Low IL 进程只能写 Low 对象；`read-only` 档不标工作区，命令自然写不进去；
+3. 改标签需要对象的 `WRITE_OWNER`，而属主只隐含 `WRITE_DAC`，所以二次盘符/继承 ACL 上会 `Access is denied`；此时先给自己的账号补一个 `(WO)` 访问项再重试，仍失败则显式报错（不静默降级）；
+4. 建匿名管道 + `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`，`CreateProcessAsUserW` 带 `CREATE_SUSPENDED | CREATE_NO_WINDOW`；
+5. 挂起态先挂 Job（`attachByPid`）再 `ResumeThread`；管道句柄包成 `NativeProcess`（两个启动器共用）。
 
-**回退**：profile 创建失败、`CreateProcess` 失败、工具链不可用（探测 `git --version` 失败）→ 记 warning，回退 Job Object + 允许列表，不阻断命令；`sandbox.windows-launcher=job-object` 可强制回退。
+`WindowsAppContainerLauncher` 步骤（严格模式）：建 profile 拿包 SID → 只给工作区授 ACE（不再给工具链目录授权）→ 祖先目录授 `(X)` → `CreateProcessW + SECURITY_CAPABILITIES` → 挂 Job 后 Resume。
+
+**回退**：profile 创建失败、改标签失败、`CreateProcess` 失败 → 记 warning，回退宿主进程 + 允许列表，不阻断命令；`sandbox.windows-launcher=job-object` 可强制回退。
 
 **允许列表**：沙箱生效时（tier != full 且隔离可用），shell 模式放宽为「任意命令」，内置拒绝列表仍生效；隔离不可用时继续按允许列表执行——即「沙箱内放开、沙箱外收紧」。
 
@@ -130,13 +136,22 @@ LaunchSpec { argv, workDir, tier, inheritEnv }
 - 实测结果：`java -version` 在沙箱内通过；`node` 因安装在 `D:\NodeJs`（SYSTEM 所有，当前用户无 `WRITE_DAC`）无法授权，需要管理员执行一次 `icacls "D:\NodeJs" /grant *<包SID>:(OI)(CI)RX /C`，或把工具链装到 Program Files / 用户目录；`mvn`（Maven 3.9.16）在 AppContainer 内启动失败——classworlds 打印 realm 清单后 `CLIReportingUtils` 因 logger 为 null 抛 NPE，绕开 `mvn.cmd` 直接用 `java -classpath plexus-classworlds Launcher` 同样复现，暂列为 P2-7 待排查。
 - 缓存首次授权成本：`%LOCALAPPDATA%\npm-cache` 约 3.5s、`~/.m2/repository` 约 4s（每个进程首次，之后按路径缓存）；JDK/Maven 安装目录各约 0.1～0.2s。
 
+**P2-7 低完整性实测结论（2026-12-06，同一台机器）**：
+
+- **令牌**：`CreateRestrictedToken` 出来的令牌在 `CreateProcessAsUserW`/`CreateProcessWithTokenW` 下一律 `1314`（缺 `SeIncreaseQuota`/`SeImpersonate`）；正确做法是 `OpenProcessToken` → `DuplicateTokenEx(TokenPrimary)` → `SetTokenInformation(TokenIntegrityLevel, S-1-16-4096)` → `CreateProcessAsUserW`，同一用户无需任何特权，实测可用。
+- **工具链原地可用**：`java 24.0.1`（`%USERPROFILE%\.jdks\temurin-24`）、`mvn 3.9.16`（`%USERPROFILE%\.trae-cn\tools\maven\latest`）、`node v24.21.0`（`D:\NodeJs`）在 Low IL 下都能直接跑，**不需要任何目录授权**；`node` 所在目录属 SYSTEM、当前用户无 `WRITE_DAC`，在 AppContainer 下拿不到，正是 P2-6 卡住的那一项。
+- **包 SID ACE 的副作用**：目录 DACL 里只要存在 AppContainer 包 SID 的 ACE，普通 Low IL 进程读该目录即「拒绝访问」（加/删对照可复现，用户 SID 有 F 也没用）。因此 `scripts/sandbox-revoke-grants.ps1 -Apply` 回收 P2-6 打下的 6 处授权，且 AppContainer 启动器不再给工具链目录授权。
+- **改完整性标签要 `WRITE_OWNER`**：属主只隐含 `WRITE_DAC`，二次盘符上 `icacls /setintegritylevel` 报 `Access is denied`。先 `icacls <dir> /grant <用户SID>:(WO) /T` 再标即可（属主天然能改 DACL）；标完读回校验，失败显式报错。
+- **成本**：1000 个对象 `(WO)` 授权 + 标标签约 1.5s；实测 `~/.m2/repository` 首次约 25s、`npm-cache` 约 28s、普通工程目录 <0.1s。之后按路径缓存，重启后先用 `icacls` 读回标签确认已 Low 再跳过，不再重复扫描。
+- **mvn.cmd 的一行噪音**：工作区是 Low，`mvn.cmd` 的 base-dir 搜索从 cwd 逐级 `cd ..` 到 Medium 父目录被拒，会打印一行 `Access is denied.`（不影响执行结果）。`CommandService` 现在按同样规则先算出 `MAVEN_BASEDIR`（cwd 到工作区根之间最近的 `.mvn`，没有就是 cwd）直接传给 mvn，这行噪音消失。
+
 ### 4.3 配置
 
 | 配置键 | 默认值 | 说明 |
 |---|---|---|
-| `workspace.command.sandbox.mode` | `full` | `read-only` / `workspace-write` / `full`；桌面端也默认 `full`，需显式开启（`node`/`mvn` 未打通，见 §4.2 P2-6） |
-| `workspace.command.sandbox.network` | `false` | 隔离生效时是否允许联网（服务端开关；项目级开关后续再做）；`full` 下无意义 |
-| `workspace.command.sandbox.windows-launcher` | `auto` | `auto` / `appcontainer` / `job-object` |
+| `workspace.command.sandbox.mode` | `full`（服务端）/ `workspace-write`（桌面端） | `read-only` / `workspace-write` / `full`；桌面端 P2-8 起默认 `workspace-write`（低完整性，工具链无需授权） |
+| `workspace.command.sandbox.network` | `false` | 隔离生效时是否允许联网（服务端开关；项目级开关后续再做）；`full` 下无意义；低完整性启动器不按此开关断网 |
+| `workspace.command.sandbox.windows-launcher` | `auto` | `auto` / `lowil`（默认，低完整性）、`appcontainer`（严格模式，需自行解决工具链可读）、`job-object`（不做隔离） |
 | `workspace.command.sandbox.relax-allowlist` | `true` | 隔离生效时是否放宽允许列表为任意命令 |
 
 环境变量：`WORKSPACE_COMMAND_SANDBOX_MODE` / `_NETWORK` / `_WINDOWS_LAUNCHER` / `_RELAX_ALLOWLIST`。
@@ -158,8 +173,9 @@ LaunchSpec { argv, workDir, tier, inheritEnv }
 | 测试 | 覆盖 |
 |---|---|
 | `SandboxTierTest` | 档位解析（大小写、非法值回落）、配置映射、`relaxAllowlist` 判定 |
-| `CommandServiceSandboxModeTest` | `full` 不走沙箱启动器；`workspace-write` 走沙箱（mock launcher）；隔离不可用时回退允许列表 |
-| `WindowsAppContainerLauncherTest`（Windows） | 结构体布局、命令行引号、启动并读回输出、`workspace-write` 写工作区（含 `D:\` 路径）、`read-only` 写失败、不能写用户目录、`java` 在沙箱内可运行；15 例（2 例按环境跳过：`node`/`npm` 授权、`mvn` 待排查）——需在普通终端运行，工具沙箱内会 `E_ACCESSDENIED` |
+| `CommandServiceSandboxModeTest` | `full` 不走沙箱启动器；`workspace-write` 走沙箱（mock launcher）；隔离不可用时回退允许列表；真实低完整性端到端、`mvn -v` 不再打印 `Access is denied.` |
+| `WindowsLowIntegrityLauncherTest`（Windows） | 结构体布局、工作区新建文件、**已有文件可覆盖**、`read-only` 写失败、不能写用户目录、工作区外不能建目录、沙箱 TEMP 可写、环境变量注入、`java`/`node`/`mvn` 原地可用（不授工具链目录）、启动器模式选择；12 例 |
+| `WindowsAppContainerLauncherTest`（Windows） | 结构体布局、命令行引号、启动并读回输出、`workspace-write` 写工作区（含 `D:\` 路径）、`read-only` 写失败、不能写用户目录、默认断网 / 允许联网；12 例——需在普通终端运行，工具沙箱内会 `E_ACCESSDENIED` |
 | `ToolchainAccessTest` | 工具链目录解析（JDK/Maven/Node/npm/缓存/TEMP）、缺失目录跳过、PATH 查找顺序、额外目录参与查找 |
 | 既有回归 | `WindowsJobObjectSandboxTest`、`CommandServiceShellModeTest`、`ShellCommandPolicyTest` |
 
@@ -170,24 +186,24 @@ LaunchSpec { argv, workDir, tier, inheritEnv }
 | 1 | `workspace-write` 下 `echo hi > out.txt` | 工作区生成 `out.txt` |
 | 2 | `workspace-write` 下写 `%USERPROFILE%\jinyue-test.txt` | 拒绝，文件不存在 |
 | 3 | `read-only` 下写工作区 | 拒绝 |
-| 4 | `read-only` / `workspace-write` 下 `curl https://example.com` | 失败（断网） |
-| 5 | 同上但 `sandbox.network=true` | 成功 |
-| 6 | `npm run build` / `mvn -v` / `git status` | 正常执行（工具链可用） |
+| 4 | `read-only` / `workspace-write` 下 `curl https://example.com` | `appcontainer` 下失败（断网）；`lowil` 下可用（低完整性不拦网络） |
+| 5 | 同上但 `sandbox.network=true` | `appcontainer` 下成功 |
+| 6 | `npm run build` / `mvn -v` / `git status` | 正常执行（工具链可用）：`lowil` 已自动化覆盖，`appcontainer` 需自行解决目录可读 |
 | 7 | 超时与取消 | 进程树被 Job 回收，无残留 |
 | 8 | `windows-launcher=job-object` | 回到现状行为 |
 | 9 | `mode=full` | 无隔离，行为与 P1 一致 |
 
-P2-5 验收结论：1～5、7、9 已有自动化用例覆盖并通过（工作区可写、拒绝写用户目录、只读档拒写、默认断网、联网可取页面、Job 回收、`full` 不套沙箱）；第 8 项由 `windows-launcher=job-object` 分支保证，未单独跑。<br>回归：后端全量 `mvn -o test` 1056 例通过（18 例为既有跳过）。<br>P2-6 更新：第 6 项仍未整体通过——`java` 已可用；`node`/`npm` 受「安装目录属于 SYSTEM、当前用户无 `WRITE_DAC`」限制；`mvn` 在 AppContainer 内启动失败待排查。因此桌面端默认档**保持 `full`**。
+P2-5 验收结论：1～5、7、9 已有自动化用例覆盖并通过（工作区可写、拒绝写用户目录、只读档拒写、默认断网、联网可取页面、Job 回收、`full` 不套沙箱）；第 8 项由 `windows-launcher=job-object` 分支保证，未单独跑。<br>回归：后端全量 `mvn -o test` 1056 例通过（18 例为既有跳过）。<br>P2-6 更新：第 6 项仍未整体通过（`node`/`mvn` 受阻）。<br>P2-7 更新：第 6 项在默认 `lowil` 下已通过（`java`/`node`/`mvn` 原地可用，有自动化用例）；第 4 项在 `lowil` 下不成立——低完整性不阻断网络，断网能力只在 `appcontainer` 严格模式下成立，文案已按启动器区分。回归：后端全量 `mvn -o test` 1074 例通过（18 例为既有跳过）。桌面端默认档仍保持 `full`，切换留给 P2-8。
 
 ## 7. 风险与未决
 
-1. **权限不确定性**：已实测普通用户可用 `CreateProcessW + SECURITY_CAPABILITIES` 启动 AppContainer；不需要 `CreateProcessAsUser` 或管理员权限。
-2. **工具链可用性（P2-6 部分解决）**：`java` 已在沙箱内可用；`node` 安装在 `D:\NodeJs`（SYSTEM 所有），普通用户无法改 ACL，需要管理员一次性授权或换安装位置；`mvn` 3.9.16 在 AppContainer 内启动失败（classworlds / logger null），根因未明。桌面端默认在全部打通前保持 `full`。
-3. **编码**：自建管道后仍需 UTF-8/GBK 双解码（沿用现有 `decode`）。
-4. **AppContainer 兼容性**：依赖命名管道/服务的工具（部分 CLI、Docker CLI）可能不可用，需在验收里单列。
-5. **`read-only` 的临时目录**：完全不给临时目录会让多数工具直接失败；P2-3 用沙箱专用 TEMP + 环境块解决，不污染用户 `%TEMP%`。
-6. **网络按项目开启**：P2-4 先落服务端开关（`sandbox.network`）；项目级覆盖需要 `Project` 新字段 + 迁移 + API + 设置页开关，单独一批再做。
-7. **ACL 传播成本**：`icacls` 的可继承 ACE 会向已有子对象传播，大仓库（`node_modules`）首次授权可能耗时数秒；授权结果按目录缓存，避免每条命令重复。
+1. **低完整性的隔离粒度弱于 AppContainer**：工作区被标成 Low 后，同机其他低完整性进程（浏览器渲染进程等）也能写工作区；不限制网络。需要更强边界时显式切 `appcontainer`。
+2. **工作区首次打标签有成本**：`~/.m2/repository`、`npm-cache` 这类大目录首次约 20～30s，普通工程目录 <0.1s；结果按路径缓存在进程内，重启后先用 `icacls` 读回确认。标签会落在用户目录里，属可接受的持久改动（Medium 进程仍可正常写 Low 对象）。
+3. **改标签需要 `WRITE_OWNER`**：非当前用户所有的目录（管理员安装的工具链、系统目录）无法标记，此时启动器显式报错并回退宿主，不静默降级。
+4. **两种 Windows 启动器不要交叉用**：`appcontainer` 会在工作区（及其祖先）留下包 SID 的 ACE，之后切回 `lowil` 会读不到该工作区，需先跑 `scripts/sandbox-revoke-grants.ps1 -Apply`。
+5. **编码**：自建管道后仍需 UTF-8/GBK 双解码（沿用现有 `decode`）。
+6. **`read-only` 的临时目录**：完全不给临时目录会让多数工具直接失败；P2-3 用沙箱专用 TEMP + 环境块解决，不污染用户 `%TEMP%`。
+7. **网络按项目开启**：P2-4 先落服务端开关（`sandbox.network`）；项目级覆盖需要 `Project` 新字段 + 迁移 + API + 设置页开关，单独一批再做。
 8. **profile 生命周期**：`JinyueCommandSandbox` 会留在 `%LOCALAPPDATA%\Packages`，当前不做删除；卸载清理留到桌面端卸载流程。
 
 ## 8. 批次与进度
@@ -200,11 +216,17 @@ P2-5 验收结论：1～5、7、9 已有自动化用例覆盖并通过（工作�
 | P2-3 接入执行链 | 已完成 | `CommandService` 按档位分派启动器；沙箱生效时放宽允许列表；失败回退前按未隔离规则复检并在输出尾部标注；启动器内置环境变量基线兜底；`CommandServiceSandboxModeTest` 8 例（含真实 AppContainer 端到端）+ 策略放宽用例 |
 | P2-4 网络开关 | 已完成（服务端） | AppContainer 默认不追加 `internetClient`（`S-1-15-3-1`），`sandbox.network=true` 时追加；Docker 默认 `--network=none`，开启时 `--network=bridge`；断网/联网均有真实用例 |
 | P2-5 文档与回归 | 已完成 | 全量回归 1056 例通过；验收清单结果与工具链实测结论入档；`restricted` 评估结论为「暂不移除」；桌面端默认保持 `full`（原 P2-3 切的 `workspace-write` 已回退） |
-| P2-6 工具链兼容 | 部分完成 | `ToolchainAccess` 解析并授权 JDK/Maven/Node 安装目录（只读）、`~/.m2/repository` 与 npm 缓存（可写）、独立 TEMP；祖先目录 `(X)` 遍历授权；icacls 假成功回读校验；`java` 沙箱内实测通过；`node`/`mvn` 受阻，明细见 §4.2；`ToolchainAccessTest` 4 例 + 启动器用例更新 |
-| P2-7 工具链收尾 | 未开始 | 排查 Maven 3.9 在 AppContainer 内的启动失败（classworlds / logger null）；为管理员所有的工具链目录提供一次性授权引导（检测 + 提示 + 可复制命令）；两项完成后把桌面端默认切 `workspace-write` |
+| P2-6 工具链兼容 | 已推翻 | 曾解析并给 JDK/Maven/Node 安装目录授包 SID、给缓存授可写、祖先目录授 `(X)`；实测 `node`/`mvn` 仍受阻，且包 SID ACE 会破坏低完整性读取，P2-7 已回滚目录授权并回收 ACL（`scripts/sandbox-revoke-grants.ps1`） |
+| P2-7 低完整性启动器 | 已完成 | `WindowsLowIntegrityLauncher`（复制令牌 + 降 IL + `CreateProcessAsUser`、工作区/缓存标 Low、`MAVEN_BASEDIR` 消除噪音）、`LowIntegrityNative`（JNA 声明）、`NativeProcess`（两个启动器共用）、`SandboxLauncherRouter`（`auto`/`lowil`/`appcontainer`/`job-object`）；`WindowsLowIntegrityLauncherTest` 12 例 + `CommandServiceSandboxModeTest` 10 例通过；AppContainer 启动器不再给工具链目录授权 |
+| P2-8 默认档切换 | 已完成 | 桌面端 `application-desktop.yml` 把 `sandbox.mode` 从 `full` 切 `workspace-write`；修复 `markLow` 的 WO 回退触发条件（icacls `/C` 部分失败时退出码仍为 0，需额外检查根目录是否已标 Low）；真机冒烟：`git status` / `mvn --version` 在真实工作区 Low IL 下可用，首次打标签约 20s（72k 文件），`alreadyLow` 抽查命中后秒级；全量 1074 例通过 |
 
 ## 9. 已确认（2026-12-05）
 
 1. 落地路线：先档位模型（P2-1），再做 AppContainer 原型（P2-2），不跳过档位直接写启动器。
 2. 沙箱隔离生效后，允许列表放宽为「任意命令」，内置拒绝列表仍生效。
 3. 目标平台隔离不可用时降级继续执行（Job Object + 允许列表），审批 note 与工具描述标注「未强制」。
+
+## 10. 已确认（2026-12-06）
+
+1. **不再要求用户把 node/mvn 装到「包 SID 能读的位置」**：工具链可用性由低完整性解决（读 Medium 对象天然允许），默认启动器改为 `lowil`。
+2. AppContainer 保留为显式严格模式（默认断网、隔离更强），但不再自动给工具链目录授权；切回 `lowil` 前用 `scripts/sandbox-revoke-grants.ps1 -Apply` 清理包 SID ACE。

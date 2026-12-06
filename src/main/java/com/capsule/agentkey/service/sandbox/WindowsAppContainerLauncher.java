@@ -8,7 +8,6 @@ import com.sun.jna.ptr.LongByReference;
 import com.sun.jna.ptr.PointerByReference;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.lang.ref.Reference;
@@ -29,11 +28,12 @@ import java.util.concurrent.TimeUnit;
  * 文件访问默认拒绝，只有显式授权的目录可写；不追加 internetClient 能力时默认断网。
  * 进程以 {@code CREATE_SUSPENDED} 创建，先挂进 Job Object 再 Resume，避免子进程逃逸。</p>
  *
- * <p>P2-2 只交付启动器与测试，还没有接入 CommandService；接入在 P2-3。
- * profile 创建失败、ACL 授权失败或 CreateProcess 失败时抛 {@link IOException}，
- * 由调用方决定降级到 Job Object（不在这里偷偷降级，避免调用方误以为已经隔离）。</p>
+ * <p>P2-7 起 AppContainer 是**显式可选**的严格模式（{@code windows-launcher=appcontainer}）：
+ * 隔离比低完整性更强（默认断网、按包 SID 逐目录授权），但要求给工具链安装目录授包 SID，
+ * 遇到管理员所有的目录需要一次性授权，所以默认档改用 {@link WindowsLowIntegrityLauncher}。
+ * 启动失败一律抛 {@link IOException}，由调用方决定降级到 Job Object（不在这里偷偷降级，
+ * 避免调用方误以为已经隔离）。</p>
  */
-@Component
 @Slf4j
 public class WindowsAppContainerLauncher implements SandboxLauncher {
 
@@ -45,9 +45,6 @@ public class WindowsAppContainerLauncher implements SandboxLauncher {
     /** 授权给沙箱的目录右值：只读档只给 RX，工作区可写档给 F */
     private static final String RIGHTS_READ_ONLY = "(OI)(CI)RX";
     private static final String RIGHTS_WRITE = "(OI)(CI)F";
-    /** 单个文件的授权右值：icacls 对文件不接受继承标志 */
-    private static final String RIGHTS_FILE_READ = "(R)";
-    private static final String RIGHTS_FILE_WRITE = "(F)";
     /** 祖先目录只授「遍历」：工具常从 cwd 逐级向上找 .mvn/.git，但不能列目录或读文件 */
     private static final String RIGHTS_TRAVERSE = "(X)";
 
@@ -79,7 +76,9 @@ public class WindowsAppContainerLauncher implements SandboxLauncher {
 
     @Override
     public boolean supported() {
-        return windows && enabled && !"job-object".equalsIgnoreCase(launcherMode);
+        // 只有显式配置 appcontainer 才启用：默认（auto）走低完整性启动器，
+        // 因为 AppContainer 要求给工具链装目录授包 SID，而低完整性不需要
+        return windows && enabled && "appcontainer".equalsIgnoreCase(launcherMode);
     }
 
     @Override
@@ -105,8 +104,10 @@ public class WindowsAppContainerLauncher implements SandboxLauncher {
         if (!grant(workDir, rights)) {
             throw new IOException("无法为工作区授予 AppContainer 访问权限：" + workDir);
         }
-        // P2-6：工具链安装在用户目录/独立盘符时包 SID 读不到，按清单补最小授权
-        grantToolchain(spec);
+        // P2-7：不再给工具链安装目录授包 SID。可继承 ACE 会传播到 .jdks/.trae-cn/D:\NodeJs 这类
+        // 全局目录，而「目录里存在 AppContainer 包 SID 的 ACE」会让低完整性进程读该目录被拒——
+        // 也就是说 appcontainer 模式会顺手把默认的 lowil 模式弄坏。工具链可用性改由低完整性解决，
+        // 这里只授权工作区；strict 模式下工具链不可用请显式改用 lowil，或由管理员一次性授权。
         // mvn 等脚本会从 cwd 逐级 cd .. 找 .mvn，祖先目录没有遍历权限会反复报「拒绝访问」
         grantAncestorTraverse(workDir);
         // 临时目录不在本批授权：给 %TEMP% 加可继承 ACE 会向已有子目录传播，
@@ -228,7 +229,7 @@ public class WindowsAppContainerLauncher implements SandboxLauncher {
 
             log.info("P2-2 沙箱: AppContainer 进程已启动 pid={}, tier={}, network={}, cwd={}",
                     info.dwProcessId, spec.tier().wireName(), spec.networkAllowed(), workDir);
-            return new AppContainerProcess(api, info.hProcess, info.hThread,
+            return new NativeProcess(api, info.hProcess, info.hThread,
                     outReadRef.getValue(), inWriteRef.getValue(), job, info.dwProcessId);
         } catch (IOException e) {
             closeQuietly(api, outReadRef.getValue());
@@ -302,19 +303,6 @@ public class WindowsAppContainerLauncher implements SandboxLauncher {
             return stringPointer.getWideString(0);
         } finally {
             AppContainerNative.kernel32().LocalFree(stringPointer);
-        }
-    }
-
-    /**
-     * P2-6：工具链授权。安装目录给只读、缓存目录给可写；授权失败只告警，
-     * 不阻断沙箱启动——命令会以「找不到程序 / 拒绝访问」的形式暴露，比整条命令回退宿主更容易定位。
-     */
-    private void grantToolchain(Spec spec) {
-        for (Path dir : spec.readOnlyDirs()) {
-            grant(dir, Files.isRegularFile(dir) ? RIGHTS_FILE_READ : RIGHTS_READ_ONLY);
-        }
-        for (Path dir : spec.writableDirs()) {
-            grant(dir, Files.isRegularFile(dir) ? RIGHTS_FILE_WRITE : RIGHTS_WRITE);
         }
     }
 

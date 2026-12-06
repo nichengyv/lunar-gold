@@ -31,8 +31,8 @@ public interface SandboxLauncher {
      * @param tier           沙箱档位
      * @param networkAllowed 是否允许联网（AppContainer 默认断网）
      * @param environment    子进程环境变量；null 表示继承父进程（生产应传净化后的环境）
-     * @param readOnlyDirs   P2-6：工具链只读授权目录/文件（安装目录、Maven settings）
-     * @param writableDirs   P2-6：缓存与临时目录的可写授权
+     * @param readOnlyDirs   P2-6：工具链只读目录/文件（低完整性不需要授权，目前仅用于诊断与严格模式）
+     * @param writableDirs   P2-6：缓存与临时目录；低完整性会把它们标成 Low 才能写
      */
     record Spec(List<String> argv, Path workDir, SandboxTier tier, boolean networkAllowed,
                 Map<String, String> environment, List<Path> readOnlyDirs, List<Path> writableDirs) {

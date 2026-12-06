@@ -6,6 +6,7 @@
 > 后端 **984 tests**（0.1.5 发布前；`mvn -o test`：0 failure / 0 error / 18 skipped）。真实模型 smoke 已用代理 base-url 跑通：`/api/settings/models` 返回 193 个实时模型，会话以 `provider=DEEPSEEK + base_url=代理地址` 完成对话并落库。前端 `vue-tsc` 通过、Vitest **165 例**通过、Playwright 3 条通过。真实模型门禁：**新口径 30 例（L1/L2/L3 各 10）三层均 10/10、95% 下界 0.7225**，见 [TESTING.md](TESTING.md) §4.0；评测已降为发版前 smoke（L4～L8 未跑）。**0.1.5 于 2026-12-04 发布（tag `v0.1.5`，GitHub Release 已公开）**：子智能体协作（委派/角色/只读并行/FACTS 回灌/计划驱动暴露，当时默认关闭）、思考链升级（真实推理内容 + 计划骨架分组 + 外层摘要精简）、token 用量随消息持久化、规则文件管理、多厂商 base-url 与架构图一期。
 **2026-12-05**：子智能体完成完整真实评测（G1 10 例 × 3 臂 30/30、G2 IMPLEMENT 3/3）与人工 UI 验收，`agent.subtasks.enabled` 默认改为 `true`；只读并行默认由 2 降为 1（G1 实测并行仅快 5% 却多耗 9% token），需要并行时设 `AGENT_SUBTASKS_READ_ONLY_PARALLELISM=2`。
 **2026-12-05**：命令执行对齐主流 shell 模型完成 P1（P1-1～P1-5）：桌面端默认由 `cmd` / `/bin/sh` 解释命令（`workspace.command.mode=shell`），管道、串联与内联脚本可用；Web/多租户/测试保持 `restricted`。新增 `ShellCommandPolicy`（允许前缀 + 内置拒绝，预检先于审批）、`/api/settings/command` 与设置页「命令执行」允许/拒绝列表（V35 `user_setting.command_allow/command_deny`）；`FULL` 切换固定提示「金月将拥有完全权限」。P2 沙箱未开始，见 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md)。
+**2026-12-06**：命令沙箱完成 P2-1～P2-8。P2-6 的「给工具链目录授包 SID」被推翻，改用**低完整性（Low IL）**启动器（P2-7）：不再要求用户把 node/mvn 装到特定位置，`java`/`mvn`/`node` 在沙箱内原地可用；AppContainer 降为显式严格模式。P2-8 把桌面端默认档从 `full` 切到 `workspace-write`，真机冒烟 `git`/`mvn` 在 Low IL 下可用，全量 1074 例通过。见 [SANDBOX_PLAN.md](SANDBOX_PLAN.md) §4.2 / §8。
 
 ## 一句话定位
 
@@ -61,7 +62,7 @@ Lunar Gold 是本地优先、可控、可验证的 AI 编程工作台，桌面�
 - 尚未支持自动续跑；子智能体默认关闭，仅根 Run 可委派且深度固定为 1；连续 Explore/Review 只读批最多 2 路并行（可下调 1），Implement 保持串行；G3 委派 arm 质量 8/8/8、漏项 0；G4 计划驱动暴露在单文件任务上每次省 2 882 prompt token，正样本委派 16/16、质量 16/16；G5 UI 真实交互 7/8 PASS（重试项转 G6），G6 已补 `RETRYING` 可回看状态、child 计划标题截断、默认权限回落与窄窗路径标题可读
 - 桌面端可在设置页添加本机 stdio MCP server；其命令等同本机进程执行，只应添加可信来源；0.1.4 起提供「插件管理器」（已安装列表 + 工具清单预览 + 测试连接 + 配置导入导出，引导为弹窗内轻量提示，原在线市场与安装指引页已移除；安装包内置 Node 运行时，npx 类 server 免装环境）；阶段 2/3 待办见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md) §10
 - 命令执行：桌面端由系统 shell 解释（`;`、管道、`-c` 可用），受允许/拒绝列表与审批约束；`FULL` 自动执行但拒绝列表仍生效；Web/多租户保持 `restricted`（token 化 + 程序白名单）。设置页「命令执行」维护允许/拒绝列表，保存即校验
-- 命令沙箱：档位模型（`read-only` / `workspace-write` / `full`）+ Windows AppContainer 已接入执行链，默认 `full`（沙箱需显式开启；只读档/工作区可写/断网、拒绝写用户目录均已验证；P2-6 自动授权 JDK/Maven/Node 目录与缓存，`java` 沙箱内已可用；`node` 需管理员一次性授权安装目录、`mvn` 启动失败待排查，故默认档暂不切 `workspace-write`）；沙箱生效时允许列表放宽为任意命令，隔离失败自动回退宿主并标注「未强制」；网络默认关闭，`workspace.command.sandbox.network` 可放开（服务端开关），见 [SANDBOX_PLAN.md](SANDBOX_PLAN.md)
+- 命令沙箱：档位模型（`read-only` / `workspace-write` / `full`）+ Windows **低完整性（Low IL）**启动器已接入执行链，默认 `full`（沙箱需显式开启）。低完整性把命令令牌降到 Low、只把工作区与缓存目录标 Low，因此 `java`/`mvn`/`node` 装在哪儿都能用、不需要任何目录授权（P2-7 实测：JDK/Maven/Node 原地可用，工作区可写、已有文件可覆盖、用户目录拒写）；`appcontainer` 保留为显式严格模式（默认断网），但不再自动给工具链目录授权。沙箱生效时允许列表放宽为任意命令，隔离失败自动回退宿主并标注「未强制」，见 [SANDBOX_PLAN.md](SANDBOX_PLAN.md)
 - 远程 HTTP/SSE MCP（M2）暂缓，随插件中心阶段 3 统一规划，见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md) §10
 
 ## 文档导航

@@ -15,15 +15,14 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * P2-6：让 AppContainer 内的命令能用上宿主工具链（docs/SANDBOX_PLAN.md §4.2）。
+ * P2-6：让受限身份下的命令能用上宿主工具链（docs/SANDBOX_PLAN.md §4.2）。
  *
- * <p>AppContainer 的访问检查是「用户 ACL ∩ 包 SID」。JDK / Maven / Node 通常装在
- * 用户目录或独立盘符，只授权了用户 SID，包 SID 读不到，于是 {@code mvn}/{@code java}/
- * {@code node} 在沙箱里直接起不来。这里按「安装目录只读 + 缓存目录可写 + 独立 TEMP」
- * 解析出需要授权的目录，交给启动器用 icacls 授权。</p>
+ * <p>解析 JDK / Maven / Node 的位置与缓存目录，并产出沙箱子进程的环境变量
+ * （补齐 {@code JAVA_HOME}/{@code MAVEN_HOME}/PATH，TEMP 指向沙箱独立目录）。</p>
  *
- * <p>只做授权清单，不碰进程启动；解析失败（变量缺失、目录不存在）时跳过对应项，
- * 由命令本身暴露错误，不阻断沙箱启动。</p>
+ * <p>P2-7 起默认的低完整性启动器只把 {@code writableDirs} 标成 Low（否则 Maven 仓库、npm 缓存写不进去），
+ * 安装目录不需要任何授权——低完整性进程读 Medium 对象是允许的。这也是 P2-6「给安装目录授包 SID」
+ * 被推翻的原因：那套授权既要求安装位置可控，又会破坏低完整性读取。</p>
  */
 @Slf4j
 public final class ToolchainAccess {

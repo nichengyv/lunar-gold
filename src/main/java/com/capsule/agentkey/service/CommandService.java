@@ -236,7 +236,7 @@ public class CommandService {
         int timeout = clampTimeout(timeoutSeconds);
 
         // C3: Docker 沙箱——daemon 可用且不是 Windows 时，在容器里执行
-        // P2-3: Windows 且沙箱档位非 full 时，交给 AppContainer 启动器；失败回退宿主进程
+        // P2-3: Windows 且沙箱档位非 full 时，交给沙箱启动器（P2-7 起默认低完整性）；失败回退宿主进程
         ProcessBuilder pb = null;
         Process process = null;
         String sandboxFallback = null;
@@ -246,23 +246,26 @@ public class CommandService {
             if (shouldUseDocker()) {
                 pb = buildDockerShellProcessBuilder(workDir, command);
                 log.info("C3 沙箱模式: docker run /bin/sh -c (image={})", dockerImage);
-            } else if (useAppContainer()) {
+            } else if (useSandboxLauncher()) {
                 try {
-                    // P2-6：把工具链安装目录/缓存目录一起交给启动器授权，并覆盖 TEMP，
-                    // 否则 JDK/Maven/Node 在用户目录里，包 SID 读不到，命令会直接起不来
+                    // P2-6：工具链目录/缓存目录仍然解析，用于环境变量与可写目录；
+                    // P2-7 起低完整性只把缓存与 TEMP 标成 Low，不再给安装目录授任何权限
                     com.capsule.agentkey.service.sandbox.ToolchainAccess.Grants grants =
                             com.capsule.agentkey.service.sandbox.ToolchainAccess.resolve(
                                     hostEnvironment(), javaHomeRaw, mavenHomeRaw, extraPathRaw);
+                    java.util.Map<String, String> sandboxEnvironment =
+                            new java.util.LinkedHashMap<>(grants.environment());
+                    applyMavenBaseDir(sandboxEnvironment, workDir, root);
                     process = sandboxLauncher.launch(new com.capsule.agentkey.service.sandbox.SandboxLauncher.Spec(
                             shellArgv(command), workDir, sandboxSettings.tier(),
-                            sandboxSettings.networkAllowed(), grants.environment(),
+                            sandboxSettings.networkAllowed(), sandboxEnvironment,
                             grants.readOnlyDirs(), grants.writableDirs()));
-                    log.info("P2-3 沙箱: AppContainer 执行 tier={}, network={}",
+                    log.info("P2-3 沙箱: {} 执行 tier={}, network={}", sandboxLauncher.name(),
                             sandboxSettings.tier().wireName(), sandboxSettings.networkAllowed());
                 } catch (Exception e) {
                     sandboxFallback = e.getMessage();
                     sandboxSettings.markRuntimeFailure(sandboxFallback);
-                    log.warn("P2-3 沙箱: AppContainer 启动失败，回退宿主进程: {}", e.toString());
+                    log.warn("P2-3 沙箱: 启动器失败，回退宿主进程: {}", e.toString());
                     // 放宽允许列表的前提是命令真的进了沙箱；回退到宿主前必须按未隔离规则复检
                     ShellCommandPolicy.Decision fallback =
                             ShellCommandPolicy.check(command, shellRules(), false);
@@ -287,7 +290,7 @@ public class CommandService {
         }
 
         long start = System.currentTimeMillis();
-        boolean appContainer = process != null;
+        boolean sandboxed = process != null;
         try {
             if (process == null) {
                 process = pb.start();
@@ -300,8 +303,8 @@ public class CommandService {
 
         // P4-01：挂进 OS 级沙箱。句柄 close() 时由内核回收整棵进程树，
         // 覆盖 descendants() 枚举不到的后台 daemon；接入失败会退化为 NONE，不影响命令本身。
-        // AppContainer 启动器内部已在挂起态挂过 Job，这里不再重复 attach
-        ProcessSandbox.Handle sandboxHandle = appContainer
+        // 沙箱启动器内部已在挂起态挂过 Job，这里不再重复 attach
+        ProcessSandbox.Handle sandboxHandle = sandboxed
                 ? ProcessSandbox.Handle.NOOP
                 : processSandbox.attach(process);
 
@@ -356,7 +359,7 @@ public class CommandService {
             }
         } finally {
             sandboxHandle.close();
-            if (appContainer) {
+            if (sandboxed) {
                 releaseSandboxProcess(running);
             }
         }
@@ -414,15 +417,15 @@ public class CommandService {
 
     /** shell 模式的审批前校验：拒绝列表优先，其次允许列表（沙箱生效时可放宽）；不启动进程 */
     private void checkShellPolicy(String command) {
-        boolean allowAny = useAppContainer() && sandboxSettings.relaxAllowlist();
+        boolean allowAny = useSandboxLauncher() && sandboxSettings.relaxAllowlist();
         ShellCommandPolicy.Decision decision = ShellCommandPolicy.check(command, shellRules(), allowAny);
         if (!decision.allowed()) {
             throw new BusinessException(decision.reason());
         }
     }
 
-    /** 当前是否用 AppContainer 执行：shell 模式、档位声明隔离、启动器可用且不走 Docker */
-    private boolean useAppContainer() {
+    /** 当前是否交给沙箱启动器执行：shell 模式、档位声明隔离、启动器可用且不走 Docker */
+    private boolean useSandboxLauncher() {
         return shellMode()
                 && sandboxSettings != null && sandboxLauncher != null
                 && sandboxSettings.tier().isolates()
@@ -430,7 +433,27 @@ public class CommandService {
                 && !shouldUseDocker();
     }
 
-    /** AppContainer 进程的句柄需要显式释放（Process 本身没有 close） */
+    /**
+     * P2-7：低完整性下工作区是 Low，{@code mvn.cmd} 从 cwd 逐级 {@code cd ..} 找 {@code .mvn} 时，
+     * 切到 Medium 父目录会被「禁止向上写」拒绝，stderr 会多出一行 {@code Access is denied.}。
+     * 这里按 mvn.cmd 自己的规则先算出它要找的目录（cwd 到工作区根之间最近的 {@code .mvn}，
+     * 找不到就是 cwd），用 {@code MAVEN_BASEDIR} 直接告诉它，省掉那段向上遍历。
+     */
+    private void applyMavenBaseDir(Map<String, String> environment, Path workDir, Path root) {
+        Path base = workDir;
+        for (Path cursor = workDir; cursor != null; cursor = cursor.getParent()) {
+            if (Files.isDirectory(cursor.resolve(".mvn"))) {
+                base = cursor;
+                break;
+            }
+            if (cursor.equals(root)) {
+                break;
+            }
+        }
+        environment.put("MAVEN_BASEDIR", base.toString());
+    }
+
+    /** 沙箱进程的句柄需要显式释放（Process 本身没有 close） */
     private static void releaseSandboxProcess(Process process) {
         if (process instanceof AutoCloseable closeable) {
             try {
@@ -872,7 +895,7 @@ public class CommandService {
         return pb;
     }
 
-    /** shell 启动参数：宿主与 AppContainer 启动器共用，避免两处拼参不一致 */
+    /** shell 启动参数：宿主与沙箱启动器共用，避免两处拼参不一致 */
     private List<String> shellArgv(String command) {
         List<String> argv = new ArrayList<>();
         if (isWindows()) {
@@ -902,7 +925,7 @@ public class CommandService {
         pb.environment().putAll(hostEnvironment());
     }
 
-    /** 宿主与 AppContainer 启动器共用的环境变量（净化 + 工具链兜底） */
+    /** 宿主与沙箱启动器共用的环境变量（净化 + 工具链兜底） */
     private Map<String, String> hostEnvironment() {
         Map<String, String> env = new java.util.LinkedHashMap<>();
         System.getenv().forEach((name, value) -> {

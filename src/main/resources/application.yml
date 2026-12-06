@@ -370,12 +370,14 @@ workspace:
     sandbox:
       enabled: ${WORKSPACE_COMMAND_SANDBOX_ENABLED:true}
       # 沙箱档位：read-only / workspace-write / full（docs/SANDBOX_PLAN.md §2）。
-      # 文件/网络隔离（Windows AppContainer）已在 P2-2～P2-4 接入；默认 full，
-      # 工具链目录未授权前桌面端也保持 full（P2-6 后再切 workspace-write）。
+      # 文件隔离已接入（Windows 默认低完整性：工具链不用授权、装哪儿都能用）。
+      # 服务端默认 full；桌面端在 application-desktop.yml 覆盖为 workspace-write（P2-8）。
       mode: ${WORKSPACE_COMMAND_SANDBOX_MODE:full}
-      # 隔离生效时是否允许联网；默认关闭（full 档无意义）
+      # 隔离生效时是否允许联网；默认关闭（full 档无意义；低完整性启动器不按此开关断网）
       network: ${WORKSPACE_COMMAND_SANDBOX_NETWORK:false}
-      # Windows 启动器：auto / appcontainer / job-object（P2-2 起生效）
+      # Windows 启动器：auto / lowil（默认，低完整性，工具链零授权）、
+      # appcontainer（严格模式：默认断网、按包 SID 逐目录授权，不再自动授权工具链目录）、
+      # job-object（不做隔离，只回收进程树）
       windows-launcher: ${WORKSPACE_COMMAND_SANDBOX_WINDOWS_LAUNCHER:auto}
       # 沙箱隔离生效时是否放宽允许列表（内置/用户拒绝列表仍然生效）
       relax-allowlist: ${WORKSPACE_COMMAND_SANDBOX_RELAX_ALLOWLIST:true}
