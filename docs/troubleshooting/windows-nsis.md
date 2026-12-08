@@ -6,6 +6,7 @@
 > 当前产物 SHA-256：`40C06B8AC86054FBCC4777C81B4253A7D1B5B058632D12367BB027CF5EE6A92E`
 > 当前产物说明：2026-11-09 更名 Lunar Gold 后的重打包产物，22 项静默回归全通过；`6BEF673C…1AD959` 为更名前的 AgentKey Pro 产物
 > 更名说明：同日产品更名为 **Lunar Gold（金月）**，安装标识改为 `LunarGold-Setup-*.exe`、`lunar-gold.exe`、`%LOCALAPPDATA%\Programs\Lunar Gold`，数据目录改为 `~/.lunargold/desktop`。本文产品名统一写作「Lunar Gold（原名 AgentKey Pro）」；正文中仍保留的 `AgentKey Pro` / `agentkey-pro` 字样仅指更名前的旧产物名、旧对话框原文与旧快捷方式，属历史事实，不做替换。
+> 2026-12-08 补充：§2.2 的 Low Mandatory Level 问题**复发**（产物 `LunarGold-Setup-0.1.6.exe`），现象、证据与处置见 [§2.4](#24-2026-12-08-复发安装器再次被标记-low-mandatory-level)。
 
 ## 1. 结论先行
 
@@ -69,6 +70,86 @@ Mandatory Label\Medium Mandatory Level
 - 权限修复后已复核哈希和 ACL。
 - 为避免覆盖用户已经安装好的应用，权限修复后没有再次自动执行完整 GUI 安装；因此不能把“ACL 已修复”写成“所有安装/升级/卸载场景均已回归”。
 - 当前只讨论 Windows x64，不能外推为 macOS/Linux 安装包已验证。
+
+### 2.4 2026-12-08 复发：安装器再次被标记 Low Mandatory Level
+
+**现象**
+
+GUI 安装在任何自定义目录都失败，弹窗固定为：
+
+```text
+不能打开要写入的文件：
+    "D:\Apps\lunar-gold\uninstallerIcon.ico"
+单击 [Abort] 停止安装，[Retry] 重新尝试写入文件，或 [Ignore] 忽略这个文件。
+```
+
+先后尝试 `D:\AgentKeyBuild\lunar-gold` 与 `D:\Apps\lunar-gold`，报错路径随所选目录变化，但**失败点始终是第一个写入文件 `uninstallerIcon.ico`**；目标目录只被创建，没有任何文件落盘。静默安装 `LunarGold-Setup-0.1.6.exe /S /D=D:\Apps\lunar-gold` 退出码为 `0`，但同样是零文件。
+
+**已排除的假设**
+
+- 目标目录 ACL 正常：`D:\Apps` 继承 `Authenticated Users:(M)`，用中完整性 PowerShell 实测可创建文件；
+- 磁盘 `HealthStatus = Healthy`、`IsReadOnly = False`，近 3 天无 NTFS 错误事件；
+- Defender 受控文件夹访问关闭、ASR 规则 0 条、Smart App Control 关闭，代码完整性日志无拦截事件；
+- 联想电脑管家（火绒引擎）的 `lrtp`/`lnvscenter` 等驱动与用户态进程已全部移除。
+
+**根因**
+
+与 §2.2 同源：`release` 目录及安装器再次带有 Low 完整性标签和拒绝 ACE。
+
+```text
+LunarGold-Setup-0.1.6.exe
+  Mandatory Label\Low Mandatory Level:(I)(NW)
+
+release\
+  Everyone:(I)(CI)(DENY)(DC)
+  S-1-4-683572756-418055980:(I)(OI)(CI)(W,D,DC)
+```
+
+低完整性进程受 no-write-up 策略限制，无法向中完整性目录写文件，所以**与目标目录无关，换目录无效**；把安装器复制到 `%TEMP%` 后不再继承该标签，即可正常安装。这同时解释了"同一安装包在其他电脑正常"——文件跨机复制后不带该标签。
+
+**处置（已执行）**
+
+1. 复制安装器到 `%LOCALAPPDATA%\Temp`，用 `icacls` 复核副本已无 `Mandatory Label\Low Mandatory Level`；
+2. 从副本执行 `LunarGold-Setup-0.1.6.exe /S /D=D:\Apps\lunar-gold`；
+3. 结果：退出码 `0`，250 个文件 / 672.7 MB，`lunar-gold.exe` 存在，注册表记录 `Lunar Gold 0.1.6`，桌面与开始菜单快捷方式均已创建。
+
+**永久修复（需管理员，尚未执行）**
+
+```powershell
+icacls 'D:\test-code\agent-gateway-v3\release' /setintegritylevel M /T /C
+icacls 'D:\test-code\agent-gateway-v3\release' /remove:d Everyone /T /C
+```
+
+验收标准：`icacls` 对安装器输出 `Mandatory Label\Medium Mandatory Level`，且不再出现 `Everyone:(DENY)(DC)`。
+
+**复发来源（2026-12-08 定位）**
+
+不是外部工具，是产品自身的命令沙箱：
+
+- 生效档位为 `workspace-write`，`CommandService` 在非 `full` 档走 `WindowsLowIntegrityLauncher`；
+- `WindowsLowIntegrityLauncher.launch()` 对 `workDir` 调用 `markLow(workDir, true)`，即 `icacls <工作区> /setintegritylevel (OI)(CI)L /T`，失败时补 `(WO)` 后重试；
+- 该类只负责标 Low，**没有任何恢复 Medium 的路径**；`labeled` 只是进程内 `Set`，重启即忘；
+- 于是整个工作区被标 Low，`release/` 继承，产物安装器随之变 Low，装不进任何中完整性目录。
+
+旁证：`release` 上的 `DESKTOP-IDGFN60\16680:(WO)` 正是 `markLow` 失败回退留下的；`release` 的 ACE 全部带 `(I)` 继承标记，说明源自工作区根的递归标记；`D:\test-code` 下其余 45 个目录干净，只有被当作工作区的这一个受影响。
+
+**已实施修复（方案 1：构建后按需恢复）**
+
+`scripts/build-desktop-installer.ps1` 增加两个函数：
+
+- `Assert-HostIntegrity`：脚本启动时检查自身完整性级别，处于 Low（即在命令沙箱内）直接失败，避免静默产出 Low 产物；
+- `Restore-ReleaseIntegrity`：构建结束后对 `release` 依次执行 `/inheritance:r` → 重新授权 → `/remove:d Everyone` → `/setintegritylevel (OI)(CI)M /T`，恢复为**可继承的** Medium。
+
+坑：`/setintegritylevel (OI)(CI)M` 在 PowerShell 中必须加引号，否则括号被当表达式解析，报 `OI 不是 cmdlet`。
+
+验证：恢复后 `release` 显示 `Mandatory Label\Medium Mandatory Level:(OI)(CI)(NW)`，其中新建文件继承为 `(I)(NW)` 的 Medium；`release/installer` 下 5 个产物全部为 Medium。
+
+**剩余待跟进**
+
+- 恢复只在统一构建脚本内执行；绕过脚本直接 `npm run dist` 仍会产出 Low 产物，文档需固定“必须用统一脚本”；
+- 沙箱自身仍未做“用完还原”，`frontend/node_modules` 等目录依旧会被长期标 Low，vite 启动问题需单独处理；
+- 本次安装记录的 `InstallLocation` 为空，后续卸载/升级可能依赖 `include.nsh` 的 `_?=` 与注册表回退路径，需在卸载回归时一并验证；
+- 本次未再次执行完整 GUI 安装回归，以免覆盖已安装实例。
 
 ## 3. 坑一：自定义目录卸载时，卸载器不在原安装目录运行
 

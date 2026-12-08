@@ -89,7 +89,7 @@ Get-FileHash .\LunarGold-Setup-x.y.z.exe -Algorithm SHA256
 powershell -ExecutionPolicy Bypass -File scripts/build-desktop-installer.ps1
 ```
 
-脚本会构建前端、运行后端测试、裁剪私有 JRE、打包 Electron 外壳，并在 `release/installer/` 下生成 NSIS 安装器。PostgreSQL 与 pgvector 运行时由 `scripts/build-pg-runtime.ps1` 和 `scripts/build-desktop-runtime.ps1` 构建。
+脚本会构建前端、运行后端测试、裁剪私有 JRE、打包 Electron 外壳，并在 `release/installer/` 下生成 NSIS 安装器。构建结束会把 `release/` 的完整性级别恢复为 Medium——命令沙箱会把工作区标成 Low，不恢复的话安装器无法写入任何中完整性目录（详见 `docs/troubleshooting/windows-nsis.md` §2.4），因此**请始终用这个脚本打包，不要绕过它直接跑 `npm run dist`**。PostgreSQL 与 pgvector 运行时由 `scripts/build-pg-runtime.ps1` 和 `scripts/build-desktop-runtime.ps1` 构建。
 
 依赖变化后重新生成合规产物（Java SBOM、前端/桌面/运行时 SBOM、第三方许可合集）：
 

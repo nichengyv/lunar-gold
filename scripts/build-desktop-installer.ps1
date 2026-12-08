@@ -57,6 +57,28 @@ function Assert-NativeSuccess($message) {
 function Assert-File($path, $message) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "$message：$path" }
 }
+function Assert-HostIntegrity {
+    # 低完整性（命令沙箱）进程无法把对象提升回 Medium：在此环境下构建，
+    # 产物会留在 Low，安装器装不进任何中完整性目录。宁可失败，不要静默产出坏包。
+    $groups = & whoami.exe /groups 2>$null
+    if ($groups -match 'Mandatory Label\\Low Mandatory Level') {
+        throw '当前进程处于低完整性（命令沙箱）环境，无法恢复产物完整性；请在宿主终端执行构建'
+    }
+}
+function Restore-ReleaseIntegrity([string]$dir) {
+    # release/installer 在工作区内，会继承工作区的 Low 标签与 Everyone:(DENY)(DC)：
+    # Low 让安装器写不了中完整性目录，DENY(DC) 让后续构建清不掉旧产物。
+    # 构建结束时就地恢复，产物才能被宿主正常使用。
+    if (-not (Test-Path -LiteralPath $dir)) { return }
+    $user = "$env:USERDOMAIN\$env:USERNAME"
+    & icacls.exe $dir /inheritance:r /C /Q | Out-Null
+    & icacls.exe $dir /grant "${user}:(OI)(CI)F" /T /C /Q | Out-Null
+    & icacls.exe $dir /remove:d Everyone /T /C /Q | Out-Null
+    & icacls.exe $dir /setintegritylevel '(OI)(CI)M' /T /C /Q | Out-Null
+    Write-Step "已恢复 $dir 的完整性级别为 Medium"
+}
+
+Assert-HostIntegrity
 
 if (-not $JavaHome -or -not (Test-Path -LiteralPath (Join-Path $JavaHome 'bin\javac.exe'))) {
     throw '找不到 JDK：请用 -JavaHome 指定带 javac/jlink 的 JDK 21 目录'
@@ -234,3 +256,8 @@ $unpackedMiB = [math]::Round(((Get-ChildItem -LiteralPath $unpacked -File -Recur
 Write-Step "安装包：$installer ($installerMiB MiB)"
 Write-Step "unpacked：$unpacked ($unpackedMiB MiB)"
 Write-Warning '当前产物未签名；代码签名、macOS/Linux 安装包和真机安装/卸载仍需单独验收'
+
+# 产物落在工作区内，会被继承成 Low 完整性；此处恢复到 Medium（详见
+# docs/troubleshooting/windows-nsis.md §2.4）。每次构建都要执行，因为
+# electron-builder 会重建输出目录并重新继承工作区标签。
+Restore-ReleaseIntegrity (Join-Path $repo 'release')
