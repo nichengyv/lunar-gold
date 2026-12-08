@@ -32,6 +32,9 @@ build/
 ### VS Code ###
 .vscode/
 
+### Trae 工作区（仅本地 agent 使用，不入库） ###
+.trae/
+
 ### 开发环境配置（包含敏感密钥，不上传） ###
 src/main/resources/application-dev.yml
 
