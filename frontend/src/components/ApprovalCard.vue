@@ -7,9 +7,11 @@
  * 避免把整段源码塞进审批卡片。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
 import { useChatStore } from '../stores/chat';
 import type { PendingApproval } from '../types/api';
 import type { ApprovalPreview } from '../types/chat';
+import { copyToClipboard } from '../utils/format';
 
 const props = defineProps<{
   approval: PendingApproval;
@@ -26,7 +28,9 @@ const expanded = ref(false);
 /** 更多操作菜单：默认收起，避免三个按钮并排堆叠 */
 const moreOpen = ref(false);
 const moreRef = ref<HTMLElement | null>(null);
+const commandCopied = ref(false);
 let autoDismissTimer: number | undefined;
+let copyResetTimer: number | undefined;
 
 const isResolved = computed(() => props.approval.resolved !== undefined);
 const preview = computed<ApprovalPreview | undefined>(() => props.approval.preview);
@@ -116,8 +120,25 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   if (autoDismissTimer) window.clearTimeout(autoDismissTimer);
+  if (copyResetTimer) window.clearTimeout(copyResetTimer);
   document.removeEventListener('click', onDocumentClick);
 });
+
+async function copyCommand() {
+  const command = preview.value?.command;
+  if (!command) return;
+  try {
+    await copyToClipboard(command);
+    commandCopied.value = true;
+    if (copyResetTimer) window.clearTimeout(copyResetTimer);
+    copyResetTimer = window.setTimeout(() => {
+      commandCopied.value = false;
+      copyResetTimer = undefined;
+    }, 2000);
+  } catch {
+    ElMessage.error('复制失败，请手动复制完整命令');
+  }
+}
 
 function respond(decision: 'APPROVE' | 'REJECT', remember = false) {
   if (isResolved.value) return;
@@ -172,8 +193,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
     </div>
 
     <div v-if="!isResolved" class="approval-body">
-      <!-- 命令：单行展示，过长点击展开 -->
+      <!-- 命令：先标明动作，再展示完整命令；复制不会触发展开 -->
       <template v-if="preview?.kind === 'command'">
+        <div class="approval-command-meta">
+          <span class="approval-action">{{ riskLabel }}</span>
+          <button class="link-btn approval-copy-btn" :disabled="!preview.command" @click.stop="copyCommand">
+            {{ commandCopied ? '已复制' : '复制完整命令' }}
+          </button>
+        </div>
         <div class="approval-cmd" :class="{ wrapped: expanded }" @click="expanded = !expanded">
           <span class="cmd-prefix">$</span>{{ preview.command || '（空命令）' }}
         </div>
@@ -330,6 +357,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   cursor: pointer;
 }
 .link-btn:hover { text-decoration: underline; }
+
+.approval-command-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+  font-size: var(--fs-xs);
+}
+.approval-copy-btn:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+  text-decoration: none;
+}
 
 .approval-cmd {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

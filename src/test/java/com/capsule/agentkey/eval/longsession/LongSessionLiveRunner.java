@@ -956,7 +956,7 @@ public class LongSessionLiveRunner {
         boolean runCommandExposed = spec.permission() != null
                 && !"MANUAL".equalsIgnoreCase(spec.permission());
         if (runCommandExposed) {
-            tools.register(new RunCommandTool(projectService, commandService));
+            tools.register(new RunCommandTool(projectService, commandService, null));
         }
         return new WorkspaceWiring(planEvidenceService, commandService, runCommandExposed);
     }

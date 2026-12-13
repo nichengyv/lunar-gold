@@ -1,5 +1,6 @@
 package com.capsule.agentkey.service.codegraph;
 
+import com.capsule.agentkey.service.codegraph.HttpMappingExtractor.HttpMapping;
 import com.capsule.agentkey.service.codegraph.MethodCallGraphAssembler.CallEdge;
 import com.capsule.agentkey.service.codegraph.MethodCallGraphAssembler.MethodCallGraph;
 import com.capsule.agentkey.service.codegraph.MethodCallGraphAssembler.MethodNode;
@@ -45,6 +46,8 @@ import java.util.concurrent.locks.ReentrantLock;
 public class MethodCallGraphService {
 
     private static final String JAVA_SUFFIX = ".java";
+    private static final Set<String> FRONTEND_SUFFIXES = Set.of(
+            ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue");
     private static final long DEFAULT_MAX_FILE_BYTES = 512 * 1024;
     private static final int VERSION_HASH_LENGTH = 12;
     private static final int MAX_DEPTH = 6;
@@ -54,6 +57,7 @@ public class MethodCallGraphService {
     private final CodeIndexService codeIndexService;
     private final Map<String, Map<String, CachedFacts>> caches = new ConcurrentHashMap<>();
     private final Map<String, CachedGraph> graphs = new ConcurrentHashMap<>();
+    private final Map<String, CachedRoutes> routeCaches = new ConcurrentHashMap<>();
     private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
 
     public MethodCallGraphService(CodeIndexService codeIndexService) {
@@ -260,8 +264,11 @@ public class MethodCallGraphService {
 
     /** 端到端链路节点；{@code boundary} 表示已到 Repository/DB 边界，不再向下展开 */
     public record ChainNode(String id, String name, String signature, String owner, String ownerName,
-                            String packageName, String file, int line, int depth, boolean boundary) {
+                            String packageName, String file, int line, int depth, boolean boundary,
+                            String kind) {
     }
+
+    /** M4b：前端调用点匹配结果用于 header 汇总，未匹配数量见 {@link FileChain#unmatchedRoutes()} */
 
     public record ChainStats(int methods, int visited, int boundaryHits, int unresolvedCalls, String version) {
     }
@@ -270,10 +277,10 @@ public class MethodCallGraphService {
                         boolean truncated, ChainStats stats) {
     }
 
-    /** 单文件链路；{@code mode} 为 entry（controller 入口）/ method（类方法）/ none（无方法） */
+    /** 单文件链路；{@code mode} 为 entry（controller 入口）/ method（类方法）/ frontend（前端调用）/ none（无方法） */
     public record FileChain(String file, String type, String typeName, String mode,
                             List<ChainNode> nodes, List<TraceEdge> edges,
-                            boolean truncated, ChainStats stats) {
+                            boolean truncated, ChainStats stats, int unmatchedRoutes) {
     }
 
     private static final int MAX_CHAIN_DEPTH = 12;
@@ -292,7 +299,7 @@ public class MethodCallGraphService {
         int max = Math.max(1, Math.min(MAX_ENTRIES, limit));
         List<EntryPoint> entries = new ArrayList<>();
         for (MethodNode node : graph.nodes()) {
-            if ("<init>".equals(node.name()) || !inPackage(node, "controller")) {
+            if ("<init>".equals(node.name()) || !isController(node)) {
                 continue;
             }
             if (node.modifiers() != null && !node.modifiers().contains("public")) {
@@ -348,7 +355,12 @@ public class MethodCallGraphService {
         ChainStats emptyStats = new ChainStats(graph.nodes().size(), 0, 0,
                 graph.stats().unresolvedCalls(), snapshot.version());
         if (target.isEmpty()) {
-            return new FileChain("", null, null, "none", List.of(), List.of(), false, emptyStats);
+            return new FileChain("", null, null, "none", List.of(), List.of(), false, emptyStats, 0);
+        }
+
+        Path root = Path.of(workspaceRoot).toAbsolutePath().normalize();
+        if (isFrontendFile(target)) {
+            return frontendFileChain(root, snapshot, target, maxDepth, maxNodes);
         }
 
         Map<String, MethodNode> byId = new HashMap<>();
@@ -360,7 +372,7 @@ public class MethodCallGraphService {
             }
         }
         if (fileNodes.isEmpty()) {
-            return new FileChain(target, null, null, "none", List.of(), List.of(), false, emptyStats);
+            return new FileChain(target, null, null, "none", List.of(), List.of(), false, emptyStats, 0);
         }
 
         String type = fileNodes.get(0).owner();
@@ -401,7 +413,7 @@ public class MethodCallGraphService {
 
         if (roots.isEmpty()) {
             return new FileChain(target, type, shortName(type), "none",
-                    List.of(), List.of(), truncated, emptyStats);
+                    List.of(), List.of(), truncated, emptyStats, 0);
         }
         Explored explored = explore(graph, byId, roots,
                 Math.max(1, Math.min(MAX_CHAIN_DEPTH, maxDepth)),
@@ -409,7 +421,207 @@ public class MethodCallGraphService {
         return new FileChain(target, type, shortName(type), mode,
                 List.copyOf(explored.nodes()), List.copyOf(explored.edges()),
                 explored.truncated(), new ChainStats(graph.nodes().size(), explored.nodes().size(),
-                explored.boundaryHits(), graph.stats().unresolvedCalls(), snapshot.version()));
+                explored.boundaryHits(), graph.stats().unresolvedCalls(), snapshot.version()), 0);
+    }
+
+    /**
+     * 前端调用链：从文件里的 http/axios/fetch 字面量调用出发，按「HTTP 方法 + 路径」
+     * 匹配后端 Controller，再把 Controller 的下游调用接上。
+     *
+     * <p>只匹配唯一命中；同一路由有多个处理器时按未匹配处理，避免画错边。</p>
+     */
+    private FileChain frontendFileChain(Path root, Snapshot snapshot, String target,
+                                        int maxDepth, int maxNodes) {
+        MethodCallGraph graph = snapshot.graph();
+        ChainStats emptyStats = new ChainStats(graph.nodes().size(), 0, 0,
+                graph.stats().unresolvedCalls(), snapshot.version());
+        Path file = root.resolve(target).normalize();
+        if (!file.startsWith(root) || !Files.isRegularFile(file)) {
+            return new FileChain(target, null, null, "none", List.of(), List.of(), false, emptyStats, 0);
+        }
+
+        List<FrontendRouteAnalyzer.CallSite> calls;
+        boolean truncated = snapshot.limited();
+        try {
+            if (Files.size(file) > DEFAULT_MAX_FILE_BYTES) {
+                return new FileChain(target, null, null, "frontend", List.of(), List.of(),
+                        true, emptyStats, 0);
+            }
+            calls = FrontendRouteAnalyzer.analyze(Files.readString(file, StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            return new FileChain(target, null, null, "none", List.of(), List.of(), false, emptyStats, 0);
+        }
+        if (calls.isEmpty()) {
+            return new FileChain(target, null, null, "frontend", List.of(), List.of(),
+                    truncated, emptyStats, 0);
+        }
+
+        List<RouteEntry> routes = routes(root, snapshot);
+        Map<String, MethodNode> byId = new HashMap<>();
+        for (MethodNode node : graph.nodes()) {
+            byId.put(node.id(), node);
+        }
+
+        List<ChainNode> frontendNodes = new ArrayList<>();
+        List<TraceEdge> routeEdges = new ArrayList<>();
+        List<MethodNode> handlers = new ArrayList<>();
+        Set<String> handlerIds = new HashSet<>();
+        int unmatched = 0;
+        for (FrontendRouteAnalyzer.CallSite call : calls) {
+            List<RouteEntry> matches = new ArrayList<>();
+            for (RouteEntry route : routes) {
+                if (route.httpMethod().equalsIgnoreCase(call.httpMethod())
+                        && routeMatches(route.path(), call.path())) {
+                    matches.add(route);
+                }
+            }
+            boolean matched = matches.size() == 1;
+            String label = call.functionName() == null || call.functionName().isBlank()
+                    ? call.httpMethod() + " " + call.path()
+                    : call.functionName();
+            String signature = call.httpMethod() + " " + call.path()
+                    + (matched ? "" : " · 未匹配");
+            String id = "fe:" + target + ":" + call.line() + ":" + call.httpMethod() + " " + call.path();
+            frontendNodes.add(new ChainNode(id, label, signature, target, fileName(target), "",
+                    target, call.line(), 0, false, "frontend"));
+            if (!matched) {
+                unmatched++;
+                continue;
+            }
+            MethodNode handler = matches.get(0).handler();
+            if (handlerIds.add(handler.id())) {
+                handlers.add(handler);
+            }
+            routeEdges.add(new TraceEdge(id, handler.id(), "route", call.line(), 1.0, 0));
+        }
+
+        Explored explored = new Explored(List.of(), List.of(), 0, truncated);
+        if (!handlers.isEmpty()) {
+            int remaining = Math.max(1, maxNodes - frontendNodes.size());
+            explored = explore(graph, byId, handlers, Math.max(0, maxDepth - 1), remaining, truncated);
+        }
+
+        List<ChainNode> nodes = new ArrayList<>(frontendNodes);
+        Set<String> visible = new HashSet<>();
+        for (ChainNode node : frontendNodes) {
+            visible.add(node.id());
+        }
+        for (ChainNode node : explored.nodes()) {
+            ChainNode shifted = new ChainNode(node.id(), node.name(), node.signature(), node.owner(),
+                    node.ownerName(), node.packageName(), node.file(), node.line(),
+                    node.depth() + 1, node.boundary(), node.kind());
+            nodes.add(shifted);
+            visible.add(shifted.id());
+        }
+        List<TraceEdge> edges = new ArrayList<>();
+        for (TraceEdge edge : routeEdges) {
+            if (visible.contains(edge.to())) {
+                edges.add(edge);
+            }
+        }
+        for (TraceEdge edge : explored.edges()) {
+            edges.add(edge);
+        }
+        nodes.sort(Comparator.comparingInt(ChainNode::depth)
+                .thenComparing(ChainNode::ownerName)
+                .thenComparing(ChainNode::name)
+                .thenComparing(ChainNode::id));
+        edges.sort(Comparator.comparing(TraceEdge::from)
+                .thenComparing(TraceEdge::to)
+                .thenComparingInt(TraceEdge::line));
+        return new FileChain(target, null, null, "frontend", List.copyOf(nodes), List.copyOf(edges),
+                explored.truncated(), new ChainStats(graph.nodes().size(), nodes.size(),
+                explored.boundaryHits(), graph.stats().unresolvedCalls(), snapshot.version()), unmatched);
+    }
+
+    /** Controller 路由索引；按代码版本缓存，文件变化后重新抽取 */
+    private List<RouteEntry> routes(Path root, Snapshot snapshot) {
+        String key = root.toString();
+        CachedRoutes cached = routeCaches.get(key);
+        if (cached != null && cached.version().equals(snapshot.version())) {
+            return cached.routes();
+        }
+        List<RouteEntry> routes = new ArrayList<>();
+        for (MethodNode node : snapshot.graph().nodes()) {
+            if (!isEntry(node)) {
+                continue;
+            }
+            HttpMapping mapping = HttpMappingExtractor.extract(
+                    root.resolve(node.file()), node.line());
+            if (mapping == null) {
+                continue;
+            }
+            routes.add(new RouteEntry(mapping.method(), normalizeRoute(mapping.path()), node));
+        }
+        routeCaches.put(key, new CachedRoutes(snapshot.version(), List.copyOf(routes)));
+        return List.copyOf(routes);
+    }
+
+    private static boolean isFrontendFile(String path) {
+        String lower = path.toLowerCase(java.util.Locale.ROOT);
+        return FRONTEND_SUFFIXES.stream().anyMatch(lower::endsWith);
+    }
+
+    private static String fileName(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash < 0 ? path : path.substring(slash + 1);
+    }
+
+    /** 路径归一化：去查询串/哈希、折叠斜杠、去尾部斜杠 */
+    private static String normalizeRoute(String path) {
+        String value = path == null ? "/" : path.trim();
+        int query = value.indexOf('?');
+        if (query >= 0) {
+            value = value.substring(0, query);
+        }
+        int hash = value.indexOf('#');
+        if (hash >= 0) {
+            value = value.substring(0, hash);
+        }
+        value = value.replaceAll("/{2,}", "/");
+        if (value.length() > 1 && value.endsWith("/")) {
+            value = value.substring(0, value.length() - 1);
+        }
+        if (!value.startsWith("/")) {
+            value = "/" + value;
+        }
+        return value;
+    }
+
+    /**
+     * 路由匹配：路径段数必须一致；后端 {@code {id}} 占位符可匹配任意非空段。
+     * 只在前端给出字面量的前提下使用，不做跨段模糊匹配。
+     */
+    private static boolean routeMatches(String pattern, String actual) {
+        String expected = normalizeRoute(pattern);
+        String given = normalizeRoute(actual);
+        if (expected.equals(given)) {
+            return true;
+        }
+        String[] expectedParts = expected.split("/", -1);
+        String[] givenParts = given.split("/", -1);
+        if (expectedParts.length != givenParts.length) {
+            return false;
+        }
+        for (int i = 0; i < expectedParts.length; i++) {
+            String part = expectedParts[i];
+            if (part.startsWith("{") && part.endsWith("}")) {
+                if (givenParts[i].isEmpty()) {
+                    return false;
+                }
+                continue;
+            }
+            if (!part.equals(givenParts[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private record RouteEntry(String httpMethod, String path, MethodNode handler) {
+    }
+
+    private record CachedRoutes(String version, List<RouteEntry> routes) {
     }
 
     /** 向下展开的共用 BFS：多个根节点共享 visited，保证路径叠加成一整张网 */
@@ -496,8 +708,21 @@ public class MethodCallGraphService {
     }
 
     private static boolean isEntry(MethodNode node) {
-        return !"<init>".equals(node.name()) && inPackage(node, "controller")
+        return !"<init>".equals(node.name()) && isController(node)
                 && node.modifiers() != null && node.modifiers().contains("public");
+    }
+
+    /**
+     * 判断节点是否属于 Controller 层。
+     * 既检查包名含 "controller" 段，也检查类名以 "Controller" 结尾，
+     * 以兼容按业务域分包（如 owner/vet）而非 controller 子包的项目结构。
+     */
+    private static boolean isController(MethodNode node) {
+        if (inPackage(node, "controller")) {
+            return true;
+        }
+        String simple = shortName(node.owner());
+        return simple != null && simple.endsWith("Controller");
     }
 
     private static String normalizePath(String file) {
@@ -514,7 +739,7 @@ public class MethodCallGraphService {
     private static ChainNode chainNode(MethodNode node, int depth) {
         return new ChainNode(node.id(), node.name(), node.signature(), node.owner(),
                 shortName(node.owner()), node.packageName(), node.file(), node.line(),
-                depth, isBoundary(node));
+                depth, isBoundary(node), "method");
     }
 
     private static boolean inPackage(MethodNode node, String segment) {

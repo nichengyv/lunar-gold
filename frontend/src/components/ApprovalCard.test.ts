@@ -4,15 +4,22 @@ import { createPinia, setActivePinia } from 'pinia';
 import ApprovalCard from './ApprovalCard.vue';
 import { useChatStore } from '../stores/chat';
 import type { PendingApproval } from '../types/api';
+import { copyToClipboard } from '../utils/format';
 
 vi.mock('element-plus', () => ({
   ElMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() }
+}));
+
+vi.mock('../utils/format', () => ({
+  copyToClipboard: vi.fn(async () => undefined)
 }));
 
 vi.mock('../api/agent', () => ({
   respondApproval: vi.fn(async () => undefined),
   stopGeneration: vi.fn(async () => undefined)
 }));
+
+const copyMock = vi.mocked(copyToClipboard);
 
 const baseApproval: PendingApproval = {
   approvalId: 'ap-1',
@@ -40,6 +47,8 @@ function mountCard(approval: PendingApproval = baseApproval, shortcutActive?: bo
 describe('ApprovalCard', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
+    copyMock.mockReset();
+    copyMock.mockResolvedValue(undefined);
   });
 
   it('渲染风险、文件名与操作按钮', () => {
@@ -49,6 +58,24 @@ describe('ApprovalCard', () => {
     expect(wrapper.find('.file-name').text()).toBe('demo.ts');
     expect(wrapper.findAll('.approval-btn').map((b) => b.text())).toEqual(['拒绝D', '允许A']);
     expect(wrapper.find('.approval-more-btn').exists()).toBe(true);
+  });
+
+  it('命令审批展示风险并复制完整命令，不触发展开', async () => {
+    const command = 'npm run build && npm run test';
+    const wrapper = mountCard({
+      ...baseApproval,
+      tool: 'run_command',
+      risk: 'EXECUTE',
+      preview: { kind: 'command', command }
+    } as PendingApproval);
+
+    expect(wrapper.text()).toContain('执行命令');
+    expect(wrapper.find('.approval-cmd').text()).toContain(command);
+    await wrapper.find('.approval-copy-btn').trigger('click');
+
+    expect(copyMock).toHaveBeenCalledWith(command);
+    expect(wrapper.find('.approval-copy-btn').text()).toBe('已复制');
+    expect(wrapper.find('.approval-cmd').classes()).not.toContain('wrapped');
   });
 
   it('点击允许与拒绝提交对应决策', async () => {

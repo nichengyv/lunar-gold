@@ -42,6 +42,7 @@
 | 23 | M3（A1 端到端链路）完成：新增 `/architecture/entries`（controller 入口）与 `/architecture/chain`（向下 BFS，到 Repository/DAO/Mapper 边界即停并标记 DB）；前端新增「链路」视图（入口列表 + 按调用深度分层的路径网） | 接口实测：130 个入口；`AgentChatController.answerUserQuestion` 链路 15 方法/15 边/2 个 DB 边界；浏览器实测链路渲染与切换入口生效 |
 
 | 24 | 大改：删除「领域」「分层」「图」「矩阵」四个板块（前端视图 + 后端 `/graph`、`/brief`、`/domains` 及 `CodeGraphService`/`ArchitectureBrief*`/`DependencyGraph`/`GraphNode`/`GraphEdge`/`DomainClassifier` 全部移除）；「架构」悬浮窗改名为「项目资源管理器」，左侧文件树从主侧栏搬进悬浮窗（主侧栏只留一个打开按钮），点击文件在右侧只读预览（带行号），右键类文件在下方展开该类链路，代码里选中方法名右键「显示链路」看该方法链路 | 用户要求：模块过于臃肿，只保留「看文件 + 看链路」两件事；链路接口合并为 `/architecture/file-chain?file=&method=`，controller 类从该类全部入口展开、普通类从类方法展开，多条路径叠加成一个网 |
+| 25 | M1 正式收口（2026-12-11）：依赖图、语义缩放 UI、架构简报与简报注入 A/B 不再交付；M1 状态改为「由决策 #24 取代」，当前架构能力以项目资源管理器 + 类/方法链路为准 | 决策 #24 已删除对应前后端实现，后续未重新立项；继续按原 M1 验收会与产品方向冲突。本次只同步文档，不恢复已删除板块 |
 
 ## 待定问题
 

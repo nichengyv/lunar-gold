@@ -35,7 +35,8 @@ HTTP 请求
 | `DocumentController` | 知识库文档上传、列表、删除 |
 | `ProjectController` | 项目、工作区路径、项目指令 |
 | `WorkspaceController` | 工作区文件树与文件读写（基路径 `/api/projects/{id}/workspace`） |
-| `ArchitectureController` | 依赖图与架构简报（只读，`/api/projects/{id}/architecture`） |
+| `ArchitectureController` | 方法级调用图与文件链路（只读，`/api/projects/{id}/architecture`；不含已删除的依赖图/架构简报） |
+| `ProjectBriefController` | 资源管理器里的定向简报与追问（`/api/projects/{id}/brief`）；简报写入 `<workspace>/.lunargold/briefs/*.md`，卡片短上下文只存内存，不写会话表 |
 | `WorkspacePickerController` | 系统文件夹选择窗口（`/api/workspace/pick-folder`） |
 | `FileReviewController` | 待处理文件变更与按项目撤回（`/api/file-changes`，按 projectId） |
 | `ChangeSetController` | 任务级变更集与按 Run 撤回（`/api/file-changes`，按 sessionId/runId） |

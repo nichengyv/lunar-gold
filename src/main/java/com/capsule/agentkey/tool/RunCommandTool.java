@@ -1,9 +1,12 @@
 package com.capsule.agentkey.tool;
 
 import com.capsule.agentkey.config.Capability;
+import com.capsule.agentkey.entity.PendingFileChange;
 import com.capsule.agentkey.entity.Project;
+import com.capsule.agentkey.repository.PendingFileChangeRepository;
 import com.capsule.agentkey.service.CommandService;
 import com.capsule.agentkey.service.ProjectService;
+import com.capsule.agentkey.util.SimpleDiff;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -22,6 +25,10 @@ public class RunCommandTool implements BaseTool {
 
     private final ProjectService projectService;
     private final CommandService commandService;
+    private final PendingFileChangeRepository changeRepo;
+
+    private static final String SIDE_EFFECT_NOTICE =
+            "仅工作区内可识别的文本文件变更可撤回；此命令的网络、数据库、外部服务及工作区外副作用不可撤回。";
 
     /** 执行模式决定给模型的说明：shell 允许管道/串联/内联脚本，restricted 不允许 */
     @org.springframework.beans.factory.annotation.Value("${workspace.command.mode:restricted}")
@@ -40,11 +47,14 @@ public class RunCommandTool implements BaseTool {
     private static final int MAX_SNAPSHOT_FILES = 4000;
     private static final int MAX_SNAPSHOT_DEPTH = 6;
     private static final int MAX_REPORTED_CHANGES = 60;
-    private static final long MAX_STAMP_BYTES = 2L * 1024 * 1024;
+    private static final long MAX_REVERT_BYTES = 512L * 1024;
+    private static final long MAX_SNAPSHOT_CONTENT_BYTES = 16L * 1024 * 1024;
 
-    public RunCommandTool(ProjectService projectService, CommandService commandService) {
+    public RunCommandTool(ProjectService projectService, CommandService commandService,
+                          PendingFileChangeRepository changeRepo) {
         this.projectService = projectService;
         this.commandService = commandService;
+        this.changeRepo = changeRepo;
     }
 
     @Override
@@ -159,9 +169,6 @@ public class RunCommandTool implements BaseTool {
             if (p.getWorkspacePath() == null) return ToolResult.fail("项目未绑定工作区，请先在项目设置中选择文件夹");
 
             String command = arguments.path("command").asText("");
-            // 注意 1：显式传 null 时 isMissingNode() 是 false，旧写法会把 cwd 取成字符串 "null"
-            // 导致报「执行目录不存在：null」，所以这里用 asText(默认值) 统一处理缺失/空值
-            // 注意 2：timeout 用 asInt(默认值)，文本或 null 都退回默认超时
             String cwd = arguments.path("cwd").asText(null);
             if (cwd != null && (cwd.isBlank() || ".".equals(cwd) || "null".equalsIgnoreCase(cwd))) {
                 cwd = null;
@@ -169,51 +176,70 @@ public class RunCommandTool implements BaseTool {
             int timeout = arguments.path("timeout").asInt(0);
 
             long start = System.currentTimeMillis();
-            //命令可能修改文件（格式化、代码生成、安装依赖等）：执行前后各做一次轻量快照，
-            //对比出新增/修改的文件推给前端；只记录路径与动作，不存内容，避免大文件 diff 开销
             Map<String, FileStamp> before = snapshot(p.getWorkspacePath());
-            CommandService.CommandResult r = commandService.run(
-                    p.getWorkspacePath(), command, cwd, timeout <= 0 ? null : timeout, ctx.cancelled());
-            recordCommandChanges(p.getWorkspacePath(), before);
+            CommandService.CommandResult r;
+            try {
+                r = commandService.run(
+                        p.getWorkspacePath(), command, cwd, timeout <= 0 ? null : timeout, ctx.cancelled());
+            } catch (Exception e) {
+                String notice = recordCommandChanges(p.getWorkspacePath(), before);
+                return withNotice(ToolResult.fail(e.getMessage()), notice);
+            }
+            String notice = recordCommandChanges(p.getWorkspacePath(), before);
 
             String body = format(command, r);
+            ToolResult result;
             if (r.cancelled()) {
-                return ToolResult.fail("命令已被用户停止执行\n" + body);
+                result = ToolResult.fail("命令已被用户停止执行\n" + body);
+            } else if (r.timedOut()) {
+                result = ToolResult.fail("命令超时被终止，请缩小执行范围或调大 timeout\n" + body);
+            } else if (r.exitCode() != 0) {
+                result = ToolResult.fail("命令执行失败（退出码 " + r.exitCode() + "）\n" + body);
+            } else {
+                result = ToolResult.ok(body, System.currentTimeMillis() - start);
             }
-            if (r.timedOut()) {
-                return ToolResult.fail("命令超时被终止，请缩小执行范围或调大 timeout\n" + body);
-            }
-            if (r.exitCode() != 0) {
-                return ToolResult.fail("命令执行失败（退出码 " + r.exitCode() + "）\n" + body);
-            }
-            return ToolResult.ok(body, System.currentTimeMillis() - start);
+            return withNotice(result, notice);
         } catch (Exception e) {
             return ToolResult.fail(e.getMessage());
         }
     }
 
-    /** 轻量文件指纹：只看修改时间和大小，足够发现「命令改了哪些文件」，不读内容 */
-    private record FileStamp(long mtime, long size) {
+    /** null content 表示文件可读元数据、但不是可安全保存的 UTF-8 文本或超出内容预算。 */
+    private record FileStamp(long mtime, long size, String content) {
+    }
+
+    private record DetectedChange(String path, String action, FileStamp before, FileStamp after) {
     }
 
     private Map<String, FileStamp> snapshot(String workspaceRoot) {
         Path root = Paths.get(workspaceRoot);
         Map<String, FileStamp> map = new HashMap<>();
+        long[] contentBytes = {0};
         try (Stream<Path> walk = Files.walk(root, MAX_SNAPSHOT_DEPTH)) {
             Iterator<Path> it = walk.iterator();
             while (it.hasNext() && map.size() < MAX_SNAPSHOT_FILES) {
                 Path p = it.next();
                 try {
-                    if (Files.isDirectory(p) || Files.size(p) > MAX_STAMP_BYTES) {
+                    if (Files.isSymbolicLink(p)
+                            || !Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                            || isInSkippedDir(root, p)) {
                         continue;
                     }
-                    if (isInSkippedDir(root, p)) {
-                        continue;
+                    long size = Files.size(p);
+                    String content = null;
+                    if (size <= MAX_REVERT_BYTES
+                            && contentBytes[0] + size <= MAX_SNAPSHOT_CONTENT_BYTES) {
+                        try {
+                            content = Files.readString(p, java.nio.charset.StandardCharsets.UTF_8);
+                            contentBytes[0] += size;
+                        } catch (IOException e) {
+                            // 二进制或编码不可识别：仍保留元数据用于检测，但不承诺撤回
+                        }
                     }
                     map.put(relative(root, p),
-                            new FileStamp(Files.getLastModifiedTime(p).toMillis(), Files.size(p)));
+                            new FileStamp(Files.getLastModifiedTime(p).toMillis(), size, content));
                 } catch (IOException e) {
-                    //单个文件读不到属性就跳过，不影响命令本身的结果
+                    // 单个文件读不到属性就跳过，不影响命令本身的结果
                 }
             }
         } catch (IOException e) {
@@ -222,28 +248,99 @@ public class RunCommandTool implements BaseTool {
         return map;
     }
 
-    private void recordCommandChanges(String workspaceRoot, Map<String, FileStamp> before) {
+    /** 收集并持久化命令已经造成的副作用；返回面向用户的撤回边界提示。 */
+    private String recordCommandChanges(String workspaceRoot, Map<String, FileStamp> before) {
         Map<String, FileStamp> after = snapshot(workspaceRoot);
-        List<FileChange> changes = new ArrayList<>();
+        List<DetectedChange> detected = new ArrayList<>();
         for (Map.Entry<String, FileStamp> e : after.entrySet()) {
             FileStamp old = before.get(e.getKey());
             if (old == null) {
-                changes.add(new FileChange(e.getKey(), "create", "run_command", 0, 0, ""));
-            } else if (old.mtime() != e.getValue().mtime() || old.size() != e.getValue().size()) {
-                changes.add(new FileChange(e.getKey(), "modify", "run_command", 0, 0, ""));
+                detected.add(new DetectedChange(e.getKey(), "create", null, e.getValue()));
+            } else if (changed(old, e.getValue())) {
+                detected.add(new DetectedChange(e.getKey(), "modify", old, e.getValue()));
             }
         }
-        if (changes.isEmpty()) {
-            return;
+        for (Map.Entry<String, FileStamp> e : before.entrySet()) {
+            if (!after.containsKey(e.getKey())) {
+                detected.add(new DetectedChange(e.getKey(), "delete", e.getValue(), null));
+            }
         }
-        changes.sort(Comparator.comparing(FileChange::path));
-        int n = Math.min(changes.size(), MAX_REPORTED_CHANGES);
-        for (int i = 0; i < n; i++) {
-            WorkspaceContext.recordFileChange(changes.get(i));
+
+        StringBuilder notice = new StringBuilder(SIDE_EFFECT_NOTICE);
+        if (detected.isEmpty()) {
+            return notice.toString();
         }
-        if (changes.size() > n) {
-            log.info("命令改动文件过多，仅上报前 {} 个（共 {} 个）", n, changes.size());
+        detected.sort(Comparator.comparing(DetectedChange::path)
+                .thenComparing(DetectedChange::action));
+        int tracked = Math.min(detected.size(), MAX_REPORTED_CHANGES);
+        List<PendingFileChange> audits = new ArrayList<>();
+        WorkspaceContext ctx = WorkspaceContext.get();
+        boolean hasUnrevertible = false;
+        for (int i = 0; i < tracked; i++) {
+            DetectedChange change = detected.get(i);
+            boolean revertible = (change.before() == null || change.before().content() != null)
+                    && (change.after() == null || change.after().content() != null);
+            SimpleDiff.Result diff = revertible
+                    ? SimpleDiff.compute(content(change.before()), content(change.after()), 400)
+                    : SimpleDiff.Result.empty();
+            WorkspaceContext.recordFileChange(new FileChange(
+                    change.path(), change.action(), "run_command",
+                    diff.additions(), diff.deletions(), diff.text()));
+            if (revertible && ctx != null && changeRepo != null) {
+                audits.add(pendingChange(change, diff, ctx));
+            } else if (!revertible) {
+                hasUnrevertible = true;
+            }
         }
+        if (hasUnrevertible) {
+            notice.append(" 部分文件内容无法安全快照，对应变更不可撤回。");
+        }
+        if (detected.size() > tracked) {
+            notice.append(" 文件变更过多，仅前 ").append(tracked).append(" 个纳入撤回范围。");
+        }
+        if (!audits.isEmpty()) {
+            try {
+                changeRepo.saveAll(audits);
+            } catch (Exception e) {
+                log.warn("命令文件变更落库失败，相关变更不可撤回: {}", e.getMessage());
+                notice.append(" 变更记录保存失败，本次命令的文件变更不可保证撤回。");
+            }
+        }
+        return notice.toString();
+    }
+
+    private PendingFileChange pendingChange(DetectedChange change, SimpleDiff.Result diff,
+                                            WorkspaceContext ctx) {
+        PendingFileChange pfc = new PendingFileChange();
+        pfc.setProjectId(ctx.projectId());
+        pfc.setSessionId(ctx.sessionId());
+        pfc.setTurnId(ctx.turnId());
+        pfc.setUserId(ctx.userId());
+        pfc.setFilePath(change.path());
+        pfc.setAction(change.action());
+        pfc.setSource("run_command");
+        pfc.setOldContent(change.before() == null ? null : change.before().content());
+        pfc.setNewContent(change.after() == null ? "" : change.after().content());
+        pfc.setDiffText(diff.text());
+        pfc.setAdditions(diff.additions());
+        pfc.setDeletions(diff.deletions());
+        return pfc;
+    }
+
+    private boolean changed(FileStamp before, FileStamp after) {
+        if (before.content() != null && after.content() != null) {
+            return !before.content().equals(after.content());
+        }
+        return before.mtime() != after.mtime() || before.size() != after.size();
+    }
+
+    private String content(FileStamp stamp) {
+        return stamp == null || stamp.content() == null ? "" : stamp.content();
+    }
+
+    private ToolResult withNotice(ToolResult result, String notice) {
+        result.setSideEffectNotice(notice);
+        return result;
     }
 
     private boolean isInSkippedDir(Path root, Path file) {

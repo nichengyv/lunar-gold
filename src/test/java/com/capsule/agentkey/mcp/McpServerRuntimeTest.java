@@ -13,6 +13,8 @@ import org.mockito.ArgumentCaptor;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -34,6 +36,8 @@ class McpServerRuntimeTest {
     private McpHealthMonitor healthMonitor;
     private ToolRegistry toolRegistry;
     private AesUtil aesUtil;
+    private McpServerRepository repository;
+    private CapabilityService capabilityService;
     private McpServerRuntime runtime;
     private McpSyncClient client;
 
@@ -44,10 +48,36 @@ class McpServerRuntimeTest {
         healthMonitor = mock(McpHealthMonitor.class);
         toolRegistry = mock(ToolRegistry.class);
         aesUtil = mock(AesUtil.class);
+        repository = mock(McpServerRepository.class);
+        capabilityService = mock(CapabilityService.class);
         client = mock(McpSyncClient.class);
         runtime = new McpServerRuntime(clientFactory, bridge, healthMonitor, toolRegistry,
-                mock(McpServerRepository.class), mock(CapabilityService.class), aesUtil,
-                new ObjectMapper());
+                repository, capabilityService, aesUtil, new ObjectMapper());
+    }
+
+    @Test
+    void 启动连接不阻塞就绪事件() throws Exception {
+        when(capabilityService.has(any())).thenReturn(true);
+        when(repository.findByEnabledTrueOrderByIdAsc()).thenReturn(List.of(server(20L, "slow", true)));
+        CountDownLatch release = new CountDownLatch(1);
+        when(clientFactory.create(eq("npx"), anyList(), anyMap())).thenAnswer(invocation -> {
+            release.await(5, TimeUnit.SECONDS);
+            return client;
+        });
+        when(bridge.registerManagedServer(client, "slow"))
+                .thenReturn(new McpToolBridge.Registration(List.of("mcp_slow_read"), 0));
+
+        long began = System.nanoTime();
+        runtime.connectConfiguredServers();
+        long costMs = (System.nanoTime() - began) / 1_000_000;
+
+        assertTrue(costMs < 500, "外部进程拉起必须放到后台，不能拖住 ApplicationReadyEvent：" + costMs + "ms");
+        release.countDown();
+        long deadline = System.currentTimeMillis() + 3000;
+        while (System.currentTimeMillis() < deadline && !runtime.status(20L).connected()) {
+            Thread.sleep(20);
+        }
+        assertTrue(runtime.status(20L).connected(), "后台线程应最终完成连接");
     }
 
     @Test

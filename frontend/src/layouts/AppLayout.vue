@@ -328,6 +328,7 @@
       :workspace-path="project.currentProject?.workspacePath"
       @close="explorerOpen = false"
       @open-in-editor="onOpenFileInEditor"
+      @file-updated="onExplorerFileUpdated"
       @open-settings="openWorkspaceSettings"
     />
   </div>
@@ -505,6 +506,11 @@ async function toggleTaskDock() {
 function onOpenFileInEditor(path: string) {
   chat.openFile(path);
   if (route.name !== 'chat') router.push({ name: 'chat' });
+}
+
+/** 简报追问会追加进已打开的 md，通知工作台重新读取 */
+function onExplorerFileUpdated(path: string) {
+  chat.reloadFile(path);
 }
 
 //工作区设置弹窗状态

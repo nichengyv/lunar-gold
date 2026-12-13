@@ -1,6 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 
+describe('theme store 窗口按钮配色', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setActivePinia(createPinia());
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('切换主题时把 --surface / --text 同步给桌面壳', async () => {
+    const calls: Array<{ color: string; symbolColor: string }> = [];
+    vi.stubGlobal('lunarWin', { setTitleBarOverlay: (options: { color: string; symbolColor: string }) => calls.push(options) });
+    vi.stubGlobal('getComputedStyle', () => ({
+      getPropertyValue: (name: string) => (name === '--surface' ? '#ffffff' : '#202124')
+    }));
+
+    const { useThemeStore } = await import('./theme');
+    useThemeStore().set(false);
+
+    expect(calls).toEqual([{ color: '#ffffff', symbolColor: '#202124' }]);
+  });
+
+  it('浏览器环境（无 lunarWin）不报错', async () => {
+    const { useThemeStore } = await import('./theme');
+    expect(() => useThemeStore().set(true)).not.toThrow();
+  });
+});
+
 describe('theme store 减少动效', () => {
   beforeEach(() => {
     localStorage.clear();

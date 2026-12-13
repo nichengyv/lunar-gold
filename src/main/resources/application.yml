@@ -335,10 +335,13 @@ workspace:
   max-write-bytes: ${WORKSPACE_MAX_WRITE_BYTES:524288}
   # 搜索结果最大返回条数，避免 grep 整库把上下文撑爆。
   max-search-results: ${WORKSPACE_MAX_SEARCH_RESULTS:50}
-  # Agent 单次遍历目录的最大深度（防扫全盘）。默认 8：Java/Maven 常见的
-  # src/main/java/com/<org>/<module>/<pkg>/X.java 已是 7 层，3 层会让 search_files
-  # 对深层源码静默漏检（L2 评测实测：搜明确存在的内容也返回「没有找到」）。
-  max-list-depth: ${WORKSPACE_MAX_LIST_DEPTH:8}
+  # Agent 单次检索最多扫描的文本文件数。到达上限会提前停止，并在结果里标注「结果可能不完整」，
+  # 避免大仓库无限遍历；0 表示不限制（不建议）。
+  max-scan-files: ${WORKSPACE_MAX_SCAN_FILES:20000}
+  # 目录遍历深度安全上限，0 表示不限制。默认 64：常见 Java/前端项目 10~17 层，
+  # 旧的 8 层会让深层源码静默漏检（L2 实测搜明确存在的内容也返回「没有找到」）。
+  # 真正的遍历边界是 max-scan-files，深度只作为防扫全盘的最后保险。
+  max-list-depth: ${WORKSPACE_MAX_LIST_DEPTH:64}
   # 终端命令执行（run_command）的沙箱参数
   command:
     # 总开关：部署到不受信任环境时置 false，Agent 只能读写文件、不能执行命令
@@ -366,22 +369,10 @@ workspace:
     # 额外参与程序查找的目录，多个用分号分隔，如 "D:/tools/bin;D:/other/bin"
     extra-path: ${WORKSPACE_COMMAND_EXTRA_PATH:}
     # P4-01：OS 级沙箱（仅 Windows 生效）。命令进程挂进 Job Object，
-    # 超时/取消/结束关闭句柄时由内核回收整棵进程树（含脱离父进程的后台 daemon）
+    # 超时/取消/结束关闭句柄时由内核回收整棵进程树（含脱离父进程的后台 daemon）。
+    # 金月不做文件写入隔离（不要求工作区归属、不需要 takeown）：写入边界由审批与允许列表决定。
     sandbox:
       enabled: ${WORKSPACE_COMMAND_SANDBOX_ENABLED:true}
-      # 沙箱档位：read-only / workspace-write / full（docs/SANDBOX_PLAN.md §2）。
-      # 文件隔离已接入（Windows 默认低完整性：工具链不用授权、装哪儿都能用）。
-      # 服务端默认 full；桌面端在 application-desktop.yml 覆盖为 workspace-write（P2-8）。
-      mode: ${WORKSPACE_COMMAND_SANDBOX_MODE:full}
-      # 隔离生效时是否允许联网；项目级可在工作区 .lunargold/sandbox.json 用 {"network": true} 覆盖
-      # full 档无意义；低完整性启动器不按此开关断网
-      network: ${WORKSPACE_COMMAND_SANDBOX_NETWORK:false}
-      # Windows 启动器：auto / lowil（默认，低完整性，工具链零授权）、
-      # appcontainer（严格模式：默认断网、按包 SID 逐目录授权，不再自动授权工具链目录）、
-      # job-object（不做隔离，只回收进程树）
-      windows-launcher: ${WORKSPACE_COMMAND_SANDBOX_WINDOWS_LAUNCHER:auto}
-      # 沙箱隔离生效时是否放宽允许列表（内置/用户拒绝列表仍然生效）
-      relax-allowlist: ${WORKSPACE_COMMAND_SANDBOX_RELAX_ALLOWLIST:true}
       # 单进程提交内存上限（MB），0 = 不限
       memory-limit-mb: ${WORKSPACE_COMMAND_SANDBOX_MEMORY_MB:4096}
       # Job 内并发进程数上限，0 = 不限；npm/mvn 会派生子进程，别设太小

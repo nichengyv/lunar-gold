@@ -279,7 +279,7 @@ MCP 默认关闭：`MCP_ENABLED=false` 时不创建 MCP client、不注册工具
 | 7 | 文件审查 | 审批通过后看输入框上方 | "1 个文件改动待审查" → 点展开看 inline diff |
 | 8 | 监控面板 | 右侧 dock 点「监控」tab | 有 overview 卡片 + 工具排行表（刚跑过工具调用）|
 | 9 | 追踪面板 | 右侧 dock 点「追踪」tab | Overview 轮次 ≥ 1、工具调用 ≥ 1 |
-| 10 | 命令规则 | 设置页「命令执行」保存 `npm *`，再让 Agent 跑 `npm test` | shell：进入审批并执行；命令未命中允许列表时**审批前**就返回提示；`git push --force` 在审批前被拒 |
+| 10 | 命令审批 | 让 Agent 跑 `npm test` | shell：进入审批并执行；`git push --force` 在审批前被拒 |
 
 ---
 
@@ -291,7 +291,7 @@ MCP 默认关闭：`MCP_ENABLED=false` 时不创建 MCP client、不注册工具
 |---|---|
 | 执行模式 | `workspace.command.mode`：`shell` 把整条命令交给平台 shell（desktop 默认）；`restricted` 走 token 化 + 程序白名单（Web/多租户/测试）。设置页不暴露该开关 |
 | Windows shell | `workspace.command.shell-type=cmd`（默认）或 `powershell`；POSIX 固定 `/bin/sh -c` |
-| 允许列表 | 用户级 `user_setting.command_allow`，设置页「命令执行」维护；留空使用内置默认（`ShellCommandPolicy.defaultAllow()`） |
+| 允许列表 | 用户级 `user_setting.command_allow`，由 `GET/PUT /api/settings/command` 维护（设置页不展示）；留空使用内置默认（`ShellCommandPolicy.defaultAllow()`） |
 | 拒绝列表 | 用户级 `command_deny` 追加在内置拒绝项之后；内置项（`rm -rf /`、`git push --force`、`| sh` 等）不可删除 |
 | 审批 | `MANUAL`/`AUTO` 逐条审批，shell 模式在审批卡标注「Shell 模式」；`FULL` 自动执行，切换时二次确认「金月将拥有完全权限」 |
 | 预检 | 模式、元字符（restricted）、允许/拒绝列表中的确定性错误在创建审批**之前**返回模型，不会出现「批准后才报错」 |

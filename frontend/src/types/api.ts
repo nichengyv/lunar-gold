@@ -164,6 +164,8 @@ export interface ToolInvocation {
   result?: string;
   error?: string;
   costMs?: number;
+  /** 命令等工具产生的外部副作用撤回边界 */
+  sideEffectNotice?: string;
   /** P5-09：前端记录的开始时间，仅用于运行中实时展示已耗时 */
   startedAt?: number;
   /** 关联的计划步骤 id；没有计划或旧后端时缺省 */

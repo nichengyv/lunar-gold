@@ -67,6 +67,7 @@ import { sql } from '@codemirror/lang-sql';
 import { yaml } from '@codemirror/lang-yaml';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { useProjectStore } from '../stores/project';
+import { useChatStore } from '../stores/chat';
 import { useThemeStore } from '../stores/theme';
 import * as workspaceApi from '../api/workspace';
 import type { FileChange } from '../types/api';
@@ -85,6 +86,7 @@ const emit = defineEmits<{
 }>();
 
 const project = useProjectStore();
+const chat = useChatStore();
 const theme = useThemeStore();
 
 const content = ref('');
@@ -123,6 +125,19 @@ watch(
 
 // 变更列表点同一文件的另一个改动行 / 重复点同一行时，重新定位
 watch(() => [props.focusLine, props.focusTick] as const, () => void relocate());
+
+// 文件被外部更新（简报追问追加内容）时重新读取；有未保存改动则提示，不强行覆盖
+watch(
+  () => chat.fileReloadTick,
+  () => {
+    if (props.path !== chat.activeFilePath) return;
+    if (dirty.value) {
+      ElMessage.warning('文件已被更新，但当前有未保存改动；保存或重新加载后可见');
+      return;
+    }
+    void load();
+  }
+);
 
 // 有 diff 变化时重绘行装饰
 watch(
@@ -386,7 +401,7 @@ async function relocate() {
 .fe-pane :deep(.cm-editor),
 .fe-pane :deep(.cm-scroller),
 .fe-pane :deep(.cm-gutters) {
-  background-color: var(--bg) !important;
+  background-color: var(--workbench-bg, var(--bg)) !important;
 }
 .fe-header {
   display: flex;

@@ -33,6 +33,7 @@ vi.mock('../api/agent', () => ({
   deleteSession: vi.fn(async () => undefined),
   renameSession: vi.fn(async () => undefined),
   updateSessionPermission: vi.fn(async () => undefined),
+  updateSessionModel: vi.fn(async () => undefined),
   uploadChatAttachment: vi.fn()
 }));
 
@@ -180,6 +181,20 @@ describe('chat store', () => {
 
     await store.switchSession(22);
     expect(store.provider).toBe('');
+  });
+
+  it('会话头切模型立即落库，切走再切回不会被会话里的旧模型覆盖', () => {
+    localStorage.clear();
+    const store = useChatStore();
+    store.sessionsByProject = { 1: [{ id: 31, model: 'deepseek-chat' }] };
+    store.currentSessionId = 31;
+
+    store.setModel('deepseek-v4.1-flash-1017', 'DEEPSEEK');
+
+    expect(store.model).toBe('deepseek-v4.1-flash-1017');
+    expect(store.provider).toBe('DEEPSEEK');
+    expect(vi.mocked(agentApi.updateSessionModel))
+      .toHaveBeenCalledWith(31, 'deepseek-v4.1-flash-1017', 'DEEPSEEK');
   });
 
   it('RE-03：推理强度只认四档，历史脏值按自动', () => {

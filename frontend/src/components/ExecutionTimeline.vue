@@ -5,6 +5,7 @@
       <span v-if="isActive" class="steps-spinner"></span>
       <Icon v-else name="sparkles" :size="13" />
       <span class="progress-text" :title="summaryText">{{ summaryText }}</span>
+      <span v-if="actionSummary" class="progress-actions" :title="actionSummary">{{ actionSummary }}</span>
       <span class="steps-chevron">{{ open ? '收起' : '查看执行过程' }}</span>
     </button>
 
@@ -58,7 +59,7 @@
                 >
                   <Icon :name="stepIcon(item.tool.name)" :size="14" class="step-icon" />
                   <span class="step-label" :title="stepLabel(item.tool)">{{ stepLabel(item.tool) }}</span>
-                  <span class="step-state" :class="item.tool.status">{{ stepState(item.tool) }}</span>
+                  <span v-if="item.tool.status !== 'success'" class="step-state" :class="item.tool.status">{{ stepState(item.tool) }}</span>
                   <Icon
                     v-if="hasToolDetail(item.tool)"
                     :name="toolOpen[item.key] ? 'chevron-down' : 'chevron-right'"
@@ -74,6 +75,10 @@
                     <span class="step-detail-label">结果</span>
                     <span class="step-detail-text">{{ stepOutput(item.tool) }}</span>
                   </div>
+                </div>
+                <div v-if="item.tool.sideEffectNotice" class="step-side-effect">
+                  <Icon name="alert" :size="12" />
+                  <span>{{ item.tool.sideEffectNotice }}</span>
                 </div>
                 <div v-if="item.tool.status === 'error'" class="step-error">
                   {{ truncate(stepError(item.tool), 200) }}
@@ -182,6 +187,7 @@ import {
   subtaskRoleLabel,
   subtaskStatusLabel,
   subtaskTone,
+  toolActionSummary,
   verifySummary
 } from '../utils/executionTimeline';
 import Icon from './Icon.vue';
@@ -262,6 +268,9 @@ const durationText = computed(() => {
 const summaryText = computed(() =>
   durationText.value ? `${statusText.value} · ${durationText.value}` : statusText.value
 );
+
+/** 文件/命令/联网操作的聚合摘要，不展开也能看到这一步做了什么 */
+const actionSummary = computed(() => toolActionSummary(props.msg.tools));
 
 /** 运行中只露推理末尾，避免外层摘要被长思考撑高 */
 const reasoningTail = computed(() => {
@@ -385,6 +394,7 @@ function stepIcon(name: string): string {
     read_file: 'book',
     write_file: 'save',
     edit_file: 'pencil',
+    edit_files: 'pencil',
     delete_file: 'trash',
     search_files: 'search',
     run_command: 'terminal'
@@ -412,13 +422,13 @@ function stepLabel(tool: ToolInvocation): string {
   switch (tool.name) {
     case 'web_search': {
       const q = pick('query');
-      return q ? `搜索网络「${q}」` : '搜索网络';
+      return q ? `搜索网络 ${q}` : '搜索网络';
     }
     case 'fetch_webpage':
       return '打开网页查看内容';
     case 'get_current_weather': {
       const city = pick('city');
-      return city ? `查询「${city}」的天气` : '查询天气';
+      return city ? `查询 ${city} 的天气` : '查询天气';
     }
     case 'get_current_time':
       return '查看当前时间';
@@ -426,23 +436,36 @@ function stepLabel(tool: ToolInvocation): string {
       return '进行计算';
     case 'list_dir': {
       const p = pick('path');
-      return running ? '正在查看目录结构…' : p ? `查看目录「${p}」` : '查看目录结构';
+      return running ? '正在查看目录结构…' : p ? `查看目录 ${p}` : '查看目录结构';
     }
     case 'read_file': {
       const p = pick('path');
-      return running ? `正在读取「${p || '文件'}」…` : p ? `读取「${p}」` : '读取文件';
+      return running ? `正在读取 ${p || '文件'}…` : p ? `读取 ${p}` : '读取文件';
     }
     case 'write_file': {
       const p = pick('path');
-      return running ? `正在写入「${p || '文件'}」…` : p ? `写入「${p}」` : '写入文件';
+      return running ? `正在写入 ${p || '文件'}…` : p ? `写入 ${p}` : '写入文件';
     }
     case 'edit_file': {
       const p = pick('path');
-      return running ? `正在修改「${p || '文件'}」…` : p ? `修改「${p}」` : '修改文件';
+      return running ? `正在修改 ${p || '文件'}…` : p ? `修改 ${p}` : '修改文件';
+    }
+    case 'edit_files': {
+      const list = Array.isArray(args.edits) ? args.edits : [];
+      const files = new Set(list
+        .map((item) => (item && typeof item === 'object' ? (item as Record<string, unknown>).path : ''))
+        .filter((p): p is string => typeof p === 'string' && p.length > 0));
+      const n = files.size || list.length;
+      if (running) return n ? `正在批量修改 ${n} 个文件…` : '正在批量修改文件…';
+      return n ? `批量修改 ${n} 个文件` : '批量修改文件';
     }
     case 'search_files': {
       const q = pick('pattern');
-      return running ? `正在搜索「${q}」…` : q ? `搜索代码「${q}」` : '搜索代码';
+      return running ? `正在搜索 ${q}…` : q ? `搜索代码 ${q}` : '搜索代码';
+    }
+    case 'find_files': {
+      const q = pick('pattern');
+      return running ? `正在查找文件 ${q}…` : q ? `查找文件 ${q}` : '查找文件';
     }
     case 'run_command': {
       const cmd = pick('command');
@@ -508,9 +531,26 @@ function stepParams(tool: ToolInvocation): string {
         parts.push(`替换 ${args.oldText.length} → ${args.newText.length} 字`);
       }
       break;
+    case 'edit_files': {
+      const list = Array.isArray(args.edits) ? args.edits : [];
+      const paths = list
+        .map((item) => (item && typeof item === 'object' && typeof (item as Record<string, unknown>).path === 'string'
+          ? (item as Record<string, unknown>).path as string
+          : ''))
+        .filter(Boolean);
+      if (paths.length) {
+        const head = paths.slice(0, 3).join('、');
+        parts.push(`文件 ${truncate(head, 80)}${paths.length > 3 ? ` 等 ${paths.length} 个` : ''}`);
+      }
+      break;
+    }
     case 'search_files':
       add('搜索', 'pattern');
       add('范围', 'glob');
+      break;
+    case 'find_files':
+      add('模式', 'pattern');
+      add('范围', 'path');
       break;
     case 'run_command':
       add('命令', 'command', 200);
@@ -562,6 +602,21 @@ function subtaskCost(task: SubtaskUpdate): string {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 文件/命令操作的聚合摘要：和状态、耗时同一行，窄窗下可换行 */
+.progress-actions {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.progress-actions::before {
+  content: '·';
+  margin: 0 6px;
 }
 
 .exec-body {
@@ -900,6 +955,21 @@ function subtaskCost(task: SubtaskUpdate): string {
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+.step-side-effect {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 2px 0 4px 28px;
+  color: var(--warning);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.step-side-effect svg {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 /* G6-04：窄窗优先保证文件路径可读——单个 21px 级的裁切会让路径尾巴消失 */

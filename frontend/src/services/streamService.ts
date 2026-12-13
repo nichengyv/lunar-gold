@@ -32,7 +32,7 @@ export interface StreamHooks {
   /** 模型真实推理内容增量（reasoning_content）；部分模型不返回 */
   onReasoning?: (delta: string) => void;
   onToolCall?: (tool: string, args: string, stepId?: string) => void;
-  onToolResult?: (tool: string, data: { success: boolean; content?: string; error?: string; costMs?: number }) => void;
+  onToolResult?: (tool: string, data: { success: boolean; content?: string; error?: string; costMs?: number; sideEffectNotice?: string }) => void;
   /** Agent 提交或更新任务计划（update_plan 工具） */
   onPlan?: (plan: PlanSnapshot) => void;
   /** 危险工具执行前请求审批（write_file / edit_file / run_command） */

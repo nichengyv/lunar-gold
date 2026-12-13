@@ -575,11 +575,13 @@ body {
     to { opacity: 1; transform: translateY(0); }
 }
 
-/* 用户发言保留气泡：靠右、主色底；回答则不套气泡，两者层次分明 */
+/* 用户发言与回答共用一个居中的会话文本区域：
+   拖动宽度时左右边界同比例移动，提问气泡右边界始终贴住回答右边界 */
 .message.user {
+    position: relative;
     align-self: flex-end;
-    max-width: 76%;
-    margin-right: 6%;
+    max-width: min(76%, calc(var(--chat-text-width, 720px) * 0.76));
+    margin-right: calc((100% - min(var(--chat-text-width, 720px), 94%)) / 2);
     padding: 10px 16px;
     /* 与输入框（textarea）同色，不再用主色填充 */
     background: var(--surface);
@@ -589,7 +591,17 @@ body {
     white-space: pre-wrap;
 }
 
-/* 回答铺在画布上，和空态欢迎区一致，只用留白分区 */
+/* 模型选择：模型多时限高并可滚动，避免面板撑出视口 */
+.model-picker-popper .el-dropdown-menu {
+    max-height: min(50vh, 360px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.model-picker-popper .el-dropdown-menu__item {
+    white-space: nowrap;
+}
+
+/* 回答仍铺在画布上；只有正文跟随会话文本宽度，文件改动卡片等保持原有整宽 */
 .message.assistant {
     align-self: stretch;
     width: 100%;
@@ -698,11 +710,15 @@ body {
 .step-detail-row + .step-detail-row { margin-top: 2px; }
 .step-detail-label { flex: 0 0 auto; opacity: .8; }
 .step-detail-text { min-width: 0; word-break: break-all; }
-.step-icon { opacity: .8; }
-.step-label { color: var(--text); }
-.step-state { margin-left: auto; font-size: var(--fs-xs); opacity: .7; }
+.step-icon { opacity: .55; color: var(--text-secondary); }
+.step-label { color: var(--text-secondary); opacity: .92; }
+.step-state { margin-left: auto; font-size: var(--fs-xs); opacity: .55; }
 .step-state.running { color: var(--primary); opacity: 1; }
 .step-state.error { color: var(--danger); opacity: 1; }
+/* 步骤行整体弱于正文；悬停时再提亮，保证可点开查看明细 */
+.step-row svg { opacity: .5; }
+.step-row:hover .step-label { color: var(--text); opacity: 1; }
+.step-row:hover svg { opacity: .8; }
 
 /* 思考 + 步骤合并入口：默认一行，点开才显示思考内容和步骤明细 */
 .progress { margin-bottom: 10px; }
@@ -832,11 +848,36 @@ body {
 
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* 回答整体块：思考入口、正文、失败提示与操作栏共用同一宽度，左右边界一起移动 */
+.answer-block {
+    position: relative;
+    width: min(var(--chat-text-width, 720px), 94%);
+    margin-inline: auto;
+}
+
 /* AI 回答 */
-.ai-answer { font-size: 15px; line-height: 1.75; }
+.ai-answer {
+    position: relative;
+    width: 100%;
+    font-size: 15px;
+    line-height: 1.75;
+}
 .md-content p { margin: 0 0 10px 0; }
 .md-content p:last-child { margin-bottom: 0; }
-.md-content strong { font-weight: 600; color: var(--primary); }
+/* 正文不使用彩色强调；唯一彩色来源是智能体引用的文件链接（见下方 a[href^="file://"]） */
+.md-content strong { font-weight: 600; color: inherit; }
+.md-content a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+.md-content a[href^="file://"] {
+    color: #6ea8fe;
+    text-decoration: none;
+    cursor: pointer;
+}
+.md-content a[href^="file://"]:hover { text-decoration: underline; }
 .md-content ul,
 .md-content ol { margin: 8px 0; padding-left: 22px; }
 .md-content li { margin: 4px 0; }
@@ -846,7 +887,7 @@ body {
     background: var(--bg);
     padding: 2px 6px;
     border-radius: 4px;
-    color: var(--danger);
+    color: var(--text);
 }
 .md-content pre {
     background: var(--bg);
@@ -1058,38 +1099,6 @@ body {
     50% { opacity: .35; }
 }
 
-/* R8d：上一任务未完成提示条：可清除，避免后续对话继续关联旧任务 */
-.task-state-banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0 20px 6px;
-    padding: 6px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
-    font-size: var(--fs-xs);
-    color: var(--text-secondary);
-}
-.task-state-banner-text {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.task-state-banner-text strong { color: var(--text); font-weight: 500; }
-.task-state-banner-btn {
-    flex-shrink: 0;
-    padding: 2px 8px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--surface);
-    color: var(--text);
-    font-size: var(--fs-xs);
-    cursor: pointer;
-}
-.task-state-banner-btn:hover { border-color: var(--primary); color: var(--primary); }
 
 /* 上排：textarea + 右侧紧凑按钮 */
 .input-bar-row-top {

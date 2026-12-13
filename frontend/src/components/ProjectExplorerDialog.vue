@@ -16,6 +16,7 @@
           :project-id="projectId"
           :workspace-path="workspacePath"
           @open-in-editor="(path) => emit('open-in-editor', path)"
+          @file-updated="(path) => emit('file-updated', path)"
           @open-settings="emit('open-settings')"
         />
       </div>
@@ -37,6 +38,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'close'): void;
   (e: 'open-in-editor', path: string): void;
+  (e: 'file-updated', path: string): void;
   (e: 'open-settings'): void;
 }>();
 

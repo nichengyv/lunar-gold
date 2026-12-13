@@ -130,6 +130,18 @@ public class ChatSessionController {
     public record SessionPermissionRequest(String permission) {
     }
 
+    /** 会话头切模型时立即持久化：否则切走再切回会被旧模型覆盖 */
+    @PatchMapping("/sessions/{sessionId}/model")
+    public ApiResponse<Void> updateSessionModel(@PathVariable Long sessionId,
+                                                @RequestBody SessionModelRequest request) {
+        chatService.updateSessionModel(sessionId, CurrentUser.requireId(),
+                request == null ? null : request.model(), request == null ? null : request.provider());
+        return ApiResponse.success(null);
+    }
+
+    public record SessionModelRequest(String model, String provider) {
+    }
+
     /**
      * R8d：当前会话仍未完成的任务目标（用户可见）。
      *

@@ -1,5 +1,7 @@
 # 命令沙箱方案（P2 选型与设计）
 
+> **已废弃（2026-12-13）**：文件隔离（P2-2 起的 Low IL / AppContainer 启动器、`SandboxLauncher`、`ToolchainAccess`、`WorkspaceOwnership`、`SandboxTier`）整条链路已删除。现行策略为路线三：命令以当前用户身份执行，只保留 Job Object 进程级防护（进程树回收 + 内存/进程数限额），写入边界由审批与允许列表决定。本文仅作历史选型记录，**不要按文中描述去找已删除的类或配置项**。
+>
 > 更新日期：2026-12-06。状态：P2-1～P2-9 已完成；P2-6 的「给工具链目录授包 SID」被推翻并回收（见 §4.2 P2-7），默认启动器改为**低完整性（Low IL）**，`mvn`/`node`/`java` 在沙箱内原地可用；桌面端默认档已切到 `workspace-write`（P2-8）；项目级网络开关已落地（P2-9，`.lunargold/sandbox.json` 的 `network` 字段可覆盖全局值）。本文回答 [COMMAND_SHELL_MODE_PLAN.md](COMMAND_SHELL_MODE_PLAN.md) 的待定问题 1。
 > 关联：[architecture/03-tools-approval-sandbox.md](architecture/03-tools-approval-sandbox.md)、[architecture/09-security.md](architecture/09-security.md)、[operations.md](operations.md)。
 

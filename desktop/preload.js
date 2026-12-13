@@ -15,7 +15,9 @@ contextBridge.exposeInMainWorld('lunarWin', {
     const handler = (_e, maximized) => callback(maximized);
     ipcRenderer.on('win:maximize-changed', handler);
     return () => ipcRenderer.removeListener('win:maximize-changed', handler);
-  }
+  },
+  /** 同步右上角系统窗口按钮区的底色与图标色，使其与当前主题顶栏同色 */
+  setTitleBarOverlay: (options) => ipcRenderer.invoke('win:set-titlebar-overlay', options)
 });
 
 /**

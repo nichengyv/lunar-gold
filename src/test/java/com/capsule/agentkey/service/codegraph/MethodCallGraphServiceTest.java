@@ -147,6 +147,91 @@ class MethodCallGraphServiceTest {
         assertEquals(0, missing.nodes().size());
     }
 
+    @Test
+    void bridgesFrontendLiteralCallsToControllerAndRepository() throws IOException {
+        write("src/main/java/com/demo/web/controller/OrderController.java", """
+                package com.demo.web.controller;
+
+                import org.springframework.web.bind.annotation.*;
+
+                @RestController
+                @RequestMapping("/api/orders")
+                public class OrderController {
+                    private final OrderService orderService = new OrderService();
+
+                    @GetMapping
+                    public String list() {
+                        return orderService.list();
+                    }
+
+                    @GetMapping("/{id}")
+                    public String get() {
+                        return orderService.get();
+                    }
+
+                    @PostMapping
+                    public String create() {
+                        return orderService.create();
+                    }
+                }
+                """);
+        write("src/main/java/com/demo/web/controller/OrderService.java", """
+                package com.demo.web.controller;
+
+                public class OrderService {
+                    private final OrderRepository repo = new OrderRepository();
+
+                    public String list() {
+                        return repo.find();
+                    }
+
+                    public String get() {
+                        return repo.find();
+                    }
+
+                    public String create() {
+                        return repo.find();
+                    }
+                }
+
+                class OrderRepository {
+                    String find() {
+                        return "";
+                    }
+                }
+                """);
+        write("src/api/orders.ts", """
+                export function loadOrders() {
+                  return http.get('/api/orders');
+                }
+
+                export function getOrder() {
+                  return http.get('/api/orders/42');
+                }
+
+                export function createOrder() {
+                  return http.post('/api/orders', {});
+                }
+
+                export function missing() {
+                  return http.get('/api/missing');
+                }
+                """);
+
+        FileChain chain = service.fileChain(workspace.toString(), "src/api/orders.ts", null, 8, 300, 8);
+
+        assertEquals("frontend", chain.mode());
+        assertEquals(1, chain.unmatchedRoutes());
+        assertEquals(4, chain.nodes().stream().filter(node -> "frontend".equals(node.kind())).count());
+        assertEquals(3, chain.edges().stream().filter(edge -> "route".equals(edge.kind())).count());
+        assertTrue(chain.nodes().stream().anyMatch(node ->
+                "m:com.demo.web.controller.OrderController#get()".equals(node.id()) && node.depth() == 1));
+        assertTrue(chain.nodes().stream().anyMatch(node ->
+                "OrderRepository".equals(node.ownerName()) && node.boundary()));
+        assertTrue(chain.nodes().stream().anyMatch(node ->
+                "loadOrders".equals(node.name()) && node.depth() == 0));
+    }
+
     private void writeFixture() throws IOException {
         write("src/main/java/com/demo/App.java", """
                 package com.demo;

@@ -100,12 +100,14 @@ class ShellCommandPolicyTest {
     // ======== 允许列表行为 ========
 
     @Test
-    void 未命中允许列表时提示如何配置() {
+    void 未命中允许列表时说明只允许开发工具命令() {
         Rules rules = ShellCommandPolicy.parse("npm *", "");
         Decision decision = ShellCommandPolicy.check("python script.py", rules);
         assertFalse(decision.allowed());
         assertTrue(decision.reason().contains("允许列表"), decision.reason());
-        assertTrue(decision.reason().contains("python *"), decision.reason());
+        assertTrue(decision.reason().contains("开发工具"), decision.reason());
+        // 设置页已没有「命令执行」tab，不能再指向不存在的入口
+        assertFalse(decision.reason().contains("设置"), decision.reason());
     }
 
     @Test

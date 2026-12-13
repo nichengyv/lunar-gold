@@ -16,7 +16,7 @@ import static org.mockito.Mockito.mock;
 class RunCommandToolDescriptionTest {
 
     private RunCommandTool tool(String mode) throws Exception {
-        RunCommandTool tool = new RunCommandTool(mock(ProjectService.class), mock(CommandService.class));
+        RunCommandTool tool = new RunCommandTool(mock(ProjectService.class), mock(CommandService.class), null);
         Field field = RunCommandTool.class.getDeclaredField("commandMode");
         field.setAccessible(true);
         field.set(tool, mode);
@@ -50,16 +50,15 @@ class RunCommandToolDescriptionTest {
     @Test
     void 沙箱档位写入工具说明_full档保持不变() throws Exception {
         RunCommandTool tool = tool("shell");
-        assertFalse(tool.getDescription().contains("沙箱档位"), "默认 full 档不应改变工具描述");
+        assertFalse(tool.getDescription().contains("沙箱"), "默认 full 档不应改变工具描述");
 
         Field field = RunCommandTool.class.getDeclaredField("sandboxSettings");
         field.setAccessible(true);
-        field.set(tool, new SandboxSettings("workspace-write", false, "auto"));
+        field.set(tool, new SandboxSettings());
 
         String description = tool.getDescription();
-        assertTrue(description.contains("沙箱档位"), description);
-        assertTrue(description.contains("工作区可写"), description);
-        assertTrue(description.contains("隔离尚未生效"), description);
+        assertTrue(description.contains("进程级防护"), description);
+        assertTrue(description.contains("文件隔离"), description);
     }
 
     @SuppressWarnings("unchecked")

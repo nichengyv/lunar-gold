@@ -215,6 +215,11 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     if (path === '/api/settings/defaults') {
       return route.fulfill({ json: ok({ model: 'e2e-model', reasoningEffort: 'AUTO', permission: 'WRITE' }) });
     }
+    if (path === '/api/settings/models') {
+      return route.fulfill({
+        json: ok([{ id: 'e2e-model', name: 'e2e-model', provider: 'DEEPSEEK', available: true }])
+      });
+    }
     if (path === '/api/agent/metrics/experience' && method === 'GET') {
       return route.fulfill({
         json: ok(options.experienceMetrics ?? {
@@ -251,6 +256,21 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
         options.messages?.[sessionId] ||
         [];
       return route.fulfill({ json: ok(history) });
+    }
+    if (/^\/api\/projects\/\d+\/architecture\/file-chain$/.test(path)) {
+      return route.fulfill({
+        json: ok({
+          file: url.searchParams.get('file') ?? '',
+          type: null,
+          typeName: null,
+          mode: 'none',
+          nodes: [],
+          edges: [],
+          truncated: false,
+          stats: { methods: 0, visited: 0, boundaryHits: 0, unresolvedCalls: 0, version: 'e2e' },
+          unmatchedRoutes: 0
+        })
+      });
     }
     if (path === '/api/agent/runs/running') {
       return route.fulfill({ json: ok(options.runningRuns ?? []) });

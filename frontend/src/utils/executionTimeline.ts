@@ -262,14 +262,17 @@ export function subtaskEventLine(event: RunEventItem): { seq: number; label: str
   switch (event.type) {
     case 'TOOL_CALL':
       return { seq: event.seq, label: '工具调用', text: text(payload.tool) };
-    case 'TOOL_RESULT':
+    case 'TOOL_RESULT': {
+      const notice = text(payload.sideEffectNotice);
+      const suffix = notice ? ` · ${notice}` : '';
       return payload.success
-        ? { seq: event.seq, label: '工具完成', text: text(payload.tool) }
+        ? { seq: event.seq, label: '工具完成', text: `${text(payload.tool)}${suffix}` }
         : {
             seq: event.seq,
             label: '工具失败',
-            text: `${text(payload.tool)}：${text(payload.error)}`
+            text: `${text(payload.tool)}：${text(payload.error)}${suffix}`
           };
+    }
     case 'PLAN_UPDATED': {
       const steps = Array.isArray(payload.steps) ? payload.steps.length : 0;
       return { seq: event.seq, label: '计划更新', text: `${steps} 步` };
@@ -285,4 +288,49 @@ export function subtaskEventLine(event: RunEventItem): { seq: number; label: str
     default:
       return null;
   }
+}
+
+/**
+ * 把工具调用聚合成一句可读摘要，例如「已读取 5 个文件，搜索 2 次，执行 2 条命令」。
+ * 只统计文件、命令与联网类操作；失败调用不计入，避免把失败说成已完成。
+ */
+export function toolActionSummary(tools: ToolInvocation[] | undefined): string {
+  if (!tools?.length) return '';
+  const counts = { read: 0, edit: 0, search: 0, find: 0, dir: 0, command: 0, web: 0, external: 0 };
+  for (const tool of tools) {
+    if (tool.status === 'error') continue;
+    const name = tool.name;
+    if (name === 'read_file') counts.read++;
+    else if (name === 'write_file' || name === 'edit_file' || name === 'delete_file') counts.edit++;
+    else if (name === 'edit_files') {
+      // 按涉及的文件数计入（同一文件多条编辑只算一个），避免一次调用只算成「1 个文件」
+      try {
+        const parsed = JSON.parse(tool.args || '{}');
+        const paths = Array.isArray(parsed.edits)
+          ? parsed.edits
+            .map((edit: Record<string, unknown>) => edit?.path)
+            .filter((p: unknown): p is string => typeof p === 'string' && p.length > 0)
+          : [];
+        counts.edit += paths.length ? new Set(paths).size : 1;
+      } catch {
+        counts.edit += 1;
+      }
+    }
+    else if (name === 'search_files') counts.search++;
+    else if (name === 'find_files') counts.find++;
+    else if (name === 'list_dir') counts.dir++;
+    else if (name === 'run_command') counts.command++;
+    else if (name === 'web_search' || name === 'fetch_webpage') counts.web++;
+    else if (name.startsWith('mcp_')) counts.external++;
+  }
+  const parts: string[] = [];
+  if (counts.read) parts.push(`读取 ${counts.read} 个文件`);
+  if (counts.edit) parts.push(`编辑 ${counts.edit} 个文件`);
+  if (counts.search) parts.push(`搜索 ${counts.search} 次`);
+  if (counts.find) parts.push(`查找文件 ${counts.find} 次`);
+  if (counts.dir) parts.push(`查看 ${counts.dir} 次目录`);
+  if (counts.command) parts.push(`执行 ${counts.command} 条命令`);
+  if (counts.web) parts.push(`联网 ${counts.web} 次`);
+  if (counts.external) parts.push(`调用 ${counts.external} 次外部工具`);
+  return parts.length ? `已${parts.join('，')}` : '';
 }

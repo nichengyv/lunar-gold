@@ -1,16 +1,38 @@
 <template>
-  <!-- 用户消息 -->
-  <div v-if="msg.role === 'user'" class="message user">{{ msg.content }}</div>
+  <!-- 用户消息：失败轮的标记贴在提问气泡左侧 -->
+  <div
+    v-if="msg.role === 'user'"
+    class="message user"
+    :class="{ 'has-failed-reply': failedReply }"
+    :style="answerStyle"
+  >
+    <div v-if="failedReply" class="failed-inline">
+      <button
+        class="failed-inline-btn"
+        :disabled="chat.isProcessing"
+        :title="retryTitle"
+        :aria-label="retryTitle"
+        @click="retryFailed"
+      >
+        <Icon name="refresh" :size="15" />
+      </button>
+      <span class="failed-inline-mark" :title="failureText">
+        <Icon name="alert" :size="16" />
+      </span>
+    </div>
+    {{ msg.content }}
+  </div>
 
   <!-- 附件提示条 -->
   <div v-else-if="msg.role === 'hint'" class="message attachment-hint">{{ msg.content }}</div>
 
   <!-- 助手消息 -->
-  <div v-else class="message assistant">
-    <!-- 思考 / 计划 / 工具 / 子任务 / 验证统一收在气泡内的一条执行时间线 -->
-    <ExecutionTimeline :msg="msg" />
+  <div v-else class="message assistant" :style="answerStyle">
+    <div class="answer-block">
+      <!-- 思考 / 计划 / 工具 / 子任务 / 验证统一收在气泡内的一条执行时间线 -->
+      <ExecutionTimeline :msg="msg" />
 
-    <div class="ai-answer">
+      <div class="ai-answer">
       <MarkdownContent v-if="msg.content" :content="msg.content" :streaming="msg.streaming" />
       <div v-else-if="msg.streaming" class="md-content">
         <div class="typing"><span></span><span></span><span></span></div>
@@ -56,44 +78,32 @@
           >{{ expandedAll.has(s.id) ? '收起片段' : '展开全部' }}</button>
         </div>
       </div>
-    </div>
+
+      </div>
 
     <!-- P5-10-3：失败分级——先说明属于哪一类，再给对应动作 -->
-    <div v-if="msg.failed" class="failed-box" :class="'is-' + failureInfo.class">
-      <div class="failed-main">
-        <div class="failed-text">
-          <Icon name="alert" :size="14" />
-          <span class="failure-tag">{{ failureInfo.label }}</span>
-          <span>{{ msg.errorText || '这一轮没有完成' }}</span>
-        </div>
-        <div class="failed-hint">{{ failureInfo.hint }}</div>
-      </div>
-      <div class="failed-actions">
-        <button
-          v-if="msg.resumableRunId != null"
-          class="retry-btn"
-          @click="chat.resumeInterrupted(msg)"
-        >
-          <Icon name="refresh" :size="13" /> 继续执行
-        </button>
-        <button class="retry-btn" @click="handleFailureAction">
-          <Icon :name="failureActionIcon" :size="13" /> {{ failureActionLabel }}
-        </button>
-        <button
-          v-if="failureInfo.class === 'config'"
-          class="retry-btn is-ghost"
-          @click="chat.regenerate(msg.id)"
-        >
-          <Icon name="refresh" :size="13" /> 重试这一轮
-        </button>
-      </div>
-    </div>
-
     <div v-if="!msg.streaming && msg.content && !msg.failed" class="msg-actions">
       <button class="msg-action-btn" @click="onCopy" title="复制" aria-label="复制"><Icon name="copy" :size="13" /></button>
       <button class="msg-action-btn" @click="chat.regenerate(msg.id)" title="重新生成" aria-label="重新生成"><Icon name="refresh" :size="13" /></button>
       <span v-if="usageText" class="msg-usage" :title="usageTitle">{{ usageText }}</span>
     </div>
+
+    <button
+      v-for="side in resizeSides"
+      :key="side"
+      type="button"
+      class="answer-resize-handle"
+      :class="'is-' + side"
+      role="separator"
+      aria-label="调整会话文本宽度"
+      aria-orientation="vertical"
+      title="拖拽调整会话文本宽度；左右方向键可微调"
+      :aria-valuemin="ANSWER_WIDTH_MIN"
+      :aria-valuemax="ANSWER_WIDTH_MAX"
+      :aria-valuenow="answerWidth"
+      @pointerdown="startAnswerResize"
+      @keydown="onAnswerResizeKeydown"
+    ></button>
 
     <!-- 本次改动放在回答最下面：先看总变动，展开是文件清单，点某个文件再到右侧查看逐行 diff -->
     <div v-if="msg.changes?.length" class="file-changes">
@@ -128,6 +138,7 @@
         </button>
       </div>
     </div>
+    </div>
   </div>
 </template>
 
@@ -140,11 +151,14 @@ import { copyToClipboard } from '../utils/format';
 import MarkdownContent from './MarkdownContent.vue';
 import Icon from './Icon.vue';
 import ExecutionTimeline from './ExecutionTimeline.vue';
+import { ANSWER_WIDTH_MAX, ANSWER_WIDTH_MIN, useAnswerWidth } from '../composables/useAnswerWidth';
 
-const props = defineProps<{ msg: UiMessage }>();
+const props = defineProps<{ msg: UiMessage; failedReply?: UiMessage }>();
 const emit = defineEmits<{ (e: 'open-change', path: string, action: string): void }>();
 const chat = useChatStore();
 const router = useRouter();
+const { answerWidth, answerStyle, startAnswerResize, onAnswerResizeKeydown } = useAnswerWidth();
+const resizeSides = ['left', 'right'] as const;
 
 // 文件改动清单的展开状态；点某个文件后统一到右侧面板看 diff
 const changesOpen = ref(false);
@@ -187,25 +201,28 @@ function truncate(s: string, n: number): string {
 }
 const hasRunning = computed(() => props.msg.tools.some((t) => t.status === 'running'));
 
-// P5-10-3：失败分级与对应动作
-const failureInfo = computed(() => classifyFailure(props.msg.errorText, props.msg.completion));
-const failureActionLabel = computed(() => {
-  switch (failureInfo.value.primaryAction) {
-    case 'settings': return '去设置';
-    case 'reload': return '重新加载';
-    default: return '重试这一轮';
-  }
-});
-const failureActionIcon = computed(() => (failureInfo.value.primaryAction === 'retry' ? 'refresh' : 'chevron-right'));
+// P5-10-3：失败分级与对应动作；失败态挂在上一轮提问上，因此以 failedReply 为准
+const failureInfo = computed(() => classifyFailure(props.failedReply?.errorText, props.failedReply?.completion));
 
-function handleFailureAction() {
+/** 失败原因只放在 tooltip，避免在气泡外再铺一条红色提示 */
+const failureText = computed(() => props.failedReply?.errorText || failureInfo.value.hint || failureInfo.value.label);
+const retryTitle = computed(() => {
+  if (props.failedReply?.resumableRunId != null) return '继续执行';
+  return failureInfo.value.primaryAction === 'settings' ? '去设置' : '重试这一轮';
+});
+
+function retryFailed() {
+  const target = props.failedReply;
+  if (!target) return;
+  if (target.resumableRunId != null) {
+    void chat.resumeInterrupted(target);
+    return;
+  }
   if (failureInfo.value.primaryAction === 'settings') {
     router.push({ path: '/settings', query: { tab: 'model' } });
-  } else if (failureInfo.value.primaryAction === 'reload') {
-    chat.reloadCurrentSession();
-  } else {
-    chat.regenerate(props.msg.id);
+    return;
   }
+  void chat.regenerate(target.id);
 }
 
 const completionHint = computed(() => {
@@ -242,6 +259,39 @@ async function onCopy() {
 </script>
 
 <style scoped>
+.answer-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 8;
+  width: 12px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  opacity: 0;
+  cursor: col-resize;
+  touch-action: none;
+}
+.answer-resize-handle.is-left { left: -6px; }
+.answer-resize-handle.is-right { right: -6px; }
+
+.answer-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  width: 2px;
+  height: 32px;
+  border-radius: 2px;
+  background: var(--border);
+  background: color-mix(in srgb, var(--text-tertiary) 40%, transparent);
+  transform: translateY(-50%);
+}
+
+.answer-resize-handle:hover,
+.answer-resize-handle:focus-visible,
+.answer-resize-handle:active { opacity: 1; }
+.answer-resize-handle:focus-visible { outline: none; }
 .completion-hint {
   display: flex;
   align-items: center;
@@ -257,65 +307,45 @@ async function onCopy() {
   word-break: break-word;
 }
 
-/* 失败提示条：原因在左、重试按钮在右，宽度跟随内容不铺满 */
-.failed-box {
+/* 失败标记：重试按钮 + 红色感叹号紧贴提问气泡左侧 */
+.failed-inline {
+  position: absolute;
+  right: calc(100% + 6px);
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--danger);
-  border-radius: 8px;
-  background: var(--danger-bg);
-  color: var(--danger);
-  font-size: 13px;
+  gap: 2px;
 }
 
-.failed-main {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.failed-text {
-  display: flex;
+.failed-inline-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  word-break: break-word;
-}
-
-.failure-tag {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  font-size: 11px;
-  line-height: 1.5;
-}
-
-.failed-hint {
-  font-size: 11px;
-  opacity: 0.8;
-  padding-left: 20px;
-}
-
-.failed-actions {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.retry-btn.is-ghost {
-  border-color: var(--border);
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-secondary);
+  cursor: pointer;
 }
 
-.retry-btn.is-ghost:hover {
+.failed-inline-btn:hover:not(:disabled) {
   background: var(--surface-hover);
   color: var(--text);
+}
+
+.failed-inline-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.failed-inline-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--danger);
 }
 
 .continue-btn {
@@ -337,25 +367,6 @@ async function onCopy() {
 .continue-btn:disabled {
   opacity: 0.5;
   cursor: default;
-}
-
-.retry-btn {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border: 1px solid var(--danger);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--danger);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.retry-btn:hover {
-  background: var(--danger);
-  color: var(--surface);
 }
 
 /* 图标与文字统一基线：只在需要的地方补对齐，不改动原有排版 */

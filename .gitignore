@@ -57,3 +57,9 @@ eval/rag-reports/
 eval/index-reports/
 # 本地评测密钥（仅本机使用，绝不提交）
 .secrets/
+
+# 工作区运行时产物（briefs 缓存、e2e 临时截图、评估报告）
+/.lunargold/
+frontend/.tmp-e2e/
+eval/self-knowledge-reports/
+

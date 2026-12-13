@@ -252,6 +252,29 @@ class ChangeSetServiceTest {
         assertThat(accepted.getStatus()).isEqualTo("ACCEPTED");
     }
 
+    @Test
+    void revertSessionRestoresCommandMoveAsReverseCreateAndDelete() throws Exception {
+        Files.writeString(workspace.resolve("new.txt"), "moved");
+        stubProject();
+
+        PendingFileChange created = change(2L, "turn-command", "new.txt", null, "moved",
+                1, 0, "PENDING");
+        created.setSource("run_command");
+        PendingFileChange deleted = change(1L, "turn-command", "old.txt", "moved", "",
+                0, 1, "PENDING");
+        deleted.setAction("delete");
+        deleted.setSource("run_command");
+        when(changeRepo.findBySessionIdOrderByCreateTimeDescIdDesc(SESSION_ID))
+                .thenReturn(List.of(created, deleted));
+
+        ChangeSetService.RevertResult result = service.revertSession(SESSION_ID);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.count()).isEqualTo(2);
+        assertThat(workspace.resolve("new.txt")).doesNotExist();
+        assertThat(workspace.resolve("old.txt")).hasContent("moved");
+    }
+
     // ---------------------------------------------------------------------
 
     private void stubProject() {

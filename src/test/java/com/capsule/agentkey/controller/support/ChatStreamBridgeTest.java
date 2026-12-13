@@ -106,6 +106,24 @@ class ChatStreamBridgeTest {
     }
 
     @Test
+    void 命令副作用提示随工具事件落库() {
+        ChatSseChannel channel = ChatSseChannel.open(1L);
+        channel.detached().set(true);
+        try {
+            ChatStreamBridge bridge = newBridge(channel);
+            bridge.onToolCall("run_command", "{\"command\":\"npm test\"}");
+            ToolResult result = ToolResult.ok("ok");
+            result.setSideEffectNotice("网络与数据库副作用不可撤回");
+            bridge.onToolResult("run_command", result);
+
+            verify(agentRunService).appendEvent(eq(99L), eq(AgentRunEvent.EventType.TOOL_RESULT),
+                    argThat(map -> "网络与数据库副作用不可撤回".equals(map.get("sideEffectNotice"))));
+        } finally {
+            channel.emitter().complete();
+        }
+    }
+
+    @Test
     void 断流后审批结果仍推动Run恢复() {
         ChatSseChannel channel = ChatSseChannel.open(1L);
         channel.detached().set(true);

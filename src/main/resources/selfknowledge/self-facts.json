@@ -1,0 +1,170 @@
+[
+  {
+    "id": "self-fact-runtime-entry",
+    "claim": "聊天请求由 AgentChatController 接入，AgentRunService 负责创建运行状态，AgentOrchestrator 负责执行编排。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/controller/AgentChatController.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.95
+  },
+  {
+    "id": "self-fact-run-vs-completion",
+    "claim": "Run 的 SUCCEEDED 只表示执行链正常收尾，任务是否完成由 CompletionStatus 判定；没有验证证据时不能宣称完成。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/service/ReActAgentService.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.96
+  },
+  {
+    "id": "self-fact-tool-registration-approval",
+    "claim": "内置工具通过 ToolRegistry 注册与分发，写操作需要经过 ToolApprovalRegistry 审批。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/tool/ToolRegistry.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.95
+  },
+  {
+    "id": "self-fact-approval-sandbox-independent",
+    "claim": "命令执行的审批档和沙箱档相互独立；Low IL 沙箱限制写入范围，但不替代用户审批。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/service/CommandService.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.92
+  },
+  {
+    "id": "self-fact-sse-contract",
+    "claim": "后端通过 AgentChatController 发送 SSE 事件；前端 frontend/src/api/sse.ts 使用 fetch + ReadableStream 手动解析 POST SSE 流，因为原生 EventSource 只支持 GET。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/controller/AgentChatController.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.94
+  },
+  {
+    "id": "self-fact-run-event-recovery",
+    "claim": "Run 事件会落库，前端可通过 SSE、历史 trace 与 run events 接口恢复同一次运行状态。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/service/AgentRunService.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.9
+  },
+  {
+    "id": "self-fact-desktop-sidecar-db",
+    "claim": "桌面端由 Electron sidecar 启动后端 jar，DbLifecycleManager 管理内嵌 PostgreSQL 生命周期。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/service/desktop/DbLifecycleManager.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.92
+  },
+  {
+    "id": "self-fact-updater-rollback",
+    "claim": "自动更新失败时通过备份与回滚逻辑恢复，不能直接覆盖用户数据。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "desktop/updater.js",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.9
+  },
+  {
+    "id": "self-fact-multi-provider-routing",
+    "claim": "模型接入支持多供应商路由，ProviderCatalog 与 SpringAiAgentClient 实现 OpenAI 兼容调用。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/client/ProviderCatalog.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.93
+  },
+  {
+    "id": "self-fact-subtask-depth",
+    "claim": "子智能体通过 DelegateSubtasksTool 委派，当前深度固定为 1，子 Run 有独立状态与验收。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/agent/subtask/DelegateSubtasksTool.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.9
+  },
+  {
+    "id": "self-fact-doc-conflict-priority",
+    "claim": "描述实际运行以可复现运行证据为准，描述实现约束以当前代码为准，历史文档不能覆盖代码或运行反证。",
+    "sourceKind": "DOCUMENT",
+    "evidence": {
+      "kind": "DOCUMENT",
+      "path": "docs/decisions-remediation-and-positioning.md",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "manual",
+    "confidence": 0.88
+  },
+  {
+    "id": "self-fact-method-call-graph-boundary",
+    "claim": "方法级调用图已保留设计与部分实现，不能作为已全量启用的稳定生产能力对外宣称。",
+    "sourceKind": "CODE",
+    "evidence": {
+      "kind": "CODE",
+      "path": "src/main/java/com/capsule/agentkey/service/codegraph/MethodCallGraphService.java",
+      "lineRange": null,
+      "revision": "current",
+      "command": null
+    },
+    "verification": "static",
+    "confidence": 0.85
+  }
+]

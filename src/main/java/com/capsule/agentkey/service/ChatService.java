@@ -315,6 +315,24 @@ public class ChatService {
         permissionTracker.put(sessionId, AgentPolicy.Permission.from(normalized));
     }
 
+    /** 会话头切模型时立即落库：否则切走再切回会恢复成会话里存的旧模型 */
+    @Transactional
+    public void updateSessionModel(Long sessionId, Long userId, String model, String provider) {
+        String normalized = model == null ? "" : model.trim();
+        if (normalized.isEmpty()) {
+            throw new BusinessException("模型不能为空");
+        }
+        if (normalized.length() > 128) {
+            throw new BusinessException("模型名称过长");
+        }
+        ChatSession session = getOwnedSession(sessionId, userId);
+        session.setModel(normalized);
+        if (provider != null && !provider.isBlank()) {
+            session.setProvider(provider.trim());
+        }
+        sessionRepo.save(session);
+    }
+
     @Transactional
     public ChatMessage saveMessage(Long userId, Long sessionId, ChatMessage.MessageRole role, String content, String toolName) {
         return saveMessage(userId, sessionId, role, content, toolName, null);

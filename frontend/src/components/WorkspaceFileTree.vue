@@ -62,14 +62,13 @@
       <div v-else class="ws-tree-empty">空目录</div>
     </div>
 
-    <!-- 右键菜单：类文件可看链路，文件可送到编辑器打开 -->
+    <!-- 右键菜单：文件可送到编辑器打开，目录/文件可重命名或删除 -->
     <div
       v-if="rowMenu"
       class="ws-menu"
       :style="{ left: rowMenu.x + 'px', top: rowMenu.y + 'px' }"
       @mousedown.stop
     >
-      <button v-if="rowMenu.isJava" class="ws-menu-item" @click="onMenuCommand('chain')">显示链路</button>
       <button v-if="!rowMenu.isDirectory" class="ws-menu-item" @click="onMenuCommand('editor')">在编辑器中打开</button>
       <button class="ws-menu-item" @click="onMenuCommand('rename')">重命名</button>
       <button class="ws-menu-item danger" @click="onMenuCommand('delete')">删除</button>
@@ -96,11 +95,10 @@ const emit = defineEmits<{
   (e: 'open-settings'): void;
   (e: 'select-file', node: FileNode): void;
   (e: 'open-in-editor', node: FileNode): void;
-  (e: 'show-chain', node: FileNode): void;
 }>();
 
 /** 右键菜单状态：坐标 + 当前行 */
-const rowMenu = ref<{ x: number; y: number; node: FileNode; isDirectory: boolean; isJava: boolean } | null>(null);
+const rowMenu = ref<{ x: number; y: number; node: FileNode; isDirectory: boolean } | null>(null);
 
 interface TreeNode {
   data: FileNode;
@@ -247,8 +245,7 @@ function openRowMenu(event: MouseEvent, row: VisibleRow) {
     x: Math.max(4, Math.min(event.clientX, window.innerWidth - 168)),
     y: Math.max(4, Math.min(event.clientY, window.innerHeight - 150)),
     node: node.data,
-    isDirectory: node.data.isDirectory,
-    isJava: !node.data.isDirectory && node.data.name.endsWith('.java')
+    isDirectory: node.data.isDirectory
   };
 }
 
@@ -260,10 +257,6 @@ function onMenuCommand(command: string) {
   const target = rowMenu.value;
   closeRowMenu();
   if (!target) return;
-  if (command === 'chain') {
-    if (!target.isDirectory) emit('show-chain', target.node);
-    return;
-  }
   if (command === 'editor') {
     if (!target.isDirectory) emit('open-in-editor', target.node);
     return;

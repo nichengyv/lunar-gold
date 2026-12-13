@@ -24,9 +24,9 @@ export const TASK_STAGES: { key: TaskStageKey; label: string }[] = [
 
 const READ_TOOLS = new Set([
   'read_file', 'list_files', 'list_dir', 'list_directory', 'grep', 'glob',
-  'search_code', 'search_files', 'repo_map', 'read_document'
+  'search_code', 'search_files', 'find_files', 'repo_map', 'read_document'
 ]);
-const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch', 'delete_file', 'create_file']);
+const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'edit_files', 'apply_patch', 'delete_file', 'create_file']);
 
 /** P5-10-3：工具调用属于哪个阶段；未知工具不推进，避免误判 */
 export function stageForTool(tool: string, modified: boolean): TaskStageKey | null {

@@ -214,6 +214,7 @@ async function runStream(
             target.result = data.content;
             target.error = data.error;
             target.costMs = data.costMs;
+            target.sideEffectNotice = data.sideEffectNotice;
           }
         },
         onContent: (full) => {

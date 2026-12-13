@@ -74,34 +74,6 @@
             </div>
 
             <div class="card">
-              <h3><Icon name="terminal" :size="15" /> 命令执行</h3>
-              <p class="hint">
-                允许列表决定 Agent 能执行哪些命令，留空使用内置默认；拒绝列表始终优先，内置拒绝项不可删除。
-                {{ commandSettings.shellMode ? '当前由系统 shell 解释命令，管道、串联与内联脚本可用。' : '' }}
-              </p>
-              <p class="hint">允许列表（每行一条）</p>
-              <el-input
-                v-model="commandSettings.allow"
-                type="textarea"
-                :rows="5"
-                placeholder="例如：&#10;npm *&#10;git status"
-              />
-              <p class="hint" style="margin-top:10px">拒绝列表（每行一条，优先级高于允许列表）</p>
-              <el-input
-                v-model="commandSettings.deny"
-                type="textarea"
-                :rows="3"
-                placeholder="例如：npm publish"
-              />
-              <p class="hint">
-                内置拒绝项：{{ commandSettings.builtinDeny.join('、') || '加载中…' }}
-              </p>
-              <el-button type="primary" :loading="commandSaving" @click="saveCommandSettings">
-                保存命令规则
-              </el-button>
-            </div>
-
-            <div class="card">
               <h3><Icon name="keyboard" :size="15" /> 快捷键</h3>
               <table class="shortcuts">
                 <tbody>
@@ -324,7 +296,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { useChatStore } from '../stores/chat';
 import { useThemeStore } from '../stores/theme';
@@ -346,6 +318,7 @@ import { REASONING_EFFORT_OPTIONS } from '../types/chat';
 import type { McpStatusResponse } from '../api/mcp';
 
 const router = useRouter();
+const route = useRoute();
 const chat = useChatStore();
 const theme = useThemeStore();
 const auth = useAuthStore();
@@ -380,7 +353,21 @@ const tabs = computed(() =>
 );
 
 type TabId = typeof BASE_TABS[number]['id'];
-const activeTab = ref<TabId>('chat');
+
+/** 支持 /settings?tab=models 直达指定 tab（首启配置模型引导使用） */
+function tabFromQuery(): TabId {
+  const value = route.query.tab;
+  return typeof value === 'string' && BASE_TABS.some((tab) => tab.id === value)
+    ? value as TabId
+    : 'chat';
+}
+
+const activeTab = ref<TabId>(tabFromQuery());
+
+// 已经停留在设置页时，再次点击「配置模型」也要切到模型服务
+watch(() => route.query.tab, () => {
+  activeTab.value = tabFromQuery();
+});
 
 // meta 晚于首次渲染返回时 tab 会变少，避免停在被隐藏的 tab 上出现空白
 watch(tabs, (list) => {
@@ -499,54 +486,11 @@ async function loadDefaults() {
 const mcpStatus = ref<McpStatusResponse | null>(null);
 const mcpLoading = ref(false);
 
-// 命令执行规则：允许/拒绝列表（docs/COMMAND_SHELL_MODE_PLAN.md P1-4）
-const commandSaving = ref(false);
-const commandSettings = reactive({
-  allow: '',
-  deny: '',
-  shellMode: false,
-  mode: '',
-  shellType: '',
-  defaultAllow: [] as string[],
-  builtinDeny: [] as string[],
-});
-
-function applyCommandState(state: settingsApi.CommandSettings) {
-  commandSettings.allow = state.allow ?? '';
-  commandSettings.deny = state.deny ?? '';
-  commandSettings.shellMode = state.shellMode;
-  commandSettings.mode = state.mode;
-  commandSettings.shellType = state.shellType;
-  commandSettings.defaultAllow = state.defaultAllow ?? [];
-  commandSettings.builtinDeny = state.builtinDeny ?? [];
-}
-
-async function loadCommandSettings() {
-  try {
-    applyCommandState(await settingsApi.getCommandSettings());
-  } catch { /* 静默：后端未就绪时保持空列表 */ }
-}
-
-async function saveCommandSettings() {
-  commandSaving.value = true;
-  try {
-    applyCommandState(await settingsApi.updateCommandSettings({
-      allow: commandSettings.allow,
-      deny: commandSettings.deny,
-    }));
-    ElMessage.success('命令执行规则已保存，下一轮对话生效');
-  } catch (e) {
-    ElMessage.error(e instanceof Error && e.message ? e.message : '命令规则保存失败');
-  } finally {
-    commandSaving.value = false;
-  }
-}
-
 // 初始化
 onMounted(async () => {
   if (meta.has('MCP_READ')) loadMcp();
   await loadAccount();
-  await Promise.all([loadDefaults(), loadModels(), loadCommandSettings()]);
+  await Promise.all([loadDefaults(), loadModels()]);
   applyModelFallback();
   clampDefaultEffort();
 });

@@ -72,7 +72,7 @@ Lunar Gold（金月）是**本地优先、可控、可验证的 AI 编程工作�
 | 08 | 数据与持久化 | 迁移、实体关系、Run/Event/审批存储 | `db/migration`、`entity/` | [08-data-persistence.md](08-data-persistence.md) |
 | 09 | 安全与沙箱 | 认证授权、跨租户隔离、文件/命令/MCP 约束 | `SecurityConfig`、`CommandService` | [09-security.md](09-security.md) |
 | 10 | 质量与评测 | 单测、组件评测、Runtime 评测、基线与双门禁 | `src/test/.../eval`、`eval/` | [10-quality-evaluation.md](10-quality-evaluation.md) |
-| 11 | 方法级调用图（M4 设计） | 方法/调用边抽取、追踪接口、数据边与跨端桥接边界 | 设计稿，未实现 | [11-method-call-graph.md](11-method-call-graph.md) |
+| 11 | 方法级调用图（M4） | 方法/调用边抽取、文件链路与追踪接口；M4b 前端字面量 → Spring 路由桥接；M4c 数据边未做 | `MethodCallGraphService` | [11-method-call-graph.md](11-method-call-graph.md) |
 
 ---
 
@@ -142,6 +142,7 @@ Lunar Gold（金月）是**本地优先、可控、可验证的 AI 编程工作�
 | 单仓双形态、不做两个前端 | 复用同一套后端与页面，降低维护成本 | 能力差异必须靠门控而非分叉 |
 | ChangeSet 作为聚合视图，不新增 Task/ChangeSet 表 | Session 已能表达任务边界，复用现有变更、Run/Event、审批与验证结果，避免重复领域模型 | 历史 Run 缺少 `turnId` 时无法按 Run 归属；命令外部副作用不可回滚 |
 | 长会话按帧合并 + 段落缓存 + 窗口化渲染 | 500 条消息全量渲染会产生约 9000 个 DOM 节点；合帧限制 20 次/秒、只重算变化段落、超过 200 条只渲染可视窗口，实测首屏 108ms、DOM 216 节点、60 秒流式 0 长任务 | 虚拟化下跨窗口整段拖选不可用；估算高度会让滚动条长度轻微跳变 |
+| 架构图一期取消，只保留「编辑文件 + 定向简报」 | 决策 #24：领域/分层/图/矩阵板块过于臃肿，依赖图与架构简报随之移除 | 没有模块/包/类全景图，也没有简报注入；项目资源管理器提供文件树 + 可编辑编辑器，并可对文件/目录/URL 生成落盘到 `.lunargold/briefs/` 的定向简报 |
 | 无障碍以 axe critical + 键盘路径作为门禁 | 自动扫描只能覆盖可检测规则，配合键盘 E2E 才能防止焦点陷阱、焦点恢复与可读名称回归 | 不等同完整 WCAG 审计；serious/moderate 违规记录但不阻断 |
 
 ---

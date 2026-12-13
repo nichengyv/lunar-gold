@@ -1,8 +1,8 @@
 # 11 方法级调用图与数据流（M4 技术设计）
 
 > 更新日期：2026-11-30 · 状态：M4a-1 已实现（`JavaMethodAnalyzer` + `MethodCallGraphAssembler` + 金标准夹具），M4a-2 / M4a-3 未开工。
-> 关联：[定位与路线图](../POSITIONING_PLAN.md)（M4）、[架构图一期实现](05-api-sse.md)、[数据与持久化](08-data-persistence.md)、[decisions](../decisions-remediation-and-positioning.md)。
-> 本文只描述 M4 的设计与验收口径；一期模块/包/类型依赖图已实现，口径见 [POSITIONING_PLAN.md](../POSITIONING_PLAN.md) §3。
+> 关联：[定位与路线图](../POSITIONING_PLAN.md)（M4）、[API 与事件流](05-api-sse.md)、[数据与持久化](08-data-persistence.md)、[decisions](../decisions-remediation-and-positioning.md)。
+> 本文只描述 M4 的设计与验收口径；原一期模块/包/类型依赖图已随决策 #24 移除，当前只保留方法级调用图与文件链路。
 
 ## 0. 结论先行
 
@@ -113,7 +113,7 @@ CodeIndexService.snapshot(root)          // 文件枚举、深度/数量预算�
   → 组装方法图（仅当查询时）              // 不常驻
 ```
 
-一期 `CodeGraphService` 已有「文件枚举 + 解析缓存 + 版本哈希」三段；M4 把这三段抽成可复用的 `JavaFactsCollector`，类级图与方法图各取所需，避免两套扫描逻辑。
+现有 `CodeIndexService` 提供文件枚举、解析缓存与版本哈希，`JavaSourceAnalyzer` / `JavaMethodAnalyzer` 负责源码事实；M4 的方法图由 `MethodCallGraphService` 按查询组装，不再依赖已随决策 #24 删除的 `CodeGraphService`，避免再造一套扫描逻辑。
 
 ### 4.2 解析器
 
@@ -200,12 +200,12 @@ GET /api/projects/{projectId}/architecture/trace
 
 降级顺序：减深度 → 减单节点扇出 → 只保留类级聚合边 → 提示「仓库过大，仅显示两层」。
 
-## 8. M4b：跨前后端桥接
+## 8. M4b：跨前后端桥接（已实现，2026-12-11）
 
-- 前端抽取：`axios.get/post/put/delete('<literal>')`、`fetch('<literal>', { method })`；只认字符串字面量，模板拼接不猜。
-- 后端抽取：类级 `@RequestMapping` + 方法级 `@GetMapping/@PostMapping/...` 拼接完整路径；支持 `{id}` 占位符归一化。
-- 匹配：`HTTP 方法 + 归一化路径` 唯一命中才建 `ROUTE_CALL`，否则记为 `unmatchedRoutes` 并在简报中提示。
-- UI：跨端边用虚线 + 地球/网关图标，标注「HTTP」；不承诺请求体字段映射（属 M4c）。
+- 前端抽取：`http/axios/api/request/client/service` 的 `get/post/put/delete/patch('<literal>')` 与 `fetch('<literal>', { method })`；只认字符串字面量，含 `${...}` 的模板拼接不猜。
+- 后端抽取：类级 `@RequestMapping` + 方法级 `@GetMapping/@PostMapping/...` 拼接完整路径；支持 `{id}` 占位符与路径段匹配。
+- 匹配：`HTTP 方法 + 归一化路径` 唯一命中才建 `ROUTE_CALL`；同一路由多个处理器时按未匹配处理，并在 `file-chain` 的 `unmatchedRoutes` 中计数。
+- UI：资源管理器里的右键链路入口已移除，后端文件链路接口保留；需要链路数据时直接调用 `/api/projects/{id}/architecture/...`。前端节点标 `FE`，跨端边为蓝色虚线并标 `HTTP`；不承诺请求体字段映射（属 M4c）。
 
 ## 9. M4c：数据边与诚实边界
 
@@ -242,7 +242,7 @@ GET /api/projects/{projectId}/architecture/trace
 | M4a-1 | `JavaMethodAnalyzer` + 事实缓存 + 单测 | 夹具边与人工标注一致 |
 | M4a-2 | `MethodCallGraphService` + `/methods` + `/trace` | trace 有界、< 100ms、契约测试通过 |
 | M4a-3 | 前端方法列表 + 追踪视图 | 一个真实功能能从 Controller 追到 Repository |
-| M4b | 前端调用 ↔ 后端路由桥接 | 一条真实请求从前端追到 Controller |
+| M4b | 前端调用 ↔ 后端路由桥接（已实现，2026-12-11） | 一条真实请求从前端追到 Controller |
 | M4c | 数据边（推断） | 抽样 10 条链路，人工判断「合理」≥ 8 条 |
 
 M4a 完成前不改动一期 `/graph` 的行为与响应结构，避免前端回归。

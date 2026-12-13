@@ -14,6 +14,13 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
+/**
+ * 侧车 JVM 参数：只启用 C1 编译（TieredStopAtLevel=1）。
+ * 桌面端是单用户本地服务，冷启动体验比峰值吞吐更重要；
+ * 实测 `Started ... in` 由约 15.0s 降到约 12.2s，与健康检查就绪时间同步。
+ */
+const JVM_STARTUP_ARGS = ['-XX:TieredStopAtLevel=1'];
+
 /** 只在本机回环上选一个空闲端口，避免和外部的 8080 冲突 */
 function findFreePort() {
   return new Promise((resolve, reject) => {
@@ -190,6 +197,7 @@ async function startSidecar({ javaCmd, jarPath, env, logPath, timeoutMs = 120000
   const child = spawn(
     javaCmd,
     [
+      ...JVM_STARTUP_ARGS,
       '-jar',
       jarPath,
       '--spring.profiles.active=desktop',

@@ -36,9 +36,9 @@ public class ReadFileTool implements BaseTool {
 
     @Override
     public String getDescription() {
-        return "读取工作区中某个文件的完整内容。" +
-                "只能读取文本文件（代码、配置、文档等），不支持图片/二进制。" +
-                "文件过大时会被截断，此时请用 search_files 定位具体内容。";
+        return "读取工作区中某个文件的文本内容。" +
+                "大文件可用 offset/limit 只读指定行区间，返回内容会带行号，便于精确修改。" +
+                "不支持图片/二进制；整文件读取过大时会截断，此时请用 offset/limit 或 search_files 定位。";
     }
 
     @Override
@@ -50,6 +50,19 @@ public class ReadFileTool implements BaseTool {
         path.put("type", "string");
         path.put("description", "相对于工作区根的文件路径，如 'src/main/java/com/example/App.java'");
         props.put("path", path);
+
+        Map<String, Object> offset = new HashMap<>();
+        offset.put("type", "integer");
+        offset.put("description", "可选，起始行号（从 1 开始）；配合 limit 读取大文件的指定片段");
+        offset.put("minimum", 1);
+        props.put("offset", offset);
+
+        Map<String, Object> limit = new HashMap<>();
+        limit.put("type", "integer");
+        limit.put("description", "可选，最多读取多少行；不填表示读到文件末尾");
+        limit.put("minimum", 1);
+        props.put("limit", limit);
+
         schema.put("properties", props);
         schema.put("required", new String[]{"path"});
         return schema;
@@ -63,10 +76,19 @@ public class ReadFileTool implements BaseTool {
             Project p = projectService.getOwned(ctx.userId(), ctx.projectId());
             if (p.getWorkspacePath() == null) return ToolResult.fail("项目未绑定工作区");
             String path = arguments.path("path").asText();
-            String content = workspaceFileService.readFile(p.getWorkspacePath(), path);
+            Integer offset = optionalInt(arguments, "offset");
+            Integer limit = optionalInt(arguments, "limit");
+            String content = workspaceFileService.readFile(p.getWorkspacePath(), path, offset, limit);
             return ToolResult.ok(content);
         } catch (Exception e) {
             return ToolResult.fail(e.getMessage());
         }
+    }
+
+    private static Integer optionalInt(JsonNode arguments, String field) {
+        JsonNode node = arguments.get(field);
+        if (node == null || node.isNull()) return null;
+        int value = node.asInt(0);
+        return value > 0 ? value : null;
     }
 }

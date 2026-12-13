@@ -162,6 +162,8 @@ export const useChatStore = defineStore('chat', {
     // 从变更列表点进来时要定位的行号；每次点击递增 focusTick，同一行重复点击也能重新定位
     fileFocusLine: null as number | null,
     fileFocusTick: 0,
+    // 外部更新了磁盘文件（例如简报追问追加内容）时递增，通知对应编辑器重新读取
+    fileReloadTick: 0,
     // 右侧工作台（变更 / 资料 / 当前文件）是否展开，以及当前停在哪个 tab
     dockOpen: false,
     dockTab: 'changes' as 'changes' | 'docs' | 'file' | 'trace',
@@ -303,6 +305,12 @@ export const useChatStore = defineStore('chat', {
       this.dockTab = 'file';
       this.dockOpen = true;
       this.fileFocusLine = null;
+    },
+
+    /** 磁盘文件被外部更新：让对应文件 tab 重新读取（未保存改动由编辑器自己拦截） */
+    reloadFile(path: string) {
+      if (this.activeFilePath !== path) return;
+      this.fileReloadTick += 1;
     },
 
     /** 关闭一个文件 tab（默认关当前那个）；关掉当前 tab 后自动激活相邻 tab */
@@ -447,6 +455,10 @@ export const useChatStore = defineStore('chat', {
         info.model = model;
         info.provider = this.provider;
       }
+      // 立即落库：只改本地的话，切走再切回会被会话里的旧模型覆盖
+      void agentApi.updateSessionModel(sessionId, model, this.provider).catch(() => {
+        // 落库失败不阻塞切换，下一次发送仍以当前选择为准
+      });
     },
 
     /** 会话头切换权限：同步本地缓存并立即落库，否则切走再切回会恢复成旧值 */

@@ -15,9 +15,9 @@ vi.mock('element-plus', () => ({
   ElMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() }
 }));
 
-function mountMessage(msg: UiMessage) {
+function mountMessage(msg: UiMessage, failedReply?: UiMessage) {
   return mount(ChatMessage, {
-    props: { msg },
+    props: { msg, failedReply },
     global: { stubs: { Icon: true, MarkdownContent: true } }
   });
 }
@@ -63,19 +63,27 @@ describe('ChatMessage P5-10-3', () => {
     expect(wrapper.find('.progress-text').text()).toBe('未完成 · 18秒');
   });
 
-  it('配置类失败给出「需配置」和「去设置」', async () => {
+  it('配置类失败在提问气泡左侧给出「去设置」入口', async () => {
+    const user = message({ role: 'user', content: '帮我改个名字' });
     const wrapper = mountMessage(
+      user,
       message({ failed: true, errorText: '401 Unauthorized: API Key 未配置' })
     );
 
-    expect(wrapper.find('.failure-tag').text()).toBe('需配置');
-    expect(wrapper.findAll('.retry-btn').map((b) => b.text())).toEqual(['去设置', '重试这一轮']);
-    await wrapper.find('.retry-btn').trigger('click');
+    const btn = wrapper.find('.message.user .failed-inline .failed-inline-btn');
+    expect(btn.exists()).toBe(true);
+    expect(btn.attributes('title')).toBe('去设置');
+    expect(btn.attributes('aria-label')).toBe('去设置');
+    expect(wrapper.find('.failed-inline-mark').attributes('title')).toContain('401 Unauthorized');
+    expect(wrapper.find('.failed-box').exists()).toBe(false);
+    await btn.trigger('click');
     expect(routerPush).toHaveBeenCalledWith({ path: '/settings', query: { tab: 'model' } });
   });
 
-  it('审批拒绝归为「需审批」并允许重新发起', () => {
+  it('审批拒绝时把原因收进感叹号 tooltip', () => {
+    const user = message({ role: 'user', content: '执行一下' });
     const wrapper = mountMessage(
+      user,
       message({
         failed: true,
         errorText: '审批被拒绝',
@@ -83,35 +91,36 @@ describe('ChatMessage P5-10-3', () => {
       })
     );
 
-    expect(wrapper.find('.failure-tag').text()).toBe('需审批');
-    expect(wrapper.find('.failed-hint').text()).toContain('重新发起会再次请求审批');
+    expect(wrapper.find('.failed-inline-mark').attributes('title')).toContain('审批被拒绝');
+    expect(wrapper.find('.failed-box').exists()).toBe(false);
   });
 
-  it('权限类失败归为「需人工」并可重新加载', async () => {
+  it('权限类失败点击重试会重发这一轮，而不是只刷新历史', async () => {
     const chat = useChatStore();
-    const reload = vi.spyOn(chat, 'reloadCurrentSession').mockResolvedValue();
-    const wrapper = mountMessage(message({ failed: true, errorText: '文件写入失败：权限不足' }));
+    const regenerate = vi.spyOn(chat, 'regenerate').mockResolvedValue();
+    const failed = message({ id: 9, failed: true, errorText: '文件写入失败：权限不足' });
+    const wrapper = mountMessage(message({ role: 'user', content: '写文件' }), failed);
 
-    expect(wrapper.find('.failure-tag').text()).toBe('需人工');
-    expect(wrapper.find('.retry-btn').text()).toBe('重新加载');
-    await wrapper.find('.retry-btn').trigger('click');
-    expect(reload).toHaveBeenCalled();
+    const btn = wrapper.find('.failed-inline-btn');
+    expect(btn.attributes('title')).toBe('重试这一轮');
+    await btn.trigger('click');
+    expect(regenerate).toHaveBeenCalledWith(9);
   });
 
   it('进程重启中断且保留断点时给出「继续执行」', async () => {
     const chat = useChatStore();
     const resume = vi.spyOn(chat, 'resumeInterrupted').mockResolvedValue();
-    const msg = message({
+    const failed = message({
       failed: true,
       errorText: '上一轮被应用重启中断，已保留断点',
       resumableRunId: 42
     });
-    const wrapper = mountMessage(msg);
+    const wrapper = mountMessage(message({ role: 'user', content: '继续上次任务' }), failed);
 
-    const btn = wrapper.findAll('.retry-btn').find((b) => b.text().includes('继续执行'));
-    expect(btn).toBeTruthy();
-    await btn!.trigger('click');
-    expect(resume).toHaveBeenCalledWith(msg);
+    const btn = wrapper.find('.failed-inline-btn');
+    expect(btn.attributes('title')).toBe('继续执行');
+    await btn.trigger('click');
+    expect(resume).toHaveBeenCalledWith(failed);
   });
 });
 
@@ -186,7 +195,8 @@ describe('ChatMessage P5-09 工具运行耗时', () => {
       })
     });
     await wrapper.vm.$nextTick();
-    expect(wrapper.find('.step-state').text()).toBe('已完成');
+    // 成功步骤不再显示「已完成」，只保留进行中/失败
+    expect(wrapper.find('.step-state').exists()).toBe(false);
     expect(wrapper.find('.progress-text').text()).not.toContain('已用');
   });
 });

@@ -45,7 +45,27 @@ test('展开只列文件，点整行在工作台打开并显示路径', async ({
   await mockApi(page, { sessions, changeSet: changeSetFixture() });
 
   const card = await sendTask(page);
-  await card.locator('.pfc-header').click();
+  const headerBox = await card.locator('.pfc-header').boundingBox();
+  const bubbleBox = await page.locator('.composer-bubble').boundingBox();
+  const areaBox = await page.locator('.composer-area').boundingBox();
+  expect(headerBox).not.toBeNull();
+  expect(bubbleBox).not.toBeNull();
+  expect(areaBox).not.toBeNull();
+  expect(Math.abs(headerBox!.height - bubbleBox!.height)).toBeLessThanOrEqual(1);
+  expect(Math.abs(headerBox!.y - bubbleBox!.y)).toBeLessThanOrEqual(1);
+  // 审查入口贴住会话区最左侧，输入框留在右侧
+  expect(headerBox!.x - areaBox!.x).toBeLessThanOrEqual(21);
+  expect(headerBox!.x + headerBox!.width).toBeLessThan(bubbleBox!.x);
+  await expect(card.locator('.pfc-status')).toHaveCount(0);
+  await card.locator('.pfc-toggle').click();
+
+  const drawer = card.locator('.pfc-drawer');
+  const drawerBox = await drawer.boundingBox();
+  const expandedHeaderBox = await card.locator('.pfc-header').boundingBox();
+  const composerBox = await page.locator('.composer-dock').boundingBox();
+  expect(drawerBox!.x).toBeGreaterThan(expandedHeaderBox!.x + expandedHeaderBox!.width);
+  expect(drawerBox!.x + drawerBox!.width).toBeLessThanOrEqual(composerBox!.x + 1);
+  await page.screenshot({ path: 'test-results/review-drawer-desktop.png', fullPage: true });
 
   const row = card.locator('.pfc-item').first();
   await expect(row).toContainText('demo.ts');
@@ -94,7 +114,7 @@ test('保留后编辑器不再标绿，只剩可读内容', async ({ page }) => 
   });
 
   const card = await sendTask(page);
-  await card.locator('.pfc-header').click();
+  await card.locator('.pfc-toggle').click();
   await card.locator('.pfc-item').first().click();
   // 待审查时新增行有绿底
   await expect(page.locator('.cm-line.cm-line-add').first()).toBeVisible();
@@ -103,6 +123,22 @@ test('保留后编辑器不再标绿，只剩可读内容', async ({ page }) => 
   await card.getByRole('button', { name: '全部保留' }).click();
   await expect(card).toHaveCount(0);
   await expect(page.locator('.cm-line.cm-line-add')).toHaveCount(0);
+});
+
+test('窄屏审查入口仍与输入框并排，文件抽屉不溢出', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 760 });
+  await mockApi(page, { sessions, changeSet: changeSetFixture() });
+  const card = await sendTask(page);
+
+  const headerBox = await card.locator('.pfc-header').boundingBox();
+  const bubbleBox = await page.locator('.composer-bubble').boundingBox();
+  expect(Math.abs(headerBox!.y - bubbleBox!.y)).toBeLessThanOrEqual(1);
+  await card.locator('.pfc-toggle').click();
+  const drawerBox = await card.locator('.pfc-drawer').boundingBox();
+  expect(drawerBox!.x).toBeGreaterThanOrEqual(0);
+  expect(drawerBox!.x + drawerBox!.width).toBeLessThanOrEqual(480);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: 'test-results/review-drawer-mobile.png', fullPage: true });
 });
 
 test('全部撤销遇到外部修改时提示冲突且不覆盖', async ({ page }) => {

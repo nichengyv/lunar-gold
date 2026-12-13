@@ -122,6 +122,8 @@ icacls 'D:\test-code\agent-gateway-v3\release' /remove:d Everyone /T /C
 
 验收标准：`icacls` 对安装器输出 `Mandatory Label\Medium Mandatory Level`，且不再出现 `Everyone:(DENY)(DC)`。
 
+> **已失效（2026-12-13）**：`WindowsLowIntegrityLauncher` 与文件隔离链路已删除，本条不再复发。历史上被递归标 Low 的目录（如 `release/`）不会自动恢复，需手动执行 `icacls <目录> /setintegritylevel (OI)(CI)M /T`。
+
 **复发来源（2026-12-08 定位）**
 
 不是外部工具，是产品自身的命令沙箱：

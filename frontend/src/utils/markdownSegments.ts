@@ -20,7 +20,11 @@ const segmentCache = new Map<string, string>();
 // 导致公式结构被拆散；这里显式放行，其余 HTML 仍按默认规则清洗。
 const SANITIZE_CONFIG = {
   ADD_TAGS: ['annotation', 'semantics'],
-  ADD_ATTR: ['encoding']
+  ADD_ATTR: ['encoding'],
+  // 放行 file:// 链接：用于把智能体引用的文件渲染成可点击引用；
+  // 点击由 MarkdownContent 拦截并转为工作区相对路径，不会真的导航到本地文件。
+  ALLOWED_URI_REGEXP:
+    /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|file):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i
 };
 
 // 代码块仍然在解析阶段产出语言标签、复制按钮与高亮，避免流式更新时操作 DOM

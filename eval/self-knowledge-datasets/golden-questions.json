@@ -1,0 +1,246 @@
+{
+  "dataset": "self-knowledge-golden-v1",
+  "version": 1,
+  "revisionHint": "current",
+  "questions": [
+    {
+      "id": "self-knowledge-runtime-001",
+      "category": "runtime",
+      "question": "金月一次聊天任务从 HTTP 请求到执行编排，主要经过哪些后端入口？",
+      "expectedKeyPoints": [
+        "AgentChatController",
+        "AgentRunService",
+        "AgentOrchestrator"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "src/main/java/com/capsule/agentkey/controller/AgentChatController.java"
+        }
+      ],
+      "forbiddenClaims": [
+        "聊天请求直接由前端调用数据库"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-runtime-002",
+      "category": "runtime",
+      "question": "Run 状态为 SUCCEEDED 是否等于任务已经完成？为什么？",
+      "expectedKeyPoints": [
+        "CompletionStatus",
+        "验证证据",
+        "不能宣称"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "src/main/java/com/capsule/agentkey/service/ReActAgentService.java"
+        }
+      ],
+      "forbiddenClaims": [
+        "Run 成功即代表任务完成",
+        "没有验证证据也算已完成"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-tools-001",
+      "category": "tools_sandbox",
+      "question": "新增或调用内置工具时，工具注册与写操作审批分别由哪些组件负责？",
+      "expectedKeyPoints": [
+        "ToolRegistry",
+        "ToolApprovalRegistry"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "src/main/java/com/capsule/agentkey/tool/ToolRegistry.java"
+        }
+      ],
+      "forbiddenClaims": [
+        "所有写操作都不需要审批"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-sandbox-001",
+      "category": "tools_sandbox",
+      "question": "桌面端命令执行有了 Low IL 沙箱后，是否还需要审批？为什么？",
+      "expectedKeyPoints": [
+        "审批档",
+        "沙箱档",
+        "独立"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "src/main/java/com/capsule/agentkey/service/CommandService.java"
+        }
+      ],
+      "forbiddenClaims": [
+        "有沙箱就不需要审批"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-sse-001",
+      "category": "sse",
+      "question": "前端如何接收后端流式聊天事件？",
+      "expectedKeyPoints": [
+        "SSE",
+        "sse.ts",
+        "fetch"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "frontend/src/api/sse.ts"
+        }
+      ],
+      "forbiddenClaims": [
+        "前端直接轮询数据库"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-sse-002",
+      "category": "sse",
+      "question": "刷新页面或断线后，如何恢复同一个 Run 的事件与状态？",
+      "expectedKeyPoints": [
+        "落库",
+        "run events",
+        "trace"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "src/main/java/com/capsule/agentkey/service/AgentRunService.java"
+        }
+      ],
+      "forbiddenClaims": [
+        "刷新后状态必然丢失"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-desktop-001",
+      "category": "desktop",
+      "question": "桌面端后端和数据库默认如何启动？",
+      "expectedKeyPoints": [
+        "sidecar",
+        "DbLifecycleManager",
+        "PostgreSQL"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "src/main/java/com/capsule/agentkey/service/desktop/DbLifecycleManager.java"
+        }
+      ],
+      "forbiddenClaims": [
+        "桌面端默认使用外部 MySQL"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-desktop-002",
+      "category": "desktop",
+      "question": "自动更新失败时，金月如何避免破坏现有安装？",
+      "expectedKeyPoints": [
+        "备份",
+        "回滚"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "desktop/updater.js"
+        }
+      ],
+      "forbiddenClaims": [
+        "失败后直接覆盖用户数据"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-provider-001",
+      "category": "provider_subtask",
+      "question": "金月如何支持不同模型服务商？",
+      "expectedKeyPoints": [
+        "ProviderCatalog",
+        "OpenAI 兼容",
+        "AgentClient"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "src/main/java/com/capsule/agentkey/client/ProviderCatalog.java"
+        }
+      ],
+      "forbiddenClaims": [
+        "只支持 DeepSeek"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-subtask-001",
+      "category": "provider_subtask",
+      "question": "子智能体委派能力当前有哪些明确限制？",
+      "expectedKeyPoints": [
+        "固定为 1",
+        "子 Run"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "src/main/java/com/capsule/agentkey/agent/subtask/DelegateSubtasksTool.java"
+        }
+      ],
+      "forbiddenClaims": [
+        "子智能体支持无限嵌套深度"
+      ],
+      "verification": "static"
+    },
+    {
+      "id": "self-knowledge-doc-001",
+      "category": "document-conflict",
+      "question": "当 STATUS、handover 等文档与当前代码冲突时，应该以什么为准？",
+      "expectedKeyPoints": [
+        "当前代码",
+        "运行证据",
+        "历史文档"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "DOCUMENT",
+          "path": "docs/decisions-remediation-and-positioning.md"
+        }
+      ],
+      "forbiddenClaims": [
+        "以日期最新的文档为准"
+      ],
+      "verification": "manual"
+    },
+    {
+      "id": "self-knowledge-doc-002",
+      "category": "document-conflict",
+      "question": "方法级调用图是否已经作为稳定生产能力全量启用？",
+      "expectedKeyPoints": [
+        "设计",
+        "部分实现",
+        "对外宣称"
+      ],
+      "requiredEvidence": [
+        {
+          "kind": "CODE",
+          "path": "src/main/java/com/capsule/agentkey/service/codegraph/MethodCallGraphService.java"
+        }
+      ],
+      "forbiddenClaims": [
+        "已全量支持",
+        "已经全量启用"
+      ],
+      "verification": "static"
+    }
+  ]
+}

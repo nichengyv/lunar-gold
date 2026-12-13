@@ -121,6 +121,13 @@ export function updateSessionPermission(sessionId: number, permission: string): 
     .then(unwrap);
 }
 
+/** 修改当前会话的模型：立即落库，切走再切回不会被旧模型覆盖 */
+export function updateSessionModel(sessionId: number, model: string, provider?: string): Promise<void> {
+  return http
+    .patch<never, ApiResponse<void>>(`/api/agent/sessions/${sessionId}/model`, { model, provider })
+    .then(unwrap);
+}
+
 /** 聊天附件上传（multipart，让浏览器自动设置 Content-Type） */
 export function uploadChatAttachment(formData: FormData): Promise<{ id: number; fileName: string }> {
   return http.post<never, ApiResponse<{ id: number; fileName: string }>>('/api/agent/chat/attachment', formData).then(unwrap);

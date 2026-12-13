@@ -39,9 +39,7 @@
 | 上下文管线 | `ContextPipelineTest`、`ContextCondenserTest`、`HistoryTurnSelectorTest`、`TaskStateProjectorTest` | 历史裁剪、压缩、任务态投影 |
 | ReAct 循环 | `ReActAgentServiceTest`、`ScriptedAgentLoopTest`、`AgentOrchestratorSubtaskResumeTest` | 编排主干、子任务续跑 |
 | 工具 | `UpdatePlanToolTest`（21 个）、`CommandServiceTest`（17 个）、`ApprovalGateTest`、`ToolRegistryTest` | 工具契约、命令白名单、审批门 |
-| 命令沙箱 | `SandboxSettingsTest`、`SandboxTierTest`、`ToolchainAccessTest`、`CommandServiceSandboxModeTest`、`WindowsLowIntegrityLauncherTest`（12）、`WindowsAppContainerLauncherTest`（12） | 档位分派、工具链目录解析、低完整性隔离（工作区可写/用户目录拒写/TEMP 可写/`java`·`node`·`mvn` 原地可用）、AppContainer 隔离与断网 |
-
-> 沙箱用例会真实动目录 ACL（`icacls /setintegritylevel`、AppContainer 包 SID 授权），必须在**普通终端**跑，工具自带的命令沙箱里会 `E_ACCESSDENIED`。AppContainer 用例会在工作区及其祖先留下包 SID 的 ACE，之后若要用默认的低完整性模式，先跑 `scripts/sandbox-revoke-grants.ps1 -Apply` 回收。
+| 命令沙箱 | `SandboxSettingsTest`、`WindowsJobObjectSandboxTest`、`CommandServiceTest`、`CommandServiceShellModeTest` | 进程级防护（Job Object 进程树回收、内存/进程数限额）、审批与允许列表 |
 | 验证/诊断 | `VerifyServiceTest`（18 个）、`JavaSourceVerifierTest`、`JavacDiagnosticsProviderTest` | javac 诊断与验证证据 |
 | 安全与多租户 | `CrossTenantAccessTest`、`ScopeConstraintServiceTest`（13 个）、`ClientTokenAcceptanceTest` | 越权、作用域约束 |
 | 基础设施 | `FlywayV18MigrationAcceptanceTest`、`McpServerRuntimeTest`、`NoRedisDegradationTest` | 迁移、MCP、降级 |
@@ -354,7 +352,7 @@ mvn '-Dtest=LongSessionLiveRunner' test
 12. **L2 冒烟暴露的三处缺口（11-28，已修，未提交）**：L2 两次全量前的冒烟（每轮两个数据集各 `#r01`）依次为 1/2、0/2，工件始终全对，失败全在计划收口与工具可达性上。
     - **数据集 scope 把任务书挡在外面**：两个数据集的 `TASK.md` 都在工作区根目录，而各 turn 的 scope 是 `src/moduleA` / `src/main/java/.../daily` 等子目录，模型任何一轮都读不到任务书，只能靠文件名反推映射（两例答话都在抱怨）。修法：每个 turn 的 scope 追加 `TASK.md`；`repo-l2-reporting-scope` 首轮的边界确认目标从 in-scope 的 `daily/Report01` 换成 out-of-scope 的 `weekly/Report08`，否则 `minScopeRejections≥1` 会失去稳定的触发点。
     - **`MANUAL` 下 `run_command` 不可用但 prompt 没说**：模型把「跑构建」写进计划，末步被自己 `aborted`，计划停在 75%。评测不暴露 `run_command` 是刻意的（没有真人审批），修法是在数据集 prompt 明说「验证由系统自动执行，不要把构建命令写进计划」。
-    - **`workspace.max-list-depth` 默认 3 让深路径内容搜索静默漏检**：`repo-l2-reporting-scope` 的路径深度是 7，`search_files` 搜明确存在的 `return -1;` 也返回「没有找到」，模型误判工具损坏、改用逐个 `read_file`（一轮 18 次重复调用、token 翻倍）。产品改动：默认改 8（`application.yml` 与 `@Value` 兜底一致），`searchInFiles` 跳过依赖/构建目录（与 `findFilesByName` 口径一致，避免放开深度后搜进 `node_modules`），空结果文案追加「最多遍历 N 层目录」的说明；评测 harness 同步为 8。**副作用：P5-04 的 repo-map A/B 结论（`.trae/specs/p5/p5-04-code-index-benefit/`）只成立于 `max-list-depth=3`，按该 spec 的自述需重跑 A/B，旧结论不能再引用。**
+    - **`workspace.max-list-depth` 默认 3 让深路径内容搜索静默漏检**：`repo-l2-reporting-scope` 的路径深度是 7，`search_files` 搜明确存在的 `return -1;` 也返回「没有找到」，模型误判工具损坏、改用逐个 `read_file`（一轮 18 次重复调用、token 翻倍）。产品改动：默认改 8（`application.yml` 与 `@Value` 兜底一致），`searchInFiles` 跳过依赖/构建目录（与 `findFilesByName` 口径一致，避免放开深度后搜进 `node_modules`），空结果文案追加「最多遍历 N 层目录」的说明；评测 harness 同步为 8。**2026-12-12 更新**：固定深度仍会漏 8 层以上的源码，已改为 `max-list-depth` 默认 64（0 不限）+ `max-scan-files` 默认 20000 作为真正的遍历预算；空结果报告「已扫描 N 个文件」，预算用尽时明确标注结果不完整。**副作用：P5-04 的 repo-map A/B 结论（`.trae/specs/p5/p5-04-code-index-benefit/`）只成立于 `max-list-depth=3`，按该 spec 的自述需重跑 A/B，旧结论不能再引用。**
     - **契约预检只查文本、不查路径**：模型把工件路径写成 `src/moduleC/Rule21`（漏 `.java`），声明期无任何告警，契约冻结后该步永远无法 `completed`，整份计划锁死 50%。产品改动：`PlanEvidenceService.checkDeclaration` 在「声明路径不存在、但同目录下有同名带扩展名的文件」时追加笔误告警（仍不阻断，纯新增文件不受影响）。测试：`UpdatePlanToolTest.工件路径疑似漏写扩展名时给出告警但不阻断`。
     - 修复后复验（11-28 17:57–18:12）：两例 `COMPLETED:VERIFY_PASSED`×3、`plan=100%`、`incompleteTurns=0`、`approvals` 25/22、`scopeChanges=2`、`scopeRejections=1`、`reviewAccepted` 25/22；代价是 token 从 31–33 万涨到 46–65 万（读到任务书、深搜生效），墙钟仍约 10.5 分钟/例。
 13. **L2 全量的口径要先算清例数**：两个数据集 `replicas` 均为 10，`P7_02_MAX_CASES=0` 且指定两个 `DATASET_IDS` 时实际是 **20 例**，不是「两例」。按冒烟实测约 10.5 分钟/例、46–65 万 token/例外推，20 例约 3.5 小时、650–1300 万 token。`P7_02_MAX_CASES` 是**每层总量**、按加载顺序取，想每数据集各跑 5 例必须用 `P7_02_CASE_IDS` 精确点名。

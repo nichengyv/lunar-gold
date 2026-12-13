@@ -29,7 +29,7 @@
       "version": "v1",
       "scenario": "tool-mcp",
       "path": "prompts/tool-notes/mcp-v1.md",
-      "sha256": "8604734469fec11b9f3754e125660ec4bbfce02c984657e42d2b043b81d1ae5f",
+      "sha256": "bbec681de7bd39daa84a292f35a24ffb2abb7ccbf601fb938cf48ca1f314b7b0",
       "default": true
     },
     {

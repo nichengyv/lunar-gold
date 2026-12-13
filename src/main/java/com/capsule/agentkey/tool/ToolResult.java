@@ -15,6 +15,8 @@ public class ToolResult {
     private String content;//成功时，工具返回的业务结果文本
     private String error;//失败时，存放错误描述
     private long costMs;//工具执行耗时
+    /** 工具副作用的撤回边界；由需要提示的工具填写，随 SSE 与运行事件持久化 */
+    private String sideEffectNotice;
 
     public static ToolResult ok(String content) {
         return ToolResult.builder().success(true).content(content).build();

@@ -73,3 +73,32 @@ test('聊天页只有四档推理强度，没有旧「深度」档', async ({ pa
   await expect(menu).not.toContainText('深度');
   await expect(page.getByText('执行预算')).toHaveCount(0);
 });
+
+test('设置页不展示命令执行规则，也不再请求命令设置接口', async ({ page }) => {
+  const browserErrors: string[] = [];
+  page.on('pageerror', (error) => browserErrors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') browserErrors.push(message.text());
+  });
+
+  await mockApi(page);
+  let commandSettingRequests = 0;
+  await page.route('**/api/settings/command', async (route) => {
+    commandSettingRequests += 1;
+    await route.fulfill({ json: ok(null) });
+  });
+
+  await page.goto('/settings');
+
+  await expect(page.getByRole('heading', { name: '默认工作权限' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '快捷键' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '命令执行', exact: true })).toHaveCount(0);
+  await expect(page.getByText('允许列表（每行一条）', { exact: true })).toHaveCount(0);
+  expect(commandSettingRequests).toBe(0);
+  expect(browserErrors).toEqual([]);
+
+  await page.screenshot({
+    path: test.info().outputPath('settings-without-command-rules.png'),
+    fullPage: true
+  });
+});

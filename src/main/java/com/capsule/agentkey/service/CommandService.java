@@ -80,8 +80,7 @@ public class CommandService {
     @Value("${workspace.command.extra-path:}")
     private String extraPathRaw;
 
-    /**
-     * 执行模式：shell=整条命令交给系统 shell（管道/串联/内联脚本都可用）；
+    /** 执行模式：shell=整条命令交给系统 shell（管道/串联/内联脚本都可用）；
      * restricted=token 化 + 程序白名单。默认 restricted，桌面端在 application-desktop.yml 切到 shell；
      * Web、多租户与测试保持 restricted，兜底不暴露 shell 能力。
      */
@@ -102,13 +101,6 @@ public class CommandService {
     /** 用户级允许/拒绝列表（P1-4）；测试手动 new 时为 null，回落到上面的配置 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private CommandSettingsService commandSettingsService;
-
-    /** 沙箱档位与隔离启动器（P2-3）；测试手动 new 时为 null，走宿主进程 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.capsule.agentkey.service.sandbox.SandboxSettings sandboxSettings;
-
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.capsule.agentkey.service.sandbox.SandboxLauncher sandboxLauncher;
 
     /** 项目级沙箱配置（`.lunargold/sandbox.json`）解析 */
     private static final ObjectMapper SANDBOX_JSON = new ObjectMapper();
@@ -247,45 +239,14 @@ public class CommandService {
         int timeout = clampTimeout(timeoutSeconds);
 
         // C3: Docker 沙箱——daemon 可用且不是 Windows 时，在容器里执行
-        // P2-3: Windows 且沙箱档位非 full 时，交给沙箱启动器（P2-7 起默认低完整性）；失败回退宿主进程
         ProcessBuilder pb = null;
-        Process process = null;
-        String sandboxFallback = null;
         if (shellMode) {
-            // 安全边界：审批 + 拒绝列表 + 沙箱；命令原样交给 shell，不再做参数级过滤
+            // 安全边界：审批 + 拒绝列表 + 允许列表；命令原样交给 shell，不再做参数级过滤
             checkShellPolicy(command);
             if (shouldUseDocker()) {
                 pb = buildDockerShellProcessBuilder(workDir, command, effectiveNetwork);
                 log.info("C3 沙箱模式: docker run /bin/sh -c (image={})", dockerImage);
-            } else if (useSandboxLauncher()) {
-                try {
-                    // P2-6：工具链目录/缓存目录仍然解析，用于环境变量与可写目录；
-                    // P2-7 起低完整性只把缓存与 TEMP 标成 Low，不再给安装目录授任何权限
-                    com.capsule.agentkey.service.sandbox.ToolchainAccess.Grants grants =
-                            com.capsule.agentkey.service.sandbox.ToolchainAccess.resolve(
-                                    hostEnvironment(), javaHomeRaw, mavenHomeRaw, extraPathRaw);
-                    java.util.Map<String, String> sandboxEnvironment =
-                            new java.util.LinkedHashMap<>(grants.environment());
-                    applyMavenBaseDir(sandboxEnvironment, workDir, root);
-                    process = sandboxLauncher.launch(new com.capsule.agentkey.service.sandbox.SandboxLauncher.Spec(
-                            shellArgv(command), workDir, sandboxSettings.tier(),
-                            effectiveNetwork, sandboxEnvironment,
-                            grants.readOnlyDirs(), grants.writableDirs()));
-                    log.info("P2-3 沙箱: {} 执行 tier={}, network={}", sandboxLauncher.name(),
-                            sandboxSettings.tier().wireName(), effectiveNetwork);
-                } catch (Exception e) {
-                    sandboxFallback = e.getMessage();
-                    sandboxSettings.markRuntimeFailure(sandboxFallback);
-                    log.warn("P2-3 沙箱: 启动器失败，回退宿主进程: {}", e.toString());
-                    // 放宽允许列表的前提是命令真的进了沙箱；回退到宿主前必须按未隔离规则复检
-                    ShellCommandPolicy.Decision fallback =
-                            ShellCommandPolicy.check(command, shellRules(), false);
-                    if (!fallback.allowed()) {
-                        throw new BusinessException("沙箱启动失败，且命令不在允许列表内：" + fallback.reason());
-                    }
-                }
-            }
-            if (process == null && pb == null) {
+            } else {
                 pb = buildShellProcessBuilder(command, workDir);
             }
         } else {
@@ -301,11 +262,9 @@ public class CommandService {
         }
 
         long start = System.currentTimeMillis();
-        boolean sandboxed = process != null;
+        Process process;
         try {
-            if (process == null) {
-                process = pb.start();
-            }
+            process = pb.start();
             // 立刻关闭 stdin：子进程若尝试读输入会收到 EOF 而不是挂起
             process.getOutputStream().close();
         } catch (IOException e) {
@@ -314,10 +273,7 @@ public class CommandService {
 
         // P4-01：挂进 OS 级沙箱。句柄 close() 时由内核回收整棵进程树，
         // 覆盖 descendants() 枚举不到的后台 daemon；接入失败会退化为 NONE，不影响命令本身。
-        // 沙箱启动器内部已在挂起态挂过 Job，这里不再重复 attach
-        ProcessSandbox.Handle sandboxHandle = sandboxed
-                ? ProcessSandbox.Handle.NOOP
-                : processSandbox.attach(process);
+        ProcessSandbox.Handle sandboxHandle = processSandbox.attach(process);
 
         log.info("执行命令: {} (cwd={}, timeout={}s)", command, cwd == null ? "." : cwd, timeout);
 
@@ -364,15 +320,8 @@ public class CommandService {
             }
 
             exitCode = running.isAlive() ? -1 : running.exitValue();
-            if (sandboxFallback != null) {
-                // 降级必须让用户和模型看见，不能假装隔离成功
-                output.append("\n[沙箱未生效，已回退宿主进程] ").append(sandboxFallback);
-            }
         } finally {
             sandboxHandle.close();
-            if (sandboxed) {
-                releaseSandboxProcess(running);
-            }
         }
 
         long duration = System.currentTimeMillis() - start;
@@ -426,35 +375,21 @@ public class CommandService {
         return ShellCommandPolicy.parse(shellAllowRaw, shellDenyRaw);
     }
 
-    /** shell 模式的审批前校验：拒绝列表优先，其次允许列表（沙箱生效时可放宽）；不启动进程 */
+    /** shell 模式的审批前校验：拒绝列表优先，其次允许列表；不启动进程 */
     private void checkShellPolicy(String command) {
-        boolean allowAny = useSandboxLauncher() && sandboxSettings.relaxAllowlist();
-        ShellCommandPolicy.Decision decision = ShellCommandPolicy.check(command, shellRules(), allowAny);
+        ShellCommandPolicy.Decision decision = ShellCommandPolicy.check(command, shellRules(), false);
         if (!decision.allowed()) {
             throw new BusinessException(decision.reason());
         }
     }
 
-    /** 当前是否交给沙箱启动器执行：shell 模式、档位声明隔离、启动器可用且不走 Docker */
-    private boolean useSandboxLauncher() {
-        return shellMode()
-                && sandboxSettings != null && sandboxLauncher != null
-                && sandboxSettings.tier().isolates()
-                && sandboxLauncher.supported()
-                && !shouldUseDocker();
-    }
-
     /**
-     * 解析本工作区的「是否允许联网」：项目级 {@code .lunargold/sandbox.json} 的 network 优先，
-     * 未配置或解析失败时回退到全局 {@code workspace.command.sandbox.network}。
+     * 容器沙箱是否允许联网：只取工作区 {@code .lunargold/sandbox.json} 的 network，
+     * 未配置即按断网处理（宿主机执行不看这个值）。
      */
     private boolean resolveNetworkAllowed(Path root) {
-        boolean global = sandboxSettings != null && sandboxSettings.networkAllowed();
         ProjectSandboxConfig cfg = loadProjectSandboxConfig(root);
-        if (cfg != null && cfg.hasNetworkOverride()) {
-            return cfg.networkValue();
-        }
-        return global;
+        return cfg != null && cfg.hasNetworkOverride() && cfg.networkValue();
     }
 
     /**
@@ -475,37 +410,6 @@ public class CommandService {
         } catch (Exception e) {
             log.warn("读取项目沙箱配置失败，回退全局值：{}", e.toString());
             return null;
-        }
-    }
-
-    /**
-     * P2-7：低完整性下工作区是 Low，{@code mvn.cmd} 从 cwd 逐级 {@code cd ..} 找 {@code .mvn} 时，
-     * 切到 Medium 父目录会被「禁止向上写」拒绝，stderr 会多出一行 {@code Access is denied.}。
-     * 这里按 mvn.cmd 自己的规则先算出它要找的目录（cwd 到工作区根之间最近的 {@code .mvn}，
-     * 找不到就是 cwd），用 {@code MAVEN_BASEDIR} 直接告诉它，省掉那段向上遍历。
-     */
-    private void applyMavenBaseDir(Map<String, String> environment, Path workDir, Path root) {
-        Path base = workDir;
-        for (Path cursor = workDir; cursor != null; cursor = cursor.getParent()) {
-            if (Files.isDirectory(cursor.resolve(".mvn"))) {
-                base = cursor;
-                break;
-            }
-            if (cursor.equals(root)) {
-                break;
-            }
-        }
-        environment.put("MAVEN_BASEDIR", base.toString());
-    }
-
-    /** 沙箱进程的句柄需要显式释放（Process 本身没有 close） */
-    private static void releaseSandboxProcess(Process process) {
-        if (process instanceof AutoCloseable closeable) {
-            try {
-                closeable.close();
-            } catch (Exception ignore) {
-                // 进程已结束，释放失败不影响结果
-            }
         }
     }
 
@@ -739,9 +643,37 @@ public class CommandService {
         return dirs;
     }
 
+    /**
+     * 环境探测：按真实查找顺序定位程序（不执行、不校验白名单）。
+     * 供 probe_toolchain 使用，让模型不必用 run_command 试探 where / --version。
+     */
+    public java.util.Optional<Path> locateProgram(String raw) {
+        String name = raw == null ? "" : raw.trim();
+        if (name.isEmpty() || name.contains("/") || name.contains("\\")) {
+            return java.util.Optional.empty();
+        }
+        boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+        List<String> suffixes = windows
+                ? Arrays.asList(".exe", ".cmd", ".bat", "")
+                : List.of("");
+        for (Path dir : searchDirs()) {
+            for (String suffix : suffixes) {
+                Path candidate = dir.resolve(name + suffix);
+                if (Files.isRegularFile(candidate)) {
+                    return java.util.Optional.of(candidate);
+                }
+            }
+        }
+        return java.util.Optional.empty();
+    }
+
+    /** 环境探测：参与程序查找的目录（按优先级） */
+    public List<Path> programSearchDirs() {
+        return List.copyOf(searchDirs());
+    }
+
     /** JDK 目录：配置项 → JAVA_HOME */
-    private Path resolveJavaHome() {
-        Path configured = existingDir(javaHomeRaw);
+    private Path resolveJavaHome() {        Path configured = existingDir(javaHomeRaw);
         return configured != null ? configured : existingDir(System.getenv("JAVA_HOME"));
     }
 
@@ -994,6 +926,11 @@ public class CommandService {
         Path mavenHome = resolveMavenHome();
         if (mavenHome != null) {
             env.put("MAVEN_HOME", mavenHome.toString());
+            // 只设 MAVEN_HOME 不够：命令是以裸名 mvn 交给 cmd 执行的，PATH 里没有 bin 就会
+            // 报「'mvn' 不是内部或外部命令」，所以和 JDK 一样把 bin 前置进 PATH
+            String oldPath = env.get("PATH");
+            env.put("PATH",
+                    mavenHome.resolve("bin") + File.pathSeparator + (oldPath == null ? "" : oldPath));
         }
         return env;
     }

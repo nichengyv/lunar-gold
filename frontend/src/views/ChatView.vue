@@ -38,6 +38,7 @@
                 :key="m.id"
                 :ref="(el) => registerMessageEl(m.id, el)"
                 :msg="m"
+                :failed-reply="failedReplyFor(m)"
                 :data-msg-id="m.id"
                 @open-change="openChangeFromMessage"
               />
@@ -81,9 +82,6 @@
           >
             <Icon name="arrow-down" :size="16" />
           </button>
-
-          <!-- 待审查改动：仅桌面端有文件写入，网页端不展示审查流 -->
-          <PendingChangesCard v-if="hasLocalWorkspace" />
 
           <!-- 第六十八批 A2 / P5-12-4：危险工具审批卡片常驻输入区上方；多项时按队列展示并给计数 -->
           <div
@@ -136,15 +134,22 @@
             </button>
           </div>
 
-          <!-- R8d：上一任务未完成时才出现；清除后本轮及后续不再关联它 -->
-          <div v-if="pendingTaskState && !chat.isProcessing" class="task-state-banner">
-            <span class="task-state-banner-text">
-              上一任务未完成：<strong>{{ pendingTaskState.objective }}</strong>
-            </span>
-            <button class="task-state-banner-btn" @click="clearPendingTaskState">清除</button>
-          </div>
-
-          <div class="input-bar">
+          <div class="composer-area">
+            <!-- 待审查入口与输入框同排；展开后文件抽屉向入口右侧延伸 -->
+            <PendingChangesCard v-if="hasLocalWorkspace" />
+            <div
+              class="input-bar composer-dock"
+              :class="composerExpanded ? 'is-expanded' : 'is-collapsed'"
+            >
+            <ComposerFace :expanded="composerExpanded" @toggle="toggleComposer" />
+            <div v-if="composerExpanded" id="chat-composer-bubble" class="composer-bubble">
+            <!-- 未配置 Key：输入框整体换成配置引导，避免用户输入后才被拦下 -->
+            <button
+              v-if="modelsLoaded && modelOptions.length === 0"
+              class="model-setup-hint"
+              @click="goConfigureModel"
+            >你还没有配置 key 哦，点击开始配置你的模型</button>
+            <template v-else>
             <!-- 上排：textarea + 右侧紧凑按钮 -->
             <div class="input-bar-row-top">
               <div
@@ -217,7 +222,8 @@
                   ref="inputEl"
                   v-model="inputText"
                   rows="1"
-                  :placeholder="chat.pendingUserQuestion ? '选择上方选项，或直接输入你的回答…' : '输入消息，/ 查看命令，@ 引用文件或资料...'"
+                  :placeholder="chat.pendingUserQuestion ? '输入回答…' : '输入消息…'"
+                  title="输入消息；/ 查看命令；@ 引用文件、资料或会话"
                   @keydown="onKeydown"
                   @input="autoResize"
                   @click="onInputClick"
@@ -229,25 +235,21 @@
                   <span>松开即可上传文件</span>
                 </div>
               </div>
-              <input ref="fileEl" type="file" style="display: none" @change="onFileChange">
-              <button class="btn-attach btn-mini" title="上传文件" aria-label="上传文件" @click="fileEl?.click()">
-                <Icon name="paperclip" :size="12" />
-              </button>
-              <button v-if="chat.isProcessing" class="btn-stop btn-mini" title="停止" aria-label="停止生成" @click="chat.stopGenerating()">
-                <Icon name="stop" :size="11" />
-              </button>
-              <button v-else class="btn-send btn-mini" title="发送" aria-label="发送消息" @click="onSend">
-                <Icon name="send" :size="11" />
-              </button>
             </div>
 
-            <!-- 下排：模型 / 推理档位 / 工作权限，放在输入框下方（与 Trae、DeepSeek 一致） -->
+            <!-- 下排：附件 / 模型 / 推理档位 / 工作权限 / 发送 -->
             <div class="input-bar-row-bottom">
               <div class="input-bar-footer">
+                <input ref="fileEl" type="file" style="display: none" @change="onFileChange">
+                <button class="btn-attach btn-mini" title="上传文件" aria-label="上传文件" @click="fileEl?.click()">
+                  <Icon name="plus" :size="13" />
+                  <Icon name="chevron-down" class="pill-chevron" :size="10" />
+                </button>
                 <!-- 模型 -->
-                <el-dropdown v-if="modelOptions.length" class="pill-dropdown" trigger="click" @command="onModelChange">
+                <el-dropdown v-if="modelOptions.length" class="pill-dropdown model-picker" trigger="click" popper-class="model-picker-popper" @command="onModelChange">
                   <span class="chat-pill chat-pill-btn" :title="`切换对话模型：${chat.model}`">
                     <Icon name="cpu" :size="11" /> {{ chat.model }}
+                    <Icon name="chevron-down" class="pill-chevron" :size="10" />
                   </span>
                   <template #dropdown>
                     <el-dropdown-menu>
@@ -259,16 +261,18 @@
                 </el-dropdown>
                 <router-link
                   v-else
-                  to="/settings"
-                  class="chat-pill chat-pill-btn"
+                  :to="{ path: '/settings', query: { tab: 'models' } }"
+                  class="chat-pill chat-pill-btn model-picker"
                   title="尚未配置模型，前往 设置 → 模型服务 添加 API Key"
                 >
                   <Icon name="cpu" :size="11" /> 配置模型
+                  <Icon name="chevron-down" class="pill-chevron" :size="10" />
                 </router-link>
                 <!-- 推理强度：模型原生参数，页面上唯一的推理控件 -->
                 <el-dropdown class="pill-dropdown" trigger="click" @command="onReasoningChange">
                   <span class="chat-pill chat-pill-btn" :title="reasoningTitle">
                     <Icon name="sparkles" :size="11" /> {{ reasoningLabel }}
+                    <Icon name="chevron-down" class="pill-chevron" :size="10" />
                   </span>
                   <template #dropdown>
                     <el-dropdown-menu>
@@ -285,6 +289,7 @@
                 <el-dropdown class="pill-dropdown" trigger="click" @command="onPermissionChange">
                   <span class="chat-pill chat-pill-btn" :title="`调整工作权限：${permissionLabel}`">
                     <Icon name="shield" :size="11" /> {{ permissionLabel }}
+                    <Icon name="chevron-down" class="pill-chevron" :size="10" />
                   </span>
                   <template #dropdown>
                     <el-dropdown-menu>
@@ -294,8 +299,17 @@
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
+                <button v-if="chat.isProcessing" class="btn-stop btn-mini" title="停止" aria-label="停止生成" @click="chat.stopGenerating()">
+                  <Icon name="stop" :size="11" />
+                </button>
+                <button v-else class="btn-send btn-mini" title="发送" aria-label="发送消息" @click="onSend">
+                  <Icon name="send" :size="11" />
+                </button>
 
               </div>
+            </div>
+            </template>
+            </div>
             </div>
           </div>
         </div>
@@ -344,6 +358,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { isBatchApprovable, normalizeReasoningEffort, useChatStore } from '../stores/chat';
 import { confirmFullPermission } from '../utils/fullPermission';
@@ -352,9 +367,8 @@ import { useProjectStore } from '../stores/project';
 import * as workspaceApi from '../api/workspace';
 import * as knowledgeApi from '../api/knowledge';
 import * as settingsApi from '../api/settings';
-import * as agentApi from '../api/agent';
 import type { ModelInfo } from '../api/settings';
-import type { TaskStateInfo } from '../api/agent';
+import type { UiMessage } from '../types/api';
 import { createFrameThrottle } from '../utils/frameThrottle';
 import { trapTabKey } from '../utils/focusTrap';
 import { isReducedMotion } from '../utils/motion';
@@ -367,6 +381,7 @@ import PendingChangesCard from '../components/PendingChangesCard.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import AskUserCard from '../components/AskUserCard.vue';
 import SessionRulesDialog from '../components/SessionRulesDialog.vue';
+import ComposerFace from '../components/ComposerFace.vue';
 import Icon from '../components/Icon.vue';
 import type { DocumentInfo } from '../types/api';
 import type { PermissionLevel, ReasoningEffort } from '../types/chat';
@@ -396,6 +411,23 @@ const inputText = ref('');
 const messagesEl = ref<HTMLElement>();
 const inputEl = ref<HTMLTextAreaElement>();
 const fileEl = ref<HTMLInputElement>();
+const composerExpanded = ref(true);
+
+function focusComposer() {
+  composerExpanded.value = true;
+  void nextTick(() => {
+    resizeInput();
+    inputEl.value?.focus();
+  });
+}
+
+function toggleComposer() {
+  if (composerExpanded.value) {
+    composerExpanded.value = false;
+    return;
+  }
+  focusComposer();
+}
 
 // ——— P5-11-3：长会话窗口化渲染 ———
 /** 超过这个条数才启用窗口化；更短的会话保持全量渲染，行为与改造前一致 */
@@ -496,21 +528,48 @@ interface SlashCommand {
   run: (args: string) => void;
 }
 
+// ——— 首启：模型未配置时把输入框换成配置引导 ———
+const router = useRouter();
+const modelsLoaded = ref(false);
+
+function goConfigureModel() {
+  router.push({ path: '/settings', query: { tab: 'models' } });
+}
+
+/**
+ * 模型校正：只有「当前模型不在可用列表」时才兜底换模型。
+ *
+ * <p>旧会话里可能记着已下线的模型名（例如该 Key 没有 deepseek-chat），原样发出去必然 404；
+ * 已经可用的模型一律不动——用户选了什么就发什么，不允许被静默改写。
+ */
+function reconcileModelSelection() {
+  if (!modelOptions.value.length) return;
+  if (modelOptions.value.some((m) => m.id === chat.model)) return;
+  const fallback = modelOptions.value.find((m) => m.id === chat.defaultModel)
+    ?? modelOptions.value[0];
+  if (!fallback) return;
+  const previous = chat.model;
+  chat.setModel(fallback.id, fallback.provider);
+  if (previous) {
+    ElMessage.info(`原模型「${previous}」已不可用，已切换到「${fallback.id}」`);
+  }
+}
+
 async function loadModelOptions() {
   try {
     const list = await settingsApi.listModels();
     modelOptions.value = list.filter((m) => m.available);
-    // 当前模型不在可用列表（只配了代理/新厂商，或旧会话记的是别家模型）时切到第一个可用模型，
-    // 否则请求会带着一个该服务不存在的模型名发出去
-    if (modelOptions.value.length > 0
-        && !modelOptions.value.some((m) => m.id === chat.model)) {
-      const first = modelOptions.value[0];
-      chat.setModel(first.id, first.provider);
-    }
+    reconcileModelSelection();
   } catch {
     // 后端未就绪：保持空列表，不阻塞聊天页
+  } finally {
+    // 拉取结束后空态才能判断「没有模型」还是「还在检查」，避免闪一下配置引导
+    modelsLoaded.value = true;
   }
 }
+
+// 切会话时 chat.model 会恢复成会话里存的值；旧会话可能存着已下线模型，这里再校验一次
+watch([() => chat.model, modelOptions], () => reconcileModelSelection());
 
 const MODEL_ALIASES: Record<string, string> = {};
 
@@ -881,42 +940,13 @@ watch(
   }
 );
 
-// ——— R8d：上一任务未完成的横幅。只在会话切换与任务结束时刷新，运行中隐藏 ———
-const pendingTaskState = ref<TaskStateInfo | null>(null);
-
-async function refreshPendingTaskState() {
-  const sessionId = chat.currentSessionId;
-  if (!sessionId || chat.isProcessing) {
-    pendingTaskState.value = null;
-    return;
-  }
-  try {
-    pendingTaskState.value = await agentApi.getTaskState(sessionId);
-  } catch {
-    // 任务态只是辅助提示，失败不影响对话
-    pendingTaskState.value = null;
-  }
+// 失败标记挂在提问气泡上：找到紧邻的下一条失败回复
+function failedReplyFor(m: UiMessage): UiMessage | undefined {
+  if (m.role !== 'user') return undefined;
+  const idx = chat.messages.findIndex((x) => x.id === m.id);
+  const next = idx >= 0 ? chat.messages[idx + 1] : undefined;
+  return next && next.role === 'assistant' && next.failed ? next : undefined;
 }
-
-async function clearPendingTaskState() {
-  const sessionId = chat.currentSessionId;
-  if (!sessionId) return;
-  try {
-    await agentApi.clearTaskState(sessionId);
-    pendingTaskState.value = null;
-    ElMessage.success('已清除上一任务状态');
-  } catch {
-    ElMessage.error('清除失败，请重试');
-  }
-}
-
-watch(
-  () => [chat.currentSessionId, chat.isProcessing] as const,
-  () => {
-    void refreshPendingTaskState();
-  },
-  { immediate: true }
-);
 
 // 第六十八批 A2 / P5-12-4：当前会话所有**未处理**待审批项按队列渲染——
 // 已 resolved 的审批留在数组里给 resolved 态过渡用，队列必须过滤掉。
@@ -1424,9 +1454,11 @@ function onGlobalKeydown(e: KeyboardEvent) {
   }
   // Ctrl/Cmd+K：随时聚焦输入框（弹窗打开时让位给弹窗）
   if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
-    if (document.querySelector('.el-overlay')) return;
+    const hasVisibleOverlay = Array.from(document.querySelectorAll<HTMLElement>('.el-overlay'))
+      .some((el) => el.getClientRects().length > 0);
+    if (hasVisibleOverlay) return;
     e.preventDefault();
-    inputEl.value?.focus();
+    focusComposer();
     return;
   }
   // Ctrl/Cmd+/：查看快捷键
@@ -1677,7 +1709,7 @@ function preventStrayFileDrop(e: DragEvent) {
 .scroll-bottom-btn {
     position: absolute;
     right: 24px;
-    bottom: 92px;
+    bottom: 124px;
     z-index: 5;
     width: 36px;
     height: 36px;
@@ -1822,6 +1854,192 @@ function preventStrayFileDrop(e: DragEvent) {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+}
+
+/* 圆脸输入区：收起时停在会话右下角，展开后由圆脸引出漫画发言气泡 */
+/* 审查入口、输入气泡与圆脸共用底部一行；没有审查任务时布局与原来一致 */
+.composer-area {
+    display: flex;
+    align-items: flex-end;
+    justify-content: flex-start;
+    gap: 12px;
+    flex-shrink: 0;
+    min-width: 0;
+    padding: 12px 20px 10px;
+}
+
+.input-bar.composer-dock {
+    box-sizing: border-box;
+    align-self: auto;
+    flex-shrink: 0;
+    gap: 0;
+    margin-left: auto;
+    padding: 0;
+    background: transparent;
+}
+
+.input-bar.composer-dock.is-collapsed {
+    width: 64px;
+    height: 64px;
+    align-items: center;
+    justify-content: center;
+}
+
+.input-bar.composer-dock.is-expanded {
+    display: grid;
+    flex: 0 1 396px;
+    grid-template-columns: minmax(0, 1fr) 64px;
+    align-items: end;
+    gap: 12px;
+    width: 396px;
+    max-width: calc(100% - 16px);
+    min-width: 0;
+}
+
+.composer-dock .composer-face {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+.composer-bubble {
+    position: relative;
+    grid-column: 1;
+    grid-row: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 94px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 20px 20px 20px 8px;
+    background: var(--surface);
+}
+
+.composer-bubble::before {
+    content: '';
+    position: absolute;
+    right: -8px;
+    bottom: 18px;
+    width: 16px;
+    height: 16px;
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    border-bottom-right-radius: 4px;
+    background: var(--surface);
+    transform: rotate(-45deg);
+}
+
+/* 未配置 Key：输入区变成一条可点击的配置提示 */
+.model-setup-hint {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 72px;
+    padding: 0 8px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+    font-family: inherit;
+    text-align: center;
+    cursor: pointer;
+    transition: color .2s;
+}
+
+.model-setup-hint:hover {
+    color: var(--primary);
+}
+
+.composer-dock .input-bar-row-top,
+.composer-dock .input-wrapper,
+.composer-dock .input-bar-row-bottom,
+.composer-dock .input-bar-footer {
+    min-width: 0;
+}
+
+.composer-dock .input-bar-row-top { flex: 1; }
+.composer-dock .input-wrapper { flex: 1; }
+
+.input-bar.composer-dock textarea,
+.input-bar.composer-dock textarea:focus {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    background: transparent;
+}
+
+.composer-dock .input-bar-footer {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 2px;
+    overflow: visible;
+}
+
+.composer-dock .input-bar-footer .chat-pill {
+    min-width: 0;
+    padding: 3px 5px;
+    overflow: hidden;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    text-overflow: ellipsis;
+    transition: background var(--dur-fast), color var(--dur-fast);
+}
+
+.composer-dock .input-bar-footer .chat-pill:hover {
+    border: none;
+    background: var(--surface-hover);
+    color: var(--text);
+}
+
+.composer-dock .input-bar-footer .pill-chevron {
+    display: inline-flex;
+    flex-shrink: 0;
+    opacity: .6;
+}
+
+.composer-dock .input-bar-footer .model-picker {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.composer-dock .input-bar-footer .model-picker.chat-pill,
+.composer-dock .input-bar-footer .model-picker .chat-pill {
+    max-width: 100%;
+}
+
+.composer-dock .input-bar-footer > .pill-dropdown:not(.model-picker) { flex-shrink: 0; }
+
+.composer-dock .input-bar-footer .btn-attach.btn-mini {
+    min-width: 0;
+    height: 26px;
+    padding: 3px 5px;
+    gap: 3px;
+    flex-shrink: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+}
+
+.composer-dock .input-bar-footer .btn-attach.btn-mini:hover {
+    border: none;
+    background: var(--surface-hover);
+    color: var(--text);
+}
+
+.composer-dock .input-bar-footer .btn-send.btn-mini,
+.composer-dock .input-bar-footer .btn-stop.btn-mini {
+    height: 26px;
+    min-width: 28px;
+    padding: 4px 6px;
+    flex-shrink: 0;
+    border-radius: 6px;
 }
 
 /* 命令 / @ 引用弹出面板：浮在输入框上方（含附件区），不挤动消息列表 */

@@ -19,6 +19,8 @@ import org.springframework.stereotype.Component;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * M1：用户自助 MCP server 的运行时生命周期。
@@ -49,6 +51,18 @@ public class McpServerRuntime {
     /** serverId → 已建立连接；只保存启用且尝试连接过的记录 */
     private final Map<Long, Managed> managed = new ConcurrentHashMap<>();
 
+    /**
+     * 启动期连接用户 MCP server 的专用线程。
+     * stdio server 往往要先 npx 拉包（实测可达 20 秒以上，离线时更久），
+     * 若在 ApplicationReadyEvent 回调里同步等待，会阻塞 readiness 状态翻转，
+     * 桌面壳的健康检查会一直拿到 503，用户只能盯着「正在启动本地服务」干等。
+     */
+    private final ExecutorService bootstrapExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "mcp-bootstrap");
+        t.setDaemon(true);
+        return t;
+    });
+
     public McpServerRuntime(McpClientFactory clientFactory,
                             McpToolBridge toolBridge,
                             McpHealthMonitor healthMonitor,
@@ -73,8 +87,23 @@ public class McpServerRuntime {
         if (!capabilityService.has(Capability.MCP_READ)) {
             return;
         }
-        for (McpServer server : repository.findByEnabledTrueOrderByIdAsc()) {
-            reload(server);
+        List<McpServer> servers = repository.findByEnabledTrueOrderByIdAsc();
+        if (servers.isEmpty()) {
+            return;
+        }
+        // 后台连：桌面壳只等 readiness，不等外部进程拉起
+        try {
+            bootstrapExecutor.execute(() -> {
+                for (McpServer server : servers) {
+                    try {
+                        reload(server);
+                    } catch (Exception e) {
+                        log.warn("用户 MCP server [{}] 启动连接异常: {}", server.getName(), e.getMessage());
+                    }
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            log.debug("应用正在关闭，跳过 MCP server 启动连接");
         }
     }
 
@@ -139,6 +168,8 @@ public class McpServerRuntime {
 
     @PreDestroy
     public synchronized void closeAll() {
+        // 先停掉后台引导，避免关窗过程中还在拉起外部进程
+        bootstrapExecutor.shutdownNow();
         for (Long id : List.copyOf(managed.keySet())) {
             disconnectInternal(id);
         }

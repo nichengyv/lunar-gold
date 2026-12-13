@@ -87,13 +87,15 @@ describe('replayRunEvents', () => {
       event('TOOL_CALL', { tool: 'read_file', args: '{"path":"a.txt"}' }, 1),
       event('TOOL_RESULT', { tool: 'read_file', success: true, content: '内容' }, 2),
       event('TOOL_CALL', { tool: 'run_command', args: '{"command":"ls"}' }, 3),
-      event('TOOL_RESULT', { tool: 'run_command', success: false, error: '退出码 1' }, 4)
+      event('TOOL_RESULT', { tool: 'run_command', success: false, error: '退出码 1',
+        sideEffectNotice: '网络与数据库副作用不可撤回' }, 4)
     ]);
 
     expect(recovered.tools.map((t) => [t.name, t.status, t.result, t.error])).toEqual([
       ['read_file', 'success', '内容', undefined],
       ['run_command', 'error', undefined, '退出码 1']
     ]);
+    expect(recovered.tools[1].sideEffectNotice).toBe('网络与数据库副作用不可撤回');
   });
 
   it('文件变更由成功的写工具推导，同一路径只登记一次', () => {

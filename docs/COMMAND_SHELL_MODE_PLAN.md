@@ -1,6 +1,6 @@
 # 命令执行对齐 shell 方案（P1 已完成）
 
-> 更新日期：2026-12-06。状态：P1 已完成（P1-1～P1-5）；P2 沙箱已完成（桌面端默认 `workspace-write`，选型与验收见 [SANDBOX_PLAN.md](SANDBOX_PLAN.md)）；P3 审批体验未开始。
+> 更新日期：2026-12-06。状态：P1 已完成（P1-1～P1-5）；P2 沙箱已完成（桌面端默认 `workspace-write`，选型与验收见 [SANDBOX_PLAN.md](SANDBOX_PLAN.md)）；P3 审批体验已收口，交付命令动作标识与完整命令复制。
 > 关联文档：[architecture/03-tools-approval-sandbox.md](architecture/03-tools-approval-sandbox.md)、[architecture/09-security.md](architecture/09-security.md)、[decisions-remediation-and-positioning.md](decisions-remediation-and-positioning.md)、[operations.md](operations.md)。
 
 ## 背景
@@ -32,7 +32,7 @@
 
 - 不在设置页暴露「shell / 非 shell」选择；`restricted` 仅作为服务端兜底配置保留。
 - 不在本阶段实现文件系统/网络级沙箱（Windows AppContainer、Docker 全量接管等）。
-- 不做按前缀「始终允许并自动执行」的记忆（P3 再评估）。
+- 不做按前缀「始终允许并自动执行」的记忆。
 - 不改 MCP 工具、文件工具的审批语义。
 
 ## 现状事实（代码位置）
@@ -55,7 +55,7 @@
 |---|---|---|
 | P1 | shell 统一执行 + 允许/拒绝列表 + 权限档位审批 | 审批 + 列表 |
 | P2 | 沙箱（进程/文件/网络隔离）与「工作区可写」档位 | 沙箱 |
-| P3 | 审批体验：风险标注、前缀记忆、历史回放 | 用户知情 |
+| P3 | 审批体验：命令动作标识、完整命令复制 | 用户知情 |
 
 ## P1 详细设计
 
@@ -169,12 +169,12 @@
 - P2-7（已完成）：改用低完整性（Low IL）启动器，`java`/`mvn`/`node` **原地可用、零目录授权**；AppContainer 降为 `windows-launcher=appcontainer` 的严格模式且不再授权工具链目录；
 - P2-8（已完成）：桌面端默认档从 `full` 切到 `workspace-write`；修复 `markLow` 的 WO 回退触发条件（icacls `/C` 部分失败退出码仍为 0）；真机冒烟 `git`/`mvn` 在 Low IL 下可用，全量 1074 例通过。
 
-## P3：审批体验（未开始）
+## P3：审批体验（已收口）
 
-- 风险标注：写文件、删文件、网络、提权、长时间运行；
-- 命令历史可回放、可复制；
-- 被拒命令给出替代方案建议；
-- 按前缀记忆（需与沙箱一起评估，不单独开放）。
+- 交付范围：参考 Roo Code、OpenCode、Continue、Cline、Codex 的审批前知情原则，命令卡片展示「执行命令」动作标识，并支持复制完整命令；复用现有 `preview.command` 与剪贴板工具，不改后端契约。
+- 历史回看/回放不做：使用场景偏小，现有审批记录满足当前需求，不为此扩展历史接口或 preview 快照。
+- 持久前缀及项目级精确命令授权不做：主要价值是减少手动审批档的重复确认，对当前产品的通用收益有限，保留现有权限档位即可。
+- 风险细分不在本阶段扩展；现有权限档位、审批语义与沙箱行为保持不变。P3 不留后续实施待办。
 
 ## 安全与风险
 
@@ -201,9 +201,9 @@
 
 ### 前端
 
-- `vue-tsc --noEmit` 通过；`vitest run` 21 文件 / 167 例通过。
-- 浏览器验收：`/settings` 可见「命令执行」区块、允许/拒绝输入框与「保存命令规则」按钮，无报错。
-- 未新增 `SettingsView` 组件测试：该页面依赖较多接口与 Element Plus 组件，本批以类型检查 + 浏览器验收覆盖；`ApprovalCard.test` 9 例继续覆盖命令展示。
+- `vue-tsc --noEmit` 通过；`vitest run` 21 文件 / 168 例通过。
+- 设置页不再展示冗余的「命令执行」区块；后端策略与接口保留。
+- `ApprovalCard.test` 10 例覆盖命令风险标识、完整命令复制及既有审批行为；Edge `approval.spec.ts` 6 例通过，已验证剪贴板读回、控制台无错误并留存截图。
 
 ### 手工验收清单
 
@@ -228,7 +228,7 @@
 | P1-4 设置与迁移 | 已完成 | `V35` 迁移两列；`GET/PUT /api/settings/command`；设置页「命令执行」区块（允许/拒绝列表 + 内置拒绝只读展示 + 保存即校验）；执行侧经 `WorkspaceContext.userId` 读取用户规则，无记录时回落内置默认；`CommandSettingsServiceTest` 5 例 | — |
 | P1-5 文档与验收 | 已完成 | 验收清单按「自动化已验证 / 待端到端」分列；`operations.md` 新增命令执行章节、4 个环境变量、V33～V35 迁移记录；`STATUS.md` 记录 P1 完成与能力边界 | — |
 | P2 沙箱 | 已完成（桌面端默认 `workspace-write`） | P2-1 档位模型；P2-2 AppContainer 启动器；P2-3 接入执行链；P2-4 网络默认关闭 + 服务端开关；P2-5 全量回归 1056 例通过、`restricted` 暂不移除；P2-6 授权方案被推翻并回收；P2-7 低完整性启动器，`java`/`mvn`/`node` 原地可用；P2-8 桌面端默认档切 `workspace-write`，真机 `git`/`mvn` 验证通过，全量 1074 例通过 | 项目级网络开关 |
-| P3 审批体验 | 未开始 | — | 风险标注、历史回放、前缀记忆 |
+| P3 审批体验 | 已完成并收口 | 命令审批动作标识、完整命令复制；前端 168 例与 Edge 审批 E2E 6 例通过 | —；历史回看、持久命令授权与风险细分均不做 |
 
 ## 已定决策
 

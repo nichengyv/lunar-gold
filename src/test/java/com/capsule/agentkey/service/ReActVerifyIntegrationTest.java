@@ -10,6 +10,7 @@ import com.capsule.agentkey.mcp.McpToolBridge;
 import com.capsule.agentkey.repository.AgentRuleRepository;
 import com.capsule.agentkey.repository.PendingFileChangeRepository;
 import com.capsule.agentkey.tool.FileChange;
+import com.capsule.agentkey.tool.RunCommandTool;
 import com.capsule.agentkey.tool.ToolRegistry;
 import com.capsule.agentkey.tool.WriteFileTool;
 import com.capsule.agentkey.verify.VerifyResult;
@@ -43,6 +44,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.nullable;
 
 /**
  * P5-06：真实 ReAct 循环中的项目验证闭环——失败回灌、修复通过、重试预算与状态区分。
@@ -140,12 +142,9 @@ class ReActVerifyIntegrationTest {
     }
 
     /**
-     * A 方案不变式：完成判定必须基于当次新鲜验证。
-     * 轮内验证 PASSED 之后，工作区仍可能被 run_command 的副作用改动（删/改文件、跑脚本），
-     * 而变更版本只统计文件工具落地，verifyCoversLatestChange() 会误判「已覆盖最新变更」。
-     * 旧实现因此在收尾沿用上一次 PASSED → COMPLETED:VERIFY_PASSED（假通过）。
-     * 现在只要求「本次运行改动过工作区」，收尾就必须重新验证；这里让收尾那次验证失败，
-     * 断言结论绝不会退化成 VERIFY_PASSED。
+     * 验证通过后收尾必须重新验证不得沿用旧结论。
+     * 即使 run_command 文件副作用已经纳入 changeEpoch，候选完成仍统一重验，
+     * 保证最终结论来自当次工作区状态，而不是较早的 PASSED。
      */
     @Test
     void 验证通过后收尾必须重新验证不得沿用旧结论() throws Exception {
@@ -163,6 +162,41 @@ class ReActVerifyIntegrationTest {
         assertEquals(ReActAgentService.CompletionStatus.INCOMPLETE, run.completion().status());
         assertTrue(run.verifyEvents().size() >= 2,
                 "收尾必须重新验证，实际验证次数=" + run.verifyEvents().size());
+    }
+
+    @Test
+    void commandSideEffectBumpsChangeEpochAndRequiresFreshVerification() throws Exception {
+        writeVerifyConfig();
+        List<long[]> verificationEpochs = new ArrayList<>();
+        CommandService commandService = mock(CommandService.class);
+        when(commandService.run(anyString(), anyString(), nullable(String.class), any(), any()))
+                .thenAnswer(invocation -> {
+                    String command = invocation.getArgument(1);
+                    if ("mutate".equals(command)) {
+                        Files.writeString(workspace.resolve("src/main/java/Ok.java"),
+                                "public class Ok {} // changed by command");
+                    } else {
+                        com.capsule.agentkey.tool.WorkspaceContext ctx =
+                                com.capsule.agentkey.tool.WorkspaceContext.get();
+                        if (ctx != null) {
+                            verificationEpochs.add(new long[]{
+                                    ctx.runContext().changeEpoch(), ctx.runContext().verifiedEpoch()});
+                        }
+                    }
+                    return success();
+                });
+
+        RunResult run = run(commandService, 4, List.of(
+                writeTurn("public class Ok {}"),
+                ScriptedTurn.ofTools(List.of(new ToolCallSpec("run_command",
+                        MAPPER.createObjectNode().put("command", "mutate").toString()))),
+                ScriptedTurn.ofText("done")));
+
+        assertEquals("VERIFY_PASSED", run.completion().reason());
+        assertEquals(3, run.verifyEvents().size(), "写入、命令副作用、收尾各验证一次");
+        assertTrue(verificationEpochs.stream().anyMatch(e -> e[0] == 2 && e[1] == 1),
+                "命令副作用必须递增变更版本，且此前的验证版本不能覆盖它");
+        assertTrue(run.fileChanges().stream().anyMatch(c -> "run_command".equals(c.source())));
     }
 
     @Test
@@ -257,6 +291,7 @@ class ReActVerifyIntegrationTest {
             PendingFileChangeRepository pendingRepo = mock(PendingFileChangeRepository.class);
             when(pendingRepo.save(any())).thenAnswer(inv -> inv.getArgument(0));
             tools.register(new WriteFileTool(projectService, fileService, pendingRepo));
+            tools.register(new RunCommandTool(projectService, commandService, pendingRepo));
 
             AgentVerifyProperties properties = new AgentVerifyProperties();
             verifyCustomizer.accept(properties);
@@ -318,7 +353,7 @@ class ReActVerifyIntegrationTest {
                 throw new AssertionError("ReAct 执行失败", failure.get());
             }
             return new RunResult(completion.get(), noProgress.get(), verifyEvents,
-                    client.messageSnapshots());
+                    client.messageSnapshots(), fileChanges);
         } catch (AssertionError e) {
             throw e;
         } catch (Exception e) {
@@ -366,6 +401,7 @@ class ReActVerifyIntegrationTest {
     private record RunResult(ReActAgentService.Completion completion,
                              ReActAgentService.NoProgress noProgress,
                              List<VerifyResult> verifyEvents,
-                             List<List<ObjectNode>> snapshots) {
+                             List<List<ObjectNode>> snapshots,
+                             List<FileChange> fileChanges) {
     }
 }

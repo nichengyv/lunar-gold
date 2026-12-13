@@ -112,6 +112,28 @@ test('混合队列批量只提交低风险项，高危仍需逐条处理', async
   await expect(page.locator('.approval-batch-btn')).toHaveCount(0);
 });
 
+test('命令审批展示风险并复制完整命令', async ({ page }) => {
+  const runtimeErrors: string[] = [];
+  page.on('pageerror', (error) => runtimeErrors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') runtimeErrors.push(message.text());
+  });
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const command = 'npm run build && npm run test';
+  await triggerMultiApproval(page, [{ id: 'ap-command', tool: 'run_command', risk: 'EXECUTE', command }]);
+
+  const card = page.locator('.approval-card');
+  await expect(card).toContainText('执行命令');
+  await expect(card.locator('.approval-cmd')).toContainText(command);
+  await card.getByRole('button', { name: '复制完整命令' }).click();
+
+  await expect(card.getByRole('button', { name: '已复制' })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
+  await expect(card.locator('.approval-cmd')).not.toHaveClass(/wrapped/);
+  expect(runtimeErrors).toEqual([]);
+  await page.screenshot({ path: 'test-results/p3-command-approval.png', fullPage: true });
+});
+
 test('追踪页回看审批历史来源，切会话不串历史', async ({ page }) => {
   await mockApi(page, {
     sessions: [

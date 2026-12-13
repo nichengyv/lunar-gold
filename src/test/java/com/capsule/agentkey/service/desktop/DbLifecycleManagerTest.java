@@ -62,7 +62,7 @@ class DbLifecycleManagerTest {
 
     @Test
     void 数据目录按约定落在根目录下的db子目录() {
-        DbLifecycleManager manager = new DbLifecycleManager(tempDir.toString(), "", 0);
+        DbLifecycleManager manager = new DbLifecycleManager(tempDir.toString(), "", 0, "");
         assertEquals(tempDir.toAbsolutePath().normalize().resolve("db"), manager.dataDirectory());
     }
 }

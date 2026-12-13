@@ -271,6 +271,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                     item.put("result", truncateForTrace(result.getContent(), 2000));
                     item.put("error", truncateForTrace(result.getError(), 1000));
                     item.put("costMs", result.getCostMs());
+                    item.put("sideEffectNotice", result.getSideEffectNotice());
                     break;
                 }
             }
@@ -280,6 +281,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             data.put("content", result.getContent());
             data.put("error", result.getError());
             data.put("costMs", result.getCostMs());
+            data.put("sideEffectNotice", result.getSideEffectNotice());
             data.put("status", "done");
             // P4-04：先落事件表，再尝试推送；工具结果只落摘要，避免整份文件把事件表撑大
             Map<String, Object> persisted = new LinkedHashMap<>();
@@ -287,6 +289,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             persisted.put("success", result.isSuccess());
             persisted.put("content", truncateForTrace(result.getContent(), 1000));
             persisted.put("error", truncateForTrace(result.getError(), 500));
+            persisted.put("sideEffectNotice", result.getSideEffectNotice());
             appendRunEvent(AgentRunEvent.EventType.TOOL_RESULT, persisted);
             channel.send("tool_result", mapper.writeValueAsString(data));
         } catch (IOException e) {
@@ -787,12 +790,39 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         log.error(logMessage, t);
         try {
             channel.send("error",
-                    budgetExceeded ? t.getMessage() : "这次回答没有完成，请稍后再试一次");
+                    budgetExceeded ? t.getMessage() : userFacingFailure(t));
         } catch (Exception ignore) {
             //连接已断，无需再发
         } finally {
             channel.emitter().complete();
         }
+    }
+
+    /**
+     * 只把可行动的失败原因下发给用户；未知异常仍保持通用文案，细节留在日志。
+     */
+    private String userFacingFailure(Throwable t) {
+        String reason = rootMessage(t);
+        String lower = reason.toLowerCase();
+        if (lower.contains("model not exist") || lower.contains("model_not_found")
+                || lower.contains("does not exist") && lower.contains("model")) {
+            return "当前模型不可用（404），请在底部切换模型后重试";
+        }
+        if (lower.contains("401") || lower.contains("unauthorized") || lower.contains("invalid api key")) {
+            return "模型鉴权失败（401），请在设置里检查 API Key";
+        }
+        if (lower.contains("timeout") || lower.contains("timed out")) {
+            return "模型响应超时，请稍后重试";
+        }
+        return "这次回答没有完成，请稍后再试一次";
+    }
+
+    private String rootMessage(Throwable t) {
+        Throwable current = t;
+        while (current.getCause() != null && current.getCause() != current) {
+            current = current.getCause();
+        }
+        return current.getMessage() == null ? "" : current.getMessage();
     }
 
     /** 运行落库失败不能覆盖原始聊天错误，也不能把终态再次迁移。 */

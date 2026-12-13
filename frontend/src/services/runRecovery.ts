@@ -74,6 +74,7 @@ export function replayRunEvents(events: RunEventItem[]): RecoveredRun {
         match.status = payload.success ? 'success' : 'error';
         match.result = payload.content;
         match.error = payload.error;
+        match.sideEffectNotice = payload.sideEffectNotice;
         if (payload.success) {
           applyToolChange(match, changes);
         }

@@ -79,6 +79,8 @@ frontend/src/
 | `PendingChangesCard.vue` | 待处理文件变更与撤回入口 |
 | `WorkbenchDock.vue` | 右侧工作台：文件树、编辑器、变更审查 |
 | `WorkspaceFileTree.vue` | 工作区文件树 |
+| `ProjectExplorerPanel.vue` | 项目资源管理器：文件树 + 可编辑编辑器（FileEditorPane）；顶部可输入文件/目录/URL 生成定向简报，md 落盘到 `.lunargold/briefs/` 后在右侧工作台按普通文件打开，追问内容追加进同一份 md |
+| `ChainGraph.vue` | 方法链路路径网渲染（按调用深度分列） |
 | `FileEditorPane.vue` | 文件编辑与 diff 查看 |
 | `RulesPanel.vue` | 自定义规则管理 |
 | `components/state/` | 骨架屏与错误态等异步三态组件 |

@@ -5,7 +5,7 @@
  * P3-06：主进程、渲染进程、Java 与内嵌 PostgreSQL 故障统一进入本地诊断卡片。
  */
 
-const { app, BrowserWindow, dialog, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, dialog, shell, ipcMain, nativeTheme, nativeImage } = require('electron');
 // Windows 下 Electron 43 默认 sandbox 与本机安全策略冲突（child process spawn 被拦），
 // 统一关主进程 sandbox。渲染进程 sandbox 由 BrowserWindow 配置控制。
 app.commandLine.appendSwitch('no-sandbox');
@@ -26,6 +26,7 @@ const DEV_MODE = process.env.LUNARGOLD_DEV === '1';
 const DEV_FRONTEND_URL = process.env.LUNARGOLD_DEV_FRONTEND || 'http://localhost:5173';
 
 let mainWindow = null;
+let splashWindow = null;
 let sidecar = null;
 // 主动退出期间不触发“崩溃”提示
 let quitting = false;
@@ -58,6 +59,25 @@ ipcMain.handle('files:reveal', (_e, targetPath) => {
   }
 });
 
+// ---- preload IPC：把右上角系统窗口按钮区（titleBarOverlay）刷成当前主题底色 ----
+// titleBarStyle:'hidden' 下这三个按钮由系统绘制在页面之上，颜色只能在主进程设置；
+// 渲染层在主题初始化/切换时把 --surface / --text 的实时值传过来，避免按钮区与顶栏两种颜色。
+ipcMain.handle('win:set-titlebar-overlay', (_e, options) => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const color = options && typeof options.color === 'string' ? options.color.trim() : '';
+  const symbolColor = options && typeof options.symbolColor === 'string' ? options.symbolColor.trim() : '';
+  const isCssColor = (value) => /^#([0-9a-f]{3,8})$/i.test(value) || /^rgba?\([\d\s.,%]+\)$/i.test(value);
+  if (!isCssColor(color) || !isCssColor(symbolColor)) return false;
+  try {
+    mainWindow.setTitleBarOverlay({ color, symbolColor, height: 36 });
+    return true;
+  } catch (err) {
+    // 开发态没有 titleBarOverlay，忽略即可
+    console.warn('[titlebar] 同步窗口按钮配色失败:', err.message);
+    return false;
+  }
+});
+
 if (!app.requestSingleInstanceLock()) {
   // 已有实例：直接退出，由已有实例把窗口拉到前台
   app.quit();
@@ -65,6 +85,14 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
+    // 启动阶段主窗口还藏在闪屏后面，重复双击时把闪屏拉到前面即可
+    if (!mainWindow.isVisible()) {
+      if (splashWindow && !splashWindow.isDestroyed()) {
+        splashWindow.show();
+        splashWindow.focus();
+      }
+      return;
+    }
     mainWindow.focus();
   });
 
@@ -81,7 +109,10 @@ if (!app.requestSingleInstanceLock()) {
     stopSidecar(sidecar);
     diagnostics.markCleanExit();
   });
-  app.on('will-quit', () => stopSidecar(sidecar));
+  app.on('will-quit', () => {
+    closeSplash();
+    stopSidecar(sidecar);
+  });
   process.on('exit', () => stopSidecar(sidecar));
   process.on('SIGINT', () => {
     quitting = true;
@@ -90,6 +121,89 @@ if (!app.requestSingleInstanceLock()) {
   });
   process.on('uncaughtException', (err) => handleMainFailure('uncaughtException', err));
   process.on('unhandledRejection', (err) => handleMainFailure('unhandledRejection', err));
+}
+
+// ---- 启动闪屏：本地服务就绪前只显示品牌小窗，主窗口一次成型 ----
+/** 启动阶段文案：由主进程推给闪屏，用户看到的是「在准备」而不是黑屏等待 */
+const SPLASH_STEPS = {
+  env: '正在准备运行环境',
+  service: '正在启动本地服务',
+  ui: '正在加载界面'
+};
+
+/**
+ * 显示/更新启动闪屏。DEV_MODE 直接加载 vite，跳过闪屏以免打断开发调试。
+ * 若主窗口已经在屏幕上（崩溃重试、更新回滚），先隐藏它，避免两个窗口并排跳动。
+ */
+function showSplash(step) {
+  if (DEV_MODE) return;
+  // 闪屏只是体验层，任何异常都不能影响真正的启动流程
+  try {
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.hide();
+    const text = step || SPLASH_STEPS.env;
+    if (splashWindow && !splashWindow.isDestroyed()) {
+      splashWindow.webContents
+        .executeJavaScript(`window.__setStep && window.__setStep(${JSON.stringify(text)})`)
+        .catch(() => {});
+      return;
+    }
+    const dark = nativeTheme.shouldUseDarkColors;
+    splashWindow = new BrowserWindow({
+      width: 460,
+      height: 300,
+      frame: false,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      show: false,
+      center: true,
+      title: APP_TITLE,
+      backgroundColor: dark ? '#101012' : '#ffffff',
+      webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
+    });
+    splashWindow.once('ready-to-show', () => {
+      if (splashWindow && !splashWindow.isDestroyed()) splashWindow.show();
+    });
+    splashWindow.on('closed', () => {
+      splashWindow = null;
+    });
+    splashWindow.loadURL(splashPage(text, dark));
+  } catch (err) {
+    console.warn('[splash] 闪屏不可用，跳过:', err.message);
+    closeSplash();
+  }
+}
+
+function closeSplash() {
+  try {
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+  } catch {
+    // 窗口已销毁时忽略
+  }
+  splashWindow = null;
+}
+
+/** 主窗口真正可见后再撤闪屏，中间不留空档（两者重叠不超过一帧） */
+function closeSplashWhenMainShown() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    closeSplash();
+    return;
+  }
+  if (mainWindow.isVisible()) {
+    closeSplash();
+    return;
+  }
+  // 首次启动由 ready-to-show 负责显示；重试/重启时窗口之前已显示过，
+  // ready-to-show 不会再触发，这里显式 show 一次，避免闪屏永久停在屏幕上
+  mainWindow.once('show', closeSplash);
+  mainWindow.show();
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
 }
 
 async function bootstrap() {
@@ -118,7 +232,6 @@ async function bootstrap() {
   runtime.jarPath = resolveJar();
 
   ensureWindow();
-  await mainWindow.loadURL(loadingPage());
 
   updater.initUpdater({
     getWindow: () => mainWindow,
@@ -132,8 +245,11 @@ async function bootstrap() {
     // 用户选择「退出时安装」或备份出错时重新拉起侧车
     restartSidecar: async () => {
       try {
+        showSplash(SPLASH_STEPS.service);
         await launchSidecar();
+        showSplash(SPLASH_STEPS.ui);
         await mainWindow.loadURL(mainWindowUrl());
+        closeSplashWhenMainShown();
       } finally {
         sidecarRestarting = false;
       }
@@ -164,14 +280,18 @@ async function startLocalServices() {
   starting = true;
   try {
     ensureWindow();
-    await mainWindow.loadURL(loadingPage());
+    showSplash(SPLASH_STEPS.env);
     if (DEV_MODE) {
       // 开发态：sidecar 由外部手动启动（Spring Boot 固定端口 + 内嵌 PG），只加载前端
       console.log('[dev] 跳过 sidecar 拉起，直接加载 vite dev server');
     } else {
+      showSplash(SPLASH_STEPS.service);
       await launchSidecar();
     }
+    showSplash(SPLASH_STEPS.ui);
     await mainWindow.loadURL(mainWindowUrl());
+    // 主窗口首帧可见后再撤闪屏，避免中间闪一下空白
+    closeSplashWhenMainShown();
     // 升级后的首次成功启动：确认进程稳定存活几秒再清标记，
     // 避免启动后秒崩（如新版本初始化异常）却误判为升级成功
     if (updater.pendingUpgrade()) {
@@ -233,13 +353,15 @@ async function restartSidecar() {
   sidecarRestarting = true;
   try {
     ensureWindow();
-    await mainWindow.loadURL(loadingPage());
+    showSplash(SPLASH_STEPS.service);
     // 崩溃后内嵌 PostgreSQL 的 postmaster 是游离进程，先按 postmaster.pid 补杀，
     // 否则重启会被判定「数据库已被其他进程占用」
     stopSidecar(sidecar);
     await new Promise((resolve) => setTimeout(resolve, 2000));
     await launchSidecar();
+    showSplash(SPLASH_STEPS.ui);
     await mainWindow.loadURL(mainWindowUrl());
+    closeSplashWhenMainShown();
   } catch (err) {
     fail('本地服务重启失败', err, runtime.logPath);
   } finally {
@@ -343,23 +465,70 @@ function mainWindowUrl() {
   return target.toString();
 }
 
-function loadingPage() {
+/**
+ * 启动闪屏页面：小尺寸品牌卡，跟随系统深浅色，步骤文案由主进程逐条推进。
+ * 页面无 Node 权限，只允许内联样式与内联脚本（用于 __setStep 更新文案）。
+ */
+function splashPage(step, dark) {
+  const bg = dark ? '#101012' : '#ffffff';
+  const fg = dark ? '#e6e6e8' : '#202124';
+  const sub = dark ? '#8a8a92' : '#6b7280';
+  const track = dark ? 'rgba(255,255,255,.10)' : 'rgba(17,24,39,.08)';
+  const icon = goldIconDataUrl();
+  const mark = icon
+    ? `<img class="mark" src="${icon}" alt="" />`
+    : '<div class="mark mark-text">月</div>';
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
   <title>${APP_TITLE}</title>
   <style>
-    html,body{height:100%;margin:0;background:#101012;color:#e6e6e8;
-      font-family:"Microsoft YaHei",system-ui,sans-serif}
-    .box{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px}
-    .dot{width:8px;height:8px;border-radius:50%;background:#58a6ff;animation:p 1.2s infinite ease-in-out}
-    .dots{display:flex;gap:6px}
-    .dots .dot:nth-child(2){animation-delay:.15s}
-    .dots .dot:nth-child(3){animation-delay:.3s}
-    @keyframes p{0%,80%,100%{opacity:.25;transform:translateY(0)}40%{opacity:1;transform:translateY(-4px)}}
-    p{margin:0;font-size:13px;color:#9a9aa0}
+    html,body{height:100%;margin:0;overflow:hidden;background:${bg};color:${fg};
+      font-family:"Microsoft YaHei",system-ui,sans-serif;user-select:none;-webkit-app-region:drag}
+    .box{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+      animation:fade .3s ease-out both}
+    @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+    .mark{width:66px;height:66px;border-radius:17px;margin-bottom:16px;display:block;
+      box-shadow:0 10px 24px rgba(0,0,0,.28)}
+    .mark-text{display:grid;place-items:center;background:linear-gradient(145deg,#e9c46a,#d4a12f);
+      color:#15161a;font-size:26px;font-weight:700}
+    h1{margin:0;font-size:17px;font-weight:600;letter-spacing:.3px}
+    .sub{margin:3px 0 26px;font-size:12px;color:${sub}}
+    .step{margin:0;font-size:12.5px;color:${sub};min-height:18px}
+    .track{width:216px;height:3px;border-radius:2px;background:${track};overflow:hidden;margin-top:16px}
+    .bar{width:38%;height:100%;border-radius:2px;background:#d9520a;animation:slide 1.15s ease-in-out infinite}
+    @keyframes slide{0%{transform:translateX(-110%)}100%{transform:translateX(290%)}}
   </style></head>
-  <body><div class="box"><div class="dots"><div class="dot"></div><div class="dot"></div><div class="dot"></div></div>
-  <p>正在启动本地服务…</p></div></body></html>`;
+  <body><div class="box">
+    ${mark}
+    <h1>Lunar Gold</h1>
+    <p class="sub">金月 · 本地智能体</p>
+    <p class="step" id="step">${forSplash(step)}</p>
+    <div class="track"><div class="bar"></div></div>
+  </div>
+  <script>window.__setStep=function(t){var el=document.getElementById('step');if(el)el.textContent=t;};</script>
+  </body></html>`;
   return 'data:text/html;charset=UTF-8,' + encodeURIComponent(html);
+}
+
+/** 文案只来自主进程常量，仍做最小转义，避免以后传入动态内容时破坏 HTML */
+function forSplash(text) {
+  return String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/**
+ * 品牌图标（金色版）：随安装包打进 asar，闪屏直接内联成 data URL，
+ * 避免闪屏页面再发起文件请求；读不到时回退到文字标记。
+ */
+let goldIconCache;
+function goldIconDataUrl() {
+  if (goldIconCache !== undefined) return goldIconCache;
+  try {
+    const image = nativeImage.createFromPath(path.join(__dirname, 'app-icon', 'icon-gold.png'));
+    goldIconCache = image.isEmpty() ? null : image.toDataURL();
+  } catch {
+    goldIconCache = null;
+  }
+  return goldIconCache;
 }
 
 function resolveJar() {
@@ -419,6 +588,7 @@ function readOrCreateAesKey(dataDir) {
 
 function handleMainFailure(kind, err) {
   console.error(`[electron-main:${kind}]`, err);
+  closeSplash();
   if (!diagnostics.isReady()) {
     dialog.showErrorBox('Lunar Gold 主进程异常', err && err.message ? err.message : String(err));
     app.quit();
@@ -435,6 +605,7 @@ function handleMainFailure(kind, err) {
     },
     { retryLabel: '重启应用', onRetry: relaunchApp }
   );
+  showMainWindow();
 }
 
 function relaunchApp() {
@@ -448,10 +619,12 @@ function fail(title, err, logPath) {
   if (!diagnostics.isReady()) {
     dialog.showErrorBox(title, logPath ? `${detail}\n\n日志：${logPath}` : detail);
     stopSidecar(sidecar);
+    closeSplash();
     app.quit();
     return;
   }
   ensureWindow();
+  closeSplash();
   stopSidecar(sidecar);
   // Java 根因常在数百行 Spring 堆栈的底部，不能只拿 withLogTail 的最后 6 行分类。
   const logTail = logPath
@@ -471,4 +644,6 @@ function fail(title, err, logPath) {
     },
     { retryLabel: '重试启动', onRetry: startLocalServices }
   );
+  // 重试/回滚后主窗口可能正被闪屏隐藏着，确保错误卡片可见
+  showMainWindow();
 }

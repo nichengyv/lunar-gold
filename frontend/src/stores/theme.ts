@@ -25,6 +25,24 @@ function applyTheme(isDark: boolean) {
   root.classList.toggle('dark', isDark);
   localStorage.setItem(THEME_KEY, isDark ? 'dark' : 'light');
   localStorage.setItem(THEME_VERSION_KEY, THEME_VERSION);
+  syncTitleBarOverlay();
+}
+
+/**
+ * 右上角最小化/最大化/关闭由系统绘制在页面之上，颜色只能在主进程改。
+ * 取当前主题的 --surface / --text 传给桌面壳，让按钮区和顶栏完全同色；
+ * 浏览器或无该桥接的环境直接跳过。
+ */
+function syncTitleBarOverlay() {
+  const bridge = (window as unknown as {
+    lunarWin?: { setTitleBarOverlay?: (options: { color: string; symbolColor: string }) => unknown };
+  }).lunarWin;
+  if (!bridge || typeof bridge.setTitleBarOverlay !== 'function') return;
+  const styles = getComputedStyle(document.documentElement);
+  const color = styles.getPropertyValue('--surface').trim();
+  const symbolColor = styles.getPropertyValue('--text').trim();
+  if (!color || !symbolColor) return;
+  void bridge.setTitleBarOverlay({ color, symbolColor });
 }
 
 /** 未手动设置时读取系统偏好 */
@@ -106,6 +124,8 @@ export const useThemeStore = defineStore('theme', {
       applyMotion(this.reduceMotion);
       applyDensity(this.density);
       bindSystemMotion();
+      // 生产构建里样式表可能比脚本晚一帧生效，读不到 CSS 变量时补一次同步
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncTitleBarOverlay);
     },
     set(isDark: boolean) {
       this.isDark = isDark;

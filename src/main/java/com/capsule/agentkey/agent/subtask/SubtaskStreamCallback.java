@@ -109,6 +109,7 @@ public final class SubtaskStreamCallback implements ReActAgentService.StreamCall
         payload.put("content", truncate(result.getContent(), 500));
         payload.put("error", truncate(result.getError(), 300));
         payload.put("costMs", result.getCostMs());
+        payload.put("sideEffectNotice", result.getSideEffectNotice());
         appendEvent(AgentRunEvent.EventType.TOOL_RESULT, payload);
     }
 

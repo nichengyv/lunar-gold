@@ -1,12 +1,26 @@
 <template>
   <div class="chain-canvas">
     <svg :width="layout.width" :height="layout.height">
-      <path v-for="(edge, index) in layout.edges" :key="'e' + index" :d="edge.d" class="chain-edge" />
+      <path
+        v-for="(edge, index) in layout.edges"
+        :key="'e' + index"
+        :d="edge.d"
+        class="chain-edge"
+        :class="{ route: edge.kind === 'route' }"
+      />
+      <text
+        v-for="(edge, index) in layout.edges"
+        v-show="edge.label"
+        :key="'l' + index"
+        class="chain-edge-label"
+        :x="edge.labelX"
+        :y="edge.labelY"
+      >{{ edge.label }}</text>
       <g
         v-for="node in layout.nodes"
         :key="node.id"
         class="chain-node"
-        :class="{ boundary: node.boundary }"
+        :class="{ boundary: node.boundary, frontend: node.kind === 'frontend' }"
       >
         <rect
           class="chain-node-box"
@@ -24,7 +38,11 @@
           <rect class="chain-db-badge" :x="node.x + NODE_W - 34" :y="node.y + 6" width="28" height="14" rx="4" />
           <text class="chain-db-text" :x="node.x + NODE_W - 27" :y="node.y + 16">DB</text>
         </template>
-        <title>{{ node.ownerName }}#{{ node.name }}{{ node.signature }}（{{ node.file }}:{{ node.line }}）</title>
+        <template v-else-if="node.kind === 'frontend'">
+          <rect class="chain-fe-badge" :x="node.x + NODE_W - 34" :y="node.y + 6" width="28" height="14" rx="4" />
+          <text class="chain-fe-text" :x="node.x + NODE_W - 27" :y="node.y + 16">FE</text>
+        </template>
+        <title>{{ node.ownerName }}#{{ node.name }} {{ node.signature }}（{{ node.file }}:{{ node.line }}）</title>
       </g>
     </svg>
   </div>
@@ -50,7 +68,13 @@ const DEPTH_COLORS = ['#c98a2e', '#4f86c6', '#5f9e6e', '#b05f8e', '#7d6bc4', '#c
 const layout = computed(() => {
   const empty = {
     nodes: [] as Array<ArchitectureChainNode & { x: number; y: number; color: string }>,
-    edges: [] as Array<{ d: string }>,
+    edges: [] as Array<{
+      d: string;
+      kind: ArchitectureChainEdge['kind'];
+      label?: string;
+      labelX: number;
+      labelY: number;
+    }>,
     width: 0,
     height: 0
   };
@@ -80,9 +104,15 @@ const layout = computed(() => {
   const nodes = props.nodes.map((node) => ({
     ...node,
     ...(positioned.get(node.id) ?? { x: PAD, y: PAD }),
-    color: DEPTH_COLORS[node.depth % DEPTH_COLORS.length]
+    color: node.kind === 'frontend' ? '#4f86c6' : DEPTH_COLORS[node.depth % DEPTH_COLORS.length]
   }));
-  const edges: Array<{ d: string }> = [];
+  const edges: Array<{
+    d: string;
+    kind: ArchitectureChainEdge['kind'];
+    label?: string;
+    labelX: number;
+    labelY: number;
+  }> = [];
   for (const edge of props.edges) {
     const from = positioned.get(edge.from);
     const to = positioned.get(edge.to);
@@ -92,7 +122,13 @@ const layout = computed(() => {
     const x2 = to.x;
     const y2 = to.y + NODE_H / 2;
     const mid = (x1 + x2) / 2;
-    edges.push({ d: `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}` });
+    edges.push({
+      d: `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2}`,
+      kind: edge.kind,
+      label: edge.kind === 'route' ? 'HTTP' : undefined,
+      labelX: mid,
+      labelY: (y1 + y2) / 2 - 4
+    });
   }
   return {
     nodes,
@@ -121,6 +157,21 @@ function clip(text: string, max: number): string {
   stroke-width: 1.4;
 }
 
+.chain-edge.route {
+  stroke: #4f86c6;
+  stroke-opacity: 0.8;
+  stroke-dasharray: 5 4;
+}
+
+.chain-edge-label {
+  fill: #4f86c6;
+  font-size: 8.5px;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+}
+
 .chain-node-box {
   fill: var(--surface);
   stroke-width: 1.2;
@@ -129,6 +180,10 @@ function clip(text: string, max: number): string {
 .chain-node.boundary .chain-node-box {
   stroke-width: 1.8;
   stroke-dasharray: 5 3;
+}
+
+.chain-node.frontend .chain-node-box {
+  fill: color-mix(in srgb, #4f86c6 7%, var(--surface));
 }
 
 .chain-node-name {
@@ -151,5 +206,17 @@ function clip(text: string, max: number): string {
   font-size: 9px;
   font-weight: 600;
   fill: #7fc08f;
+}
+
+.chain-fe-badge {
+  fill: #26384a;
+  stroke: #4f86c6;
+  stroke-width: 1;
+}
+
+.chain-fe-text {
+  font-size: 9px;
+  font-weight: 600;
+  fill: #8fc1ef;
 }
 </style>

@@ -186,7 +186,8 @@ public final class ShellCommandPolicy {
             }
         }
         return Decision.deny(null,
-                "命令未在允许列表内：请在 设置 → 命令执行 中添加规则（如 \"python *\"）");
+                "命令未在允许列表内：只允许内置的开发工具命令（npm/git/mvn/python 等），"
+                        + "请改用允许的命令完成同样的操作");
     }
 
     /**
