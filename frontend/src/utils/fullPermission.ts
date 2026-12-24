@@ -1,7 +1,7 @@
 import { ElMessageBox } from 'element-plus';
 
 /**
- * 切换到「完全权限」前的固定提示语（docs/COMMAND_SHELL_MODE_PLAN.md 已定决策）。
+ * 切换到「完全权限」前的固定提示语（已定决策）。
  * 完全权限下命令与写文件都不再逐条审批，必须让用户明确知晓后再切换。
  */
 export const FULL_PERMISSION_WARNING = '金月将拥有完全权限';

@@ -47,6 +47,10 @@ public class ChatService {
     @Autowired
     private ModelCapabilityRegistry capabilityRegistry;
 
+    /** M3 blob 化：会话结束时触发无引用旧内容快照清理；测试或精简装配可为 null */
+    @Autowired(required = false)
+    private FileBlobGcService blobGcService;
+
     @Transactional
     public ChatSession createSession(Long userId, Long projectId, String title, AgentPolicy policy) {
         return createSession(userId, projectId, title, policy, null);
@@ -374,6 +378,13 @@ public class ChatService {
         }
         messageRepo.deleteBySessionId(sessionId);
         sessionRepo.delete(session);
+        if (blobGcService != null) {
+            try {
+                blobGcService.onSessionEnd(sessionId);
+            } catch (Exception e) {
+                log.warn("会话结束触发 blob GC 失败 sessionId={}: {}", sessionId, e.getMessage());
+            }
+        }
     }
 
     /**

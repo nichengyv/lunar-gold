@@ -98,8 +98,14 @@ export type ApiMockOptions = {
   batchResolvedIds?: string[];
   /** P5-11-2：体验诊断页使用的当前用户后端聚合快照 */
   experienceMetrics?: unknown;
+  /** A1-09：会话统计面板快照；不传时返回 null，追踪面板保持空态 */
+  sessionStats?: unknown;
   /** R8d：会话任务态；非 null 时前端显示「上一任务未完成」横幅，DELETE 后置空 */
   taskState?: unknown;
+  /** M3 第三阶段：未完成文件写入 WAL 列表；不传时为空数组 */
+  fileWalPending?: unknown[];
+  /** M3 第三阶段：WAL 处理响应；不传时按 action 返回成功 */
+  fileWalResolve?: (id: string, action: string, url: URL) => unknown;
 };
 
 export function defaultStream(): string {
@@ -235,6 +241,10 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     if (path === '/api/agent/sessions' && method === 'GET') {
       return route.fulfill({ json: ok(options.sessions ?? []) });
     }
+    // A1-09：会话统计（追踪面板的 Token 卡片与缓存命中）
+    if (/^\/api\/agent\/sessions\/\d+\/stats$/.test(path) && method === 'GET') {
+      return route.fulfill({ json: ok(options.sessionStats ?? null) });
+    }
     // P5-10-2：会话内审批历史
     const approvalsPath = path.match(/^\/api\/agent\/sessions\/(\d+)\/approvals$/);
     if (approvalsPath && method === 'GET') {
@@ -324,6 +334,25 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     }
     if (/^\/api\/agent\/approvals\//.test(path)) {
       return route.fulfill({ json: ok(null) });
+    }
+    if (path === '/api/file-wal/pending' && method === 'GET') {
+      return route.fulfill({ json: options.fileWalPending ?? [] });
+    }
+    const walResolveMatch = path.match(/^\/api\/file-wal\/([^/]+)\/resolve$/);
+    if (walResolveMatch && method === 'POST') {
+      const id = decodeURIComponent(walResolveMatch[1]);
+      const action = url.searchParams.get('action') ?? '';
+      const result = options.fileWalResolve
+        ? options.fileWalResolve(id, action, url)
+        : {
+            ok: true,
+            action,
+            id,
+            status:
+              action === 'ROLLBACK' ? 'ROLLED_BACK' : action === 'CONTINUE' ? 'CONTINUED' : 'IGNORED',
+            message: '已处理'
+          };
+      return route.fulfill({ json: result });
     }
     if (path === '/api/file-changes' && method === 'GET') {
       return route.fulfill({ json: options.pendingChanges ?? [] });

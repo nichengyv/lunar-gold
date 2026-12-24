@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "maxRetries": 1,
+  "commands": [
+    {
+      "name": "unittest",
+      "command": "python -m unittest discover -v",
+      "cwd": "",
+      "timeoutSeconds": 60,
+      "required": true
+    }
+  ]
+}

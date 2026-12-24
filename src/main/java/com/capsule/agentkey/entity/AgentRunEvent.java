@@ -81,6 +81,8 @@ public class AgentRunEvent {
         /** R7c：串行子智能体状态变更，payload 含 parentRunId / childRunId / subtaskId / status */
         SUBTASK,
         /** R8c：每轮上下文组成，payload 含 round / segments / token 估算 / 裁剪统计 */
-        CONTEXT_REPORT
+        CONTEXT_REPORT,
+        /** A2-P2：上下文发生压缩，payload 含 round / count / 前后 tokens / levels / forced / hint */
+        CONTEXT_COMPACTED
     }
 }

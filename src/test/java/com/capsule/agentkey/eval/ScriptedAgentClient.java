@@ -22,13 +22,23 @@ public class ScriptedAgentClient implements AgentClient {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** 一轮脚本：要么调工具，要么出最终文本 */
-    public record ScriptedTurn(List<ToolCallSpec> toolCalls, String text) {
+    /** 一轮脚本：要么调工具，要么出最终文本，要么抛一个 provider 错误 */
+    public record ScriptedTurn(List<ToolCallSpec> toolCalls, String text, String error) {
+
+        public ScriptedTurn(List<ToolCallSpec> toolCalls, String text) {
+            this(toolCalls, text, null);
+        }
+
         public static ScriptedTurn ofTools(List<ToolCallSpec> toolCalls) {
             return new ScriptedTurn(toolCalls, null);
         }
         public static ScriptedTurn ofText(String text) {
             return new ScriptedTurn(List.of(), text);
+        }
+
+        /** A2-P1：模拟 provider 直接抛错（如 400 context_length_exceeded） */
+        public static ScriptedTurn ofError(String error) {
+            return new ScriptedTurn(List.of(), null, error);
         }
     }
 
@@ -71,6 +81,9 @@ public class ScriptedAgentClient implements AgentClient {
             return new StreamResult(null, false);
         }
         ScriptedTurn turn = turns.get(idx);
+        if (turn.error() != null) {
+            throw new IllegalStateException(turn.error());
+        }
         if (turn.toolCalls() != null && !turn.toolCalls().isEmpty()) {
             toolRounds.incrementAndGet();
             attemptedToolCalls.addAndGet(turn.toolCalls().size());

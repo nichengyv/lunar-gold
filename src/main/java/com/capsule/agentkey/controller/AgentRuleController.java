@@ -20,7 +20,7 @@ import java.util.Map;
  *
  * 三层 scope：
  *   GLOBAL  — 用户级（所有项目/会话生效），由后端 SecurityContext 自动取 userId，前端无需传；
- *             用户自建 GLOBAL 规则已迁移为全局规则文件（docs/agent-rules-files.md），这里保留回落
+ *             用户自建 GLOBAL 规则已迁移为全局规则文件，这里保留回落
  *   PROJECT — 项目级（该项目所有会话生效），前端传 projectId
  *   SESSION — 会话级（仅当前会话生效），前端传 sessionId
  *
@@ -69,7 +69,7 @@ public class AgentRuleController {
         return ApiResponse.success(ruleRepo.findEffectiveRules(userId, projectId, sessionId));
     }
 
-    // ========== 全局规则文件（docs/agent-rules-files.md） ==========
+    // ========== 全局规则文件 ==========
 
     /** 列出 rules/ 下全部 md 文件（按文件名排序，注入顺序与之一致）；首次使用自动建模板 */
     @GetMapping("/global-files")

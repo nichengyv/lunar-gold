@@ -8,7 +8,7 @@ import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
 
 /**
- * 启动时把 DB 里用户自建的 GLOBAL 规则一次性导出到全局规则文件（docs/agent-rules-files.md）。
+ * 启动时把 DB 里用户自建的 GLOBAL 规则一次性导出到全局规则文件。
  *
  * 用 ApplicationRunner 而非 Flyway：迁移是业务数据搬移不是表结构变更；失败只告警不阻断启动，
  * 未标记的规则下次启动重试，期间 DB 注入继续兜底。

@@ -122,8 +122,8 @@ public class ToolRegistry {
         return tool != null && tool.readOnly() && !tool.isFallback() && !"mcp".equals(tool.source());
     }
 
-    private static final Set<String> WRITE_TOOLS = Set.of("write_file", "edit_file", "delete_file");
-    private static final Set<String> EXECUTE_TOOLS = Set.of("run_command");
+    private static final Set<String> WRITE_TOOLS = Set.of("write_file", "edit_file", "edit_files", "delete_file");
+    private static final Set<String> EXECUTE_TOOLS = Set.of("run_command", "background_command");
 
     /**
      * P8-01：编程会话不向模型暴露生活类工具。
@@ -322,6 +322,7 @@ public class ToolRegistry {
                 Map.entry("edit_file", 5),
                 Map.entry("delete_file", 5),
                 Map.entry("run_command", 4),
+                Map.entry("background_command", 4),
                 Map.entry("create_directory", 6),
                 Map.entry("move_file", 5)
         );

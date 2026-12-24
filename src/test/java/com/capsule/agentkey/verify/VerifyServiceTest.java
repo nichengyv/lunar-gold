@@ -48,7 +48,7 @@ class VerifyServiceTest {
 
         assertEquals(VerifyResult.Status.NOT_CONFIGURED, result.status());
         assertFalse(result.configured());
-        assertEquals(1, result.maxAttempts());
+        assertEquals(3, result.maxAttempts());
         verify(commandService, never()).run(anyString(), anyString(), anyString(), any(), any());
     }
 
@@ -321,7 +321,130 @@ class VerifyServiceTest {
         assertTrue(result.commands().isEmpty());
     }
 
-    private void writeConfig(String json) throws Exception {        Path dir = workspace.resolve(".lunargold");
+    // ======== M2：验证正确性与失败可恢复 ========
+
+    @Test
+    void unittest输出0个测试时判为失败并回灌保护提示() throws Exception {
+        writeConfig("""
+                {"commands":[{"name":"python-unittest","command":"python -m unittest discover -v"}]}
+                """);
+        when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
+                .thenReturn(success("----------------------------------------------------------------------\n"
+                        + "Ran 0 tests in 0.000s\n\nOK"));
+
+        VerifyResult result = service.verify(workspace, 1, new AtomicBoolean(false));
+
+        assertEquals(VerifyResult.Status.FAILED, result.status());
+        VerifyResult.CommandOutcome outcome = result.commands().get(0);
+        assertTrue(outcome.failed(), "0 tests 即使 exitCode=0 也必须视为失败");
+        assertEquals(0, outcome.exitCode());
+        assertTrue(outcome.issue().contains("0 tests"), outcome.issue());
+        assertFalse(result.failureFingerprint().isBlank(), "0 tests 失败必须有指纹");
+        String prompt = result.formatForPrompt();
+        assertTrue(prompt.contains("验证失败"), prompt);
+        assertTrue(prompt.contains("0 tests"), prompt);
+        assertTrue(prompt.contains("不算验证通过"), prompt);
+    }
+
+    @Test
+    void 非unittest命令不触发0测试保护() {
+        assertFalse(VerifyService.reportsZeroTests("npm-test", "npm run test",
+                "tests 0 tests passed, suite ok"));
+        assertTrue(VerifyService.reportsZeroTests("python-unittest",
+                "python -m unittest discover -v", "Ran 0 tests in 0.001s\nOK"));
+        assertTrue(VerifyService.reportsZeroTests("py",
+                "/tmp/.venv/bin/python -m unittest", "NO TESTS RAN"));
+    }
+
+    @Test
+    void 命令超时与输出截断在回灌提示中给出修复建议() throws Exception {
+        writeConfig("""
+                {"commands":[{"name":"slow","command":"npm run test"}]}
+                """);
+        when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
+                .thenReturn(new CommandService.CommandResult(
+                        1, "partial output ...", true, true, false, 500));
+
+        VerifyResult result = service.verify(workspace, 1, new AtomicBoolean(false));
+
+        assertEquals(VerifyResult.Status.FAILED, result.status());
+        VerifyResult.CommandOutcome outcome = result.commands().get(0);
+        assertTrue(outcome.timedOut());
+        assertTrue(outcome.truncated());
+        String prompt = result.formatForPrompt();
+        assertTrue(prompt.contains("超时"), prompt);
+        assertTrue(prompt.contains("输出过长已被截断"), prompt);
+        assertTrue(prompt.contains("timeoutSeconds"), prompt);
+        assertTrue(prompt.contains("缩小单次验证范围"), prompt);
+    }
+
+    @Test
+    void 环境缺失时补充项目环境探测与结构化处理建议() throws Exception {
+        Files.writeString(workspace.resolve("package.json"),
+                "{\"scripts\":{\"build\":\"vite build\"}}");
+        Files.writeString(workspace.resolve("pnpm-lock.yaml"), "lockfileVersion: 9\n");
+        when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
+                .thenThrow(new BusinessException("找不到可执行程序：pnpm"));
+
+        VerifyResult result = service.verify(workspace, 1, new AtomicBoolean(false));
+
+        assertEquals(VerifyResult.Status.UNAVAILABLE, result.status());
+        assertTrue(result.message().contains("找不到可执行程序"), result.message());
+        assertTrue(result.message().contains("项目环境探测"), result.message());
+        assertTrue(result.message().contains("pnpm-lock.yaml"), result.message());
+        String prompt = result.formatForPrompt();
+        assertTrue(prompt.contains("处理建议"), prompt);
+        assertTrue(prompt.contains(".lunargold/verify.json"), prompt);
+        verify(commandService).run(anyString(), org.mockito.ArgumentMatchers.eq("pnpm run build"),
+                anyString(), any(), any());
+    }
+
+    @Test
+    void 自动探测生成npm多步验证并按顺序执行() throws Exception {
+        Files.writeString(workspace.resolve("package.json"), """
+                {"scripts":{"typecheck":"tsc --noEmit","test":"vitest run"}}
+                """);
+        when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
+                .thenReturn(success("ok"));
+
+        VerifyResult result = service.verify(workspace, 1, new AtomicBoolean(false));
+
+        assertEquals(VerifyResult.Status.PASSED, result.status());
+        assertEquals(2, result.commands().size());
+        assertEquals("npm run typecheck", result.commands().get(0).command());
+        assertEquals("npm run test", result.commands().get(1).command());
+        assertTrue(result.message().contains("自动探测自 package.json"), result.message());
+    }
+
+    @Test
+    void 自动探测优先使用项目虚拟环境解释器() throws Exception {
+        Files.createDirectory(workspace.resolve("tests"));
+        Files.writeString(workspace.resolve("tests/test_demo.py"), "import unittest\n");
+        boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        String interpreter;
+        if (windows) {
+            Files.createDirectories(workspace.resolve(".venv").resolve("Scripts"));
+            Files.writeString(workspace.resolve(".venv").resolve("Scripts").resolve("python.exe"), "");
+            interpreter = ".venv\\Scripts\\python.exe";
+        } else {
+            Files.createDirectories(workspace.resolve(".venv").resolve("bin"));
+            Files.writeString(workspace.resolve(".venv").resolve("bin").resolve("python"), "");
+            interpreter = ".venv/bin/python";
+        }
+        when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
+                .thenReturn(success("Ran 1 test in 0.001s\nOK"));
+
+        VerifyResult result = service.verify(workspace, 1, new AtomicBoolean(false));
+
+        assertEquals(VerifyResult.Status.PASSED, result.status());
+        assertEquals(interpreter + " -m unittest discover -v", result.commands().get(0).command());
+        verify(commandService).run(anyString(),
+                org.mockito.ArgumentMatchers.eq(interpreter + " -m unittest discover -v"),
+                anyString(), any(), any());
+    }
+
+    private void writeConfig(String json) throws Exception {
+        Path dir = workspace.resolve(".lunargold");
         Files.createDirectories(dir);
         Files.writeString(dir.resolve("verify.json"), json);
     }

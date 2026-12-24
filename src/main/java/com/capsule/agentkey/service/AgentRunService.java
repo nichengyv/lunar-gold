@@ -46,6 +46,10 @@ public class AgentRunService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ChatSessionRepository sessionRepo;
 
+    /** M3 blob 化：清空任务态（会话结束/重开任务）时触发无引用快照清理 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FileBlobGcService blobGcService;
+
     /**
      * 合法状态转移表。key = 当前状态；value = 允许迁移到的目标状态集合。
      * 任何不在此表中或目标集合里不存在的迁移都是非法的。
@@ -482,13 +486,20 @@ public class AgentRunService {
      */
     @Transactional
     public void recordUsage(Long runId, long promptTokens, long completionTokens) {
-        if (promptTokens <= 0 && completionTokens <= 0) {
+        recordUsage(runId, promptTokens, completionTokens, 0L);
+    }
+
+    /** A1-09：带缓存命中 token 的用量落库；缓存值只累加，不参与 totalTokens。 */
+    @Transactional
+    public void recordUsage(Long runId, long promptTokens, long completionTokens, long cacheReadTokens) {
+        if (promptTokens <= 0 && completionTokens <= 0 && cacheReadTokens <= 0) {
             return;
         }
         runRepo.findById(runId).ifPresent(run -> {
             run.setPromptTokens(run.getPromptTokens() + promptTokens);
             run.setCompletionTokens(run.getCompletionTokens() + completionTokens);
             run.setTotalTokens(run.getPromptTokens() + run.getCompletionTokens());
+            run.setCacheReadTokens(run.getCacheReadTokens() + cacheReadTokens);
             runRepo.save(run);
         });
     }
@@ -500,6 +511,7 @@ public class AgentRunService {
         usage.put("promptTokens", nullSafe(runRepo.sumPromptTokensBySession(sessionId, userId)));
         usage.put("completionTokens", nullSafe(runRepo.sumCompletionTokensBySession(sessionId, userId)));
         usage.put("totalTokens", nullSafe(runRepo.sumTotalTokensBySession(sessionId, userId)));
+        usage.put("cacheReadTokens", nullSafe(runRepo.sumCacheReadTokensBySession(sessionId, userId)));
         return usage;
     }
 
@@ -704,6 +716,13 @@ public class AgentRunService {
                 .orElse(null);
         session.setTaskStateClearedRunId(latestRunId);
         sessionRepo.save(session);
+        if (blobGcService != null) {
+            try {
+                blobGcService.onSessionEnd(sessionId);
+            } catch (Exception e) {
+                log.warn("会话结束触发 blob GC 失败 sessionId={}: {}", sessionId, e.getMessage());
+            }
+        }
     }
 
     /**

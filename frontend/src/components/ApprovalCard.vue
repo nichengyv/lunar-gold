@@ -205,6 +205,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
           <span class="cmd-prefix">$</span>{{ preview.command || '（空命令）' }}
         </div>
         <div v-if="preview.note" class="approval-note">{{ preview.note }}</div>
+        <!-- 不可撤回边界只在真正做决策的审批处提示一次，时间线不再每条命令重复 -->
+        <div class="approval-side-effect-note">仅工作区文本文件改动可撤回，其他副作用不可撤回</div>
       </template>
 
       <!-- 文件类：摘要一行；内容默认折叠，点「查看改动」才展开 -->
@@ -419,6 +421,13 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   margin-top: 5px;
   font-size: 11px;
   color: var(--text-tertiary);
+}
+
+.approval-side-effect-note {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  line-height: 1.4;
 }
 
 .approval-actions {

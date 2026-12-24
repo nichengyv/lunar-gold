@@ -273,9 +273,7 @@ public class ProjectBriefService {
     }
 
     private boolean isSkippedName(String name) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        return lower.equals("node_modules") || lower.equals("target") || lower.equals("dist")
-                || lower.equals("build") || lower.equals("out") || lower.equals(".git");
+        return com.capsule.agentkey.service.WorkspaceIgnoreRules.isIgnoredDirectoryName(name);
     }
 
     private String readManifests(String root, String dirRel) {

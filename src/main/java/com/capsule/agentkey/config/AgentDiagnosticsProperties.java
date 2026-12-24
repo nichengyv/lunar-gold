@@ -15,8 +15,8 @@ public class AgentDiagnosticsProperties {
     /** 总开关；关闭后不采集、不注入、不下发诊断事件 */
     private boolean enabled = true;
 
-    /** javac / lsp / none；未知值回落 javac */
-    private String provider = "javac";
+    /** auto / javac / lsp / none；auto = 优先 LSP（可用时），否则 Java 回退 javac；未知值回落 javac */
+    private String provider = "auto";
 
     /** 进入下一轮上下文的最大诊断条数 */
     private int maxItems = 20;

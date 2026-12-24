@@ -120,10 +120,14 @@ public class VerifyService {
                 CommandService.CommandResult result = commandService.run(
                         root.toString(), command.command(), command.cwd(), timeout, cancelled);
                 String tail = tail(result.output());
+                String issue = result.exitCode() == 0 && !result.timedOut()
+                        && reportsZeroTests(name, command.command(), result.output())
+                        ? "测试命令未发现任何测试（Ran 0 tests），不能视为验证通过" : "";
                 outcomes.add(new VerifyResult.CommandOutcome(
                         name, command.command(), command.cwd(), command.isRequired(),
-                        result.exitCode(), result.timedOut(), result.durationMs(), false, tail));
-                boolean failed = result.timedOut() || result.exitCode() != 0;
+                        result.exitCode(), result.timedOut(), result.durationMs(), false, tail,
+                        result.truncated(), issue));
+                boolean failed = result.timedOut() || result.exitCode() != 0 || !issue.isEmpty();
                 if (failed) {
                     if (command.isRequired()) {
                         requiredFailed = true;
@@ -142,7 +146,8 @@ public class VerifyService {
                 // 禁用、白名单、找不到可执行程序、启动失败、目录不存在 → 环境不可用
                 log.warn("验证命令无法执行: name={}, command={}, error={}",
                         name, command.command(), e.getMessage());
-                return unavailable(safeAttempt, maxAttempts, configPath, true, outcomes, e.getMessage());
+                return unavailable(safeAttempt, maxAttempts, configPath, true, outcomes,
+                        enrichUnavailable(root, e.getMessage()));
             } catch (Exception e) {
                 log.warn("验证命令执行异常: name={}, command={}", name, command.command(), e);
                 return unavailable(safeAttempt, maxAttempts, configPath, true, outcomes,
@@ -152,11 +157,14 @@ public class VerifyService {
 
         if (requiredFailed) {
             long failedCount = outcomes.stream()
-                    .filter(o -> !o.skipped() && o.required() && (o.timedOut() || o.exitCode() != 0))
+                    .filter(o -> o.required() && o.failed())
                     .count();
+            boolean zeroTests = outcomes.stream().anyMatch(o -> !o.issue().isBlank());
             return new VerifyResult(VerifyResult.Status.FAILED, configPath, true,
                     safeAttempt, maxAttempts, outcomes, fingerprint(outcomes),
-                    failedCount + " 条必跑验证命令失败" + autoNote(autoSource));
+                    failedCount + " 条必跑验证命令失败"
+                            + (zeroTests ? "（其中测试命令未发现任何测试，按失败处理）" : "")
+                            + autoNote(autoSource));
         }
 
         String message = optionalFailed
@@ -179,8 +187,11 @@ public class VerifyService {
      */
     private VerifyResult verifyJavaSources(Path root, int attempt, String configPath,
                                            AtomicBoolean cancelled) {
+        // 裸源码兜底也遵守全局重试预算（默认 2 次重试），保证首次编译失败时 agent 仍有修复机会，
+        // 同时达到上限后由上层明确停止，不再无限重试
+        int maxAttempts = 1 + Math.max(0, Math.min(2, properties.getMaxRetries()));
         if (!properties.isAutoDetect()) {
-            return notConfigured(attempt, 1, configPath, "项目未配置验证命令");
+            return notConfigured(attempt, maxAttempts, configPath, "项目未配置验证命令");
         }
         JavaSourceVerifier.Limits limits = new JavaSourceVerifier.Limits(
                 properties.getSourceScanMaxDepth(),
@@ -192,14 +203,14 @@ public class VerifyService {
             scan = JavaSourceVerifier.scan(root, limits, cancelled);
         } catch (Exception e) {
             log.warn("扫描工作区 Java 源码失败: workspace={}, error={}", root, e.getMessage());
-            return unavailable(attempt, 1, configPath, false, List.of(),
+            return unavailable(attempt, maxAttempts, configPath, false, List.of(),
                     "扫描工作区 Java 源码失败：" + e.getMessage());
         }
         if (cancelled != null && cancelled.get()) {
-            return unavailable(attempt, 1, configPath, false, List.of(), "验证已取消");
+            return unavailable(attempt, maxAttempts, configPath, false, List.of(), "验证已取消");
         }
         if (scan.truncated()) {
-            return unavailable(attempt, 1, configPath, false, List.of(),
+            return unavailable(attempt, maxAttempts, configPath, false, List.of(),
                     scan.truncationReason() + "，无法保证全量编译；请显式配置 " + configPath);
         }
         if (scan.javaFiles().isEmpty()) {
@@ -207,10 +218,10 @@ public class VerifyService {
                     ? "项目未配置验证命令，未发现 Java 源码（检测到其他语言源码），"
                             + "如需验证请显式配置验证配置"
                     : "项目未配置验证命令，也未探测到可识别的构建文件或 Java 源码";
-            return notConfigured(attempt, 1, configPath, reason);
+            return notConfigured(attempt, maxAttempts, configPath, reason);
         }
         if (scan.foreignCount() > 0) {
-            return unavailable(attempt, 1, configPath, true, List.of(),
+            return unavailable(attempt, maxAttempts, configPath, true, List.of(),
                     "工作区同时存在 Java 与其他语言源码（" + String.join("、", scan.foreignSamples())
                             + "），裸源码编译无法保证全量验证；请显式配置 " + configPath);
         }
@@ -223,7 +234,7 @@ public class VerifyService {
         String fingerprint = result.status() == VerifyResult.Status.FAILED
                 ? fingerprint(result.outcomes()) : "";
         return new VerifyResult(result.status(), configPath, result.configured(),
-                attempt, 1, result.outcomes(), fingerprint, message);
+                attempt, maxAttempts, result.outcomes(), fingerprint, message);
     }
 
     /**
@@ -260,6 +271,45 @@ public class VerifyService {
                 attempt, maxAttempts, outcomes, "", reason);
     }
 
+    /**
+     * M2：unittest discover 在没有任何测试时输出 "Ran 0 tests" 且退出码为 0，
+     * 不能当成验证通过；识别为失败并把原因结构化回灌给模型。
+     */
+    static boolean reportsZeroTests(String name, String command, String output) {
+        if (output == null || output.isBlank()) {
+            return false;
+        }
+        String nameLower = name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+        String cmdLower = command == null ? "" : command.toLowerCase(java.util.Locale.ROOT);
+        if (!nameLower.contains("unittest") && !cmdLower.contains("unittest")) {
+            return false;
+        }
+        return java.util.regex.Pattern.compile("(?i)\\bRan 0 tests?\\b").matcher(output).find()
+                || output.contains("NO TESTS RAN");
+    }
+
+    /** 环境不可用时补充项目环境探测结果与构建包装器说明，帮助模型修复或换命令 */
+    private String enrichUnavailable(Path root, String message) {
+        String base = message == null ? "" : message;
+        if (root == null) {
+            return base;
+        }
+        try {
+            ProjectEnvironment env = ProjectEnvironment.detect(root);
+            StringBuilder sb = new StringBuilder(base);
+            if (base.contains("找不到可执行程序") || base.contains("命令不在白名单内")) {
+                sb.append("\n项目环境探测：").append(env.describe());
+                if (!env.buildWrappers().isEmpty()) {
+                    sb.append("\n检测到构建包装器 ").append(String.join("、", env.buildWrappers()))
+                            .append("，但自动验证不执行工作区脚本；请安装对应构建工具，或在配置文件中显式指定验证命令。");
+                }
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return base;
+        }
+    }
+
     /** 输出尾部：构建错误通常在末尾，保留尾部比头部更有用 */
     private String tail(String output) {
         if (output == null || output.isBlank()) {
@@ -285,13 +335,14 @@ public class VerifyService {
         }
         StringBuilder sb = new StringBuilder();
         for (VerifyResult.CommandOutcome outcome : outcomes) {
-            if (outcome.skipped() || (outcome.exitCode() == 0 && !outcome.timedOut())) {
+            if (!outcome.failed()) {
                 continue;
             }
             sb.append(outcome.name()).append('|')
                     .append(outcome.command()).append('|')
                     .append(outcome.exitCode()).append('|')
                     .append(outcome.timedOut()).append('|')
+                    .append(outcome.issue() == null ? "" : outcome.issue()).append('|')
                     .append(outcome.outputTail() == null ? ""
                             : outcome.outputTail().trim().replaceAll("\\s+", " "))
                     .append('\n');

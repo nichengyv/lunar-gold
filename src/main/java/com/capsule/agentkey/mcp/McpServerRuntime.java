@@ -120,6 +120,7 @@ public class McpServerRuntime {
             List<String> args = parseArgs(server.getArgsJson());
             client = clientFactory.create(server.getCommand(), args, env);
             client.initialize();
+            toolBridge.attachManagedClient(client);
             McpToolBridge.Registration registration =
                     toolBridge.registerManagedServer(client, server.getName());
             healthMonitor.attachClient(server.getName(), client);
@@ -130,6 +131,7 @@ public class McpServerRuntime {
             log.info("用户 MCP server [{}] 已连接，注册 {} 个工具",
                     server.getName(), registration.toolNames().size());
         } catch (Exception e) {
+            toolBridge.detachManagedClient(client);
             closeQuietly(client);
             String message = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             healthMonitor.recordFailure(server.getName(), "连接失败: " + message);
@@ -181,6 +183,7 @@ public class McpServerRuntime {
             return;
         }
         old.toolNames().forEach(toolRegistry::unregister);
+        toolBridge.detachManagedClient(old.client());
         closeQuietly(old.client());
         healthMonitor.detachClient(old.name());
         log.info("用户 MCP server [{}] 已断开，注销 {} 个工具", old.name(), old.toolNames().size());

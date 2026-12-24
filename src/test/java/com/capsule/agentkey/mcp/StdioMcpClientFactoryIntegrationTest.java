@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -38,6 +39,9 @@ class StdioMcpClientFactoryIntegrationTest {
                     client.callTool(new McpSchema.CallToolRequest("ping", Map.of()));
             assertFalse(Boolean.TRUE.equals(result.isError()));
             assertTrue(result.content().toString().contains("pong"), result.content().toString());
+            assertDoesNotThrow(() -> client.addRoot(
+                            new McpSchema.Root("file:///tmp/lsp-workspace", "workspace-test")),
+                    "用户自助 MCP client 必须声明 roots 能力，才能接收工作区注入");
         }
     }
 

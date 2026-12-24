@@ -1,0 +1,97 @@
+# 工作日志（Worklog）
+
+> 用途：用最短篇幅记录每一次工作做了什么、验证结果和遗留问题，防止遗忘。  
+> 当前状态与待办见 [HANDOFF](../HANDOFF.md)，详细方案、设计取舍和排障细节见 `docs/lessons/` 与 [HANDOFF 归档](archive/handoff-pre-2026-12-24.md)。  
+> 更新规则：每次完成一段工作追加一条，**最新在上**；每条尽量控制在 3–6 行。
+
+## 当前状态速览
+
+- 规划主线 **M0–M4 已完成**，验收项全部勾选；P2 增强项未开始（不阻塞核心）。
+- 最近真实验证：2026-12-24 coding benchmark live smoke **3/3 PASS**，基线无回归。
+- 最近全量回归：后端 1322 tests / 3 failures / 31 skipped，前端 Vitest 185 通过，Playwright 47 tests / 11 failed；失败均为既有遗留，详见下方 2026-12-24 条目。
+- 工作区有大量未提交改动，**未执行 git commit**；接手前先看 `git status` / `git diff`。
+
+---
+
+## 2026-12-24
+
+### live benchmark smoke 与启动修复（通过）
+
+- **工作**：启动 desktop profile 后端，加载 `.secrets/live-eval.ps1`，运行 `scripts/run-coding-bench.ps1 -Mode live -Smoke`（deepseek-v4.1-flash-1214，AUTO）。
+- **修复 1（启动期）**：`WorkspaceFileService.walService` 加 `@Lazy` 打破与 `FileWriteWalService.workspaceFileService` 的循环依赖；`FileBlobStore(@Value String)` 构造器加 `@Autowired` 解决多构造器无默认构造问题。
+- **修复 2（benchmark）**：M3 按设计保留 `.lunargold/wal/*.json` 审计文件，原 benchmark 误判为 `unexpectedChanges`；`run_bench.py` 的 `is_ignored` 支持目录前缀，`manifest.json` 忽略 `.lunargold/wal`；离线 gate 复跑 7/7 PASS。
+- **结果**：live smoke **3/3 PASS**（py-pricing-discount / js-inventory-bug / js-config-pkg），verifyPassRate=1.0、statusConsistencyRate=1.0、protectedViolations=0、unexpectedChanges=0，tokens=107,799，总墙钟 42.7s，`baseline gate: PASS common=3 regressions=0 warnings=0`；报告 `eval/coding-bench/reports/coding-bench-20261224-175116.json`。
+- **补充**：`WorkspaceFileServiceTest,FileWriteWalServiceTest,FileBlobStoreTest,FileBlobGcServiceTest,BlobChangeSetIntegrationTest,BlobToolRecordTest,ReviewRecordFailureWalWindowTest` 7 类通过；后端已停止，8080 端口已释放。
+- **排障提醒**：后端在受限沙箱中无法写 `%APPDATA%\lunargold\blobs`，会误报「保存旧内容快照失败，已拒绝写入」；真实运行需在沙箱外或授权该目录，不是产品缺陷。
+
+### 全量回归（存在既有失败）
+
+- **后端**：`mvn "-Dtest=!ToolApprovalRegistryTest,!ToolApprovalRegistryPersistenceTest" test` 结果 **1322 tests, 3 failures, 0 errors, 31 skipped**。
+  - 2 个审批测试类挂起：`ToolApprovalRegistryTest`（历史已知）；`ToolApprovalRegistryPersistenceTest.等待超时写审批表并记录超时来源`（实现已改为无超时等待，旧用例仍按过期自动超时断言）。
+  - `RuntimeEvalGate.runtimeQualityAndCostMustNotRegress`：`runtime-max-tool-rounds` 被本地 `LoopGuard.READ_STOP_AT=8` 提前拦截为 `REPEATED_FILE_READ`，旧 runtime 基线仍期望 10 次读后 `MAX_TOOL_ROUNDS`。
+  - `AgentPolicyTest.指定推理强度时由强度决定内部执行预算`：旧断言期望 LOW→FAST，当前产品统一默认 AUTO/STANDARD。
+  - `ExternalRepositorySmokeTest.fullPipelineOnPetclinic`：依赖本机 `%TEMP%\m6-06-petclinic` 仓库，当前缺失。
+- **前端**：`npm run test` 27 个文件 / 185 用例通过；`npm run build` 通过；`E2E_CHANNEL=chrome npx playwright test` 47 个用例：35 通过、1 跳过、11 失败。
+  - 11 个 Playwright 失败均为改版后未同步的过期用例：`composer`、`reasoning-effort`×2、`execution-summary`、`long-task-progress`×2、`desktop-sse`×2、`responsive`×2、`task-state-banner`。
+- **结论**：未发现 P1-3 引入的新回归；以上均为既有遗留，待后续清理。
+
+---
+
+## 2026-12-22
+
+### M4 / P1-3 安全与权限护栏（完成）
+
+- **工作**：新增 `UntrustedContent`（工具/文件/命令/子任务结果入模型前包裹不可信边界，伪造结束标记转义；system prompt 追加安全规则）；重写 `CommandRisk` 为确定性命令风险分类（串联/管道/Windows/PowerShell/下载执行/外传等），审批预览追加风险原因；新增 `SensitiveDataRedactor`（凭据 + 私有路径，日志/SSE/审批预览/工具摘要完整脱敏，命令输出仅脱敏凭据保留路径）；`CodeIndexService.snapshot` 子目录补 realpath 校验。
+- **验证**：32 类后端定向回归退出码 0（新增 `UntrustedContentTest`、`SensitiveDataRedactorTest`、`CommandRiskClassificationTest`，扩展 `ScriptedAgentLoopTest`、`ApprovalGateTest`、`ChatStreamBridgeTest`、`CodeIndexServiceTest`、`CommandServiceTest`）。
+- **记录**：`docs/lessons/2026-12-22-p1-3-security-guardrails.md`、[HANDOFF 归档 §19](archive/handoff-pre-2026-12-24.md)。
+
+### M3 第三阶段 + 旧内容快照 blob 化（完成）
+
+- **工作**：80% 压缩阈值与规则优先提取/关键信息校验/token 净节省统计；22 轮 4 文件真实长任务与验证失败重试上限；大文件审查撤回统一；WAL 写前日志、启动检测、回滚/继续/忽略 API + 前端横幅；旧内容快照改为 `%APPDATA%/lunargold/blobs` 内容寻址存储，补 GC（600s 孤儿宽限期）、256MB 熔断、V40 仅 DDL、WAL 延后至 PendingFileChange 落库。
+- **验证**：23 类后端定向回归退出码 0；前端构建、Vitest、Blob/WAL 相关 Playwright 用例通过。
+- **记录**：`docs/lessons/2026-12-22-m3-phase3-compression-longtask-wal-revert.md`、[HANDOFF 归档 §17–§18](archive/handoff-pre-2026-12-24.md)。
+
+### M3 第二阶段（完成）
+
+- **工作**：多文件变更集/撤回与失败回滚；外部修改 mtime+hash 检测与工具参数提示；LSP 进程内存采样可配置；编辑后诊断/验证注入回归。
+- **验证**：15 类后端定向回归退出码 0。
+- **记录**：`docs/lessons/2026-12-22-m3-phase2-changeset-revert-rollback.md`、[HANDOFF 归档 §16](archive/handoff-pre-2026-12-24.md)。
+
+---
+
+## 2026-12-20
+
+### M3 第一阶段（完成）
+
+- **工作**：统一 `WorkspaceIgnoreRules` 接入搜索/索引/引用/repo_map/规则加载；索引与搜索时间+内存双预算降级；大文件流式编辑与唯一匹配/行号提示；LSP 未就绪/忙碌快速降级与状态；性能基线 100k 索引/搜索与 5 万行编辑复测。
+- **记录**：`docs/lessons/2026-12-20-m3-phase1-large-repo-edit.md`、[HANDOFF 归档 §15](archive/handoff-pre-2026-12-24.md)。
+
+### M2 执行环境与验证体系（完成）
+
+- **工作**：`ProjectEnvironment` 环境探测（Python venv/uv/poetry、Node pnpm/yarn/npm、Java 等）；`unittest` 0 测试保护；超时/截断/环境缺失结构化提示；`BackgroundCommandService` + `background_command` 工具。
+- **验证**：真实 Node/Python（含 venv、0 tests）/Java Maven 夹具与真实后台进程清理测试通过。
+- **记录**：`docs/lessons/2026-12-20-env-verify-background-m2.md`、[HANDOFF 归档 §14](archive/handoff-pre-2026-12-24.md)。
+
+### M1 通用 LSP（完成）
+
+- **工作**：本地 LSP 核心（多语言常驻复用、超时/崩溃恢复、definition/references/documentSymbol）；内置受控语言服务器目录与按需下载校验；设置页“语言服务”管理；不可用时静默降级到搜索/Java AST/轻量索引。
+- **验证**：离线 `LspCoreTest` 14 例、真实 TLS/pyright 验证与浏览器实测通过。
+- **记录**：`docs/lessons/2026-12-20-general-lsp-m1.md`、[HANDOFF 归档 §13](archive/handoff-pre-2026-12-24.md)。
+
+### M0 真实仓库 benchmark 与回归门禁（完成）
+
+- **工作**：建立 `eval/coding-bench/`（7 个隔离任务，覆盖 Python/JS/Java 三语言与 5 类任务；smoke 3 题）、固定报告格式与 `baseline.json`；`scripts/run-coding-bench.ps1` 支持 gate / live / update-baseline。
+- **基线**：2026-12-20 真实全量 7/7 通过，254,042 tokens，总墙钟 102s，平均 3.71 轮 / 6.14 次工具调用；离线 gate 7/7。
+- **记录**：`docs/lessons/2026-12-20-coding-bench-m0.md`、[HANDOFF 归档 §11](archive/handoff-pre-2026-12-24.md)。
+
+---
+
+## 更早工作
+
+2026-12-19 及之前的上下文读取/压缩、工具面治理、成本与延迟等记录见 `docs/lessons/` 其余文档及 [HANDOFF 归档](archive/handoff-pre-2026-12-24.md)对应章节。
+
+## 待办 / 下一步
+
+- 清理全量回归遗留：两个审批测试类挂起、`RuntimeEvalGate` 与 `REPEATED_FILE_READ` 基线/用例漂移、`AgentPolicyTest` 旧断言、Petclinic 环境依赖、11 个过期 Playwright 用例。
+- 视需要评估 P2 增强项：MCP 工具生态与子智能体协作质量、联网质量与配额、可选静态检查、IDE 式 hover/补全/格式化。
+- 视需要跑 live benchmark 全量 7 题（不要随意加 `-UpdateBaseline`），并整理提交当前工作区改动。

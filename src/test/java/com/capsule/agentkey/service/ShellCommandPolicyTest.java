@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** P1-1：shell 模式命令允许 / 拒绝策略（docs/COMMAND_SHELL_MODE_PLAN.md） */
+/** P1-1：shell 模式命令允许 / 拒绝策略 */
 class ShellCommandPolicyTest {
 
     private final Rules defaults = Rules.defaults();
@@ -27,6 +27,7 @@ class ShellCommandPolicyTest {
                 "npm run build",
                 "mvn -v",
                 "mvn clean package -DskipTests",
+                "gradle build",
                 "python tools/check_env.py",
                 "node scripts/probe.js",
                 "git status",
@@ -73,6 +74,26 @@ class ShellCommandPolicyTest {
         assertTrue(decision.allowed());
         assertEquals("git *", decision.rule());
         assertNull(decision.reason());
+    }
+
+    @Test
+    void 绝对路径可执行文件按程序名匹配允许规则() {
+        // D:\python3.11.2\python.exe -c ... 应命中 python *
+        Decision py = ShellCommandPolicy.check(
+                "D:\\python3.11.2\\python.exe -c \"print(1)\"", defaults);
+        assertTrue(py.allowed(), () -> "绝对路径 python 应放行：" + py.reason());
+        assertEquals("python *", py.rule());
+
+        // /usr/local/bin/node script.js 应命中 node *
+        Decision node = ShellCommandPolicy.check(
+                "/usr/local/bin/node scripts/probe.js", defaults);
+        assertTrue(node.allowed(), () -> "绝对路径 node 应放行：" + node.reason());
+        assertEquals("node *", node.rule());
+
+        // 未知程序的绝对路径仍拒绝
+        Decision unknown = ShellCommandPolicy.check(
+                "C:\\tools\\evil.exe destroy", defaults);
+        assertFalse(unknown.allowed());
     }
 
     // ======== 拒绝优先 ========

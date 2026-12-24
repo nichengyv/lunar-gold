@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
- * Agent 规则文件服务（docs/agent-rules-files.md）：
+ * Agent 规则文件服务：
  * <ul>
  *   <li>全局规则是 {@code <app.desktop.data-dir>/rules/} 下的多份 md 文件——按文件名排序拼接后
  *       注入 system prompt，设置页只做「列出 + 选中编辑 + 新建/删除」的代理；</li>
@@ -388,7 +388,7 @@ public class AgentRulesFileService {
         return workspace;
     }
 
-    // ========== DB 用户规则迁移（docs/agent-rules-files.md「迁移安全」） ==========
+    // ========== DB 用户规则迁移 ==========
 
     /**
      * 启动时一次性迁移：用户自建 GLOBAL 规则（builtin=false 且 migrated=false）导出到全局文件。

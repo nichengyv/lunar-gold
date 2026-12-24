@@ -75,6 +75,17 @@ class AgentPolicyTest {
     }
 
     @Test
+    void 默认模型为空时不再伪造占位模型名() {
+        // 多厂商接入后无法预知模型名，硬编码占位名会让没有该模型的
+        // provider 每次都触发「模型已失效」提示；空默认由前端按可用列表挑选
+        AgentPolicyResolver resolver = new AgentPolicyResolver("", "");
+
+        assertEquals("", resolver.resolve(null, null, null).model());
+        assertEquals("deepseek-v4.1-flash",
+                resolver.resolve("deepseek-v4.1-flash", null, null).model());
+    }
+
+    @Test
     void 非法推理强度回落到自动并保持可执行() {
         AgentPolicyResolver resolver = new AgentPolicyResolver("deepseek-chat", "deepseek-chat,deepseek-reasoner");
 

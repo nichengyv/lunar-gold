@@ -31,10 +31,8 @@ import java.util.Set;
 @Service
 public class SelfFactExtractor {
 
-    private static final Set<String> SKIPPED_DIRS = Set.of(
-            ".git", ".idea", ".gradle", ".mvn", ".vscode", "node_modules", "target", "build",
-            "dist", "out", "release", "logs", "coverage", ".next", "bin", "obj", "vendor",
-            "__pycache__", ".venv", "venv", ".tmp", ".trae", "eval");
+    /** 统一忽略规则之外的自我事实专属排除（仓内评测夹具目录） */
+    private static final Set<String> EXTRA_SKIPPED_DIRS = Set.of("eval");
 
     private static final Set<String> SCANNED_EXTENSIONS = Set.of(
             "java", "kt", "kts", "scala", "groovy", "js", "jsx", "ts", "tsx", "vue",
@@ -77,7 +75,8 @@ public class SelfFactExtractor {
                         return FileVisitResult.CONTINUE;
                     }
                     String name = dir.getFileName().toString();
-                    if (name.startsWith(".") || SKIPPED_DIRS.contains(name.toLowerCase(Locale.ROOT))) {
+                    if (com.capsule.agentkey.service.WorkspaceIgnoreRules.isHiddenOrIgnoredDirectoryName(name)
+                            || EXTRA_SKIPPED_DIRS.contains(name.toLowerCase(Locale.ROOT))) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     return FileVisitResult.CONTINUE;
@@ -138,6 +137,9 @@ public class SelfFactExtractor {
     }
 
     private static boolean isScanned(String fileName) {
+        if (com.capsule.agentkey.service.WorkspaceIgnoreRules.isIgnoredFileName(fileName)) {
+            return false;
+        }
         int dot = fileName.lastIndexOf('.');
         if (dot < 0 || dot == fileName.length() - 1) {
             return false;

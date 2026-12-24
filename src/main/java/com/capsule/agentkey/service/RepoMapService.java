@@ -1,14 +1,17 @@
 package com.capsule.agentkey.service;
 
 import com.capsule.agentkey.config.AgentRepoMapProperties;
+import com.capsule.agentkey.lsp.LspSemanticService;
 import com.capsule.agentkey.service.index.CodeIndexService;
 import com.capsule.agentkey.service.index.CodeSymbol;
 import com.capsule.agentkey.service.index.CodeIndexService.IndexedFile;
 import com.capsule.agentkey.service.index.CodeIndexService.ScanOptions;
 import com.capsule.agentkey.service.index.CodeIndexService.WorkspaceIndex;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -29,12 +32,26 @@ public class RepoMapService {
     private static final String TRUNCATED_NOTE =
             "…（repo map 已截断，可用 list_dir / search_files 查看其余文件）";
 
+    private static final String LSP_PARTIAL_FOOTER =
+            "（语言服务符号查询超时或失败，部分符号已回退轻量索引）";
+    private static final String LSP_MISSING_FOOTER =
+            "（未检测到可用语言服务，符号来自轻量索引）";
+
     private final AgentRepoMapProperties properties;
     private final CodeIndexService codeIndexService;
+    private final LspSemanticService lspSemanticService;
 
+    /** 兼容既有测试与离线构造：不启用 LSP */
     public RepoMapService(AgentRepoMapProperties properties, CodeIndexService codeIndexService) {
+        this(properties, codeIndexService, null);
+    }
+
+    @Autowired
+    public RepoMapService(AgentRepoMapProperties properties, CodeIndexService codeIndexService,
+                          LspSemanticService lspSemanticService) {
         this.properties = properties;
         this.codeIndexService = codeIndexService;
+        this.lspSemanticService = lspSemanticService;
     }
 
     /**
@@ -43,19 +60,98 @@ public class RepoMapService {
      * @param workspaceRoot 工作区绝对路径；为空、不可读或关闭开关时返回空串
      */
     public String build(String workspaceRoot) {
+        return build(workspaceRoot, null);
+    }
+
+    /**
+     * 生成某个子目录的 repo map；深度从子目录起算，避免深层源码被全量深度上限挡掉。
+     *
+     * @param subPath 工作区相对子目录；空表示整个工作区
+     */
+    public String build(String workspaceRoot, String subPath) {
         if (!properties.isEnabled() || workspaceRoot == null || workspaceRoot.isBlank()) {
             return "";
         }
+        String prefix = normalizeSubPath(subPath);
         WorkspaceIndex index = codeIndexService.snapshot(workspaceRoot,
-                ScanOptions.of(properties.getMaxDepth(), properties.getMaxFiles()));
+                ScanOptions.of(properties.getMaxDepth(), properties.getMaxFiles()), prefix);
         if (index.files().isEmpty()) {
             return "";
         }
+        List<String> workspaceRelative = new ArrayList<>(index.files().size());
+        for (IndexedFile file : index.files()) {
+            workspaceRelative.add(file.path());
+        }
+        LspSemanticService.RepoMapSymbols lspSymbols = null;
+        if (lspSemanticService != null && lspSemanticService.enabled()) {
+            lspSymbols = lspSemanticService.repoMapSymbols(Path.of(workspaceRoot), workspaceRelative,
+                    lspSemanticService.repoMapMaxFiles(), lspSemanticService.repoMapTimeoutMs(),
+                    properties.getMaxSymbolsPerFile());
+        }
+
         List<FileEntry> entries = new ArrayList<>(index.files().size());
         for (IndexedFile file : index.files()) {
-            entries.add(new FileEntry(file.path(), displaySymbols(file.symbols())));
+            String path = prefix == null ? file.path() : stripPrefix(file.path(), prefix);
+            if (path.isEmpty()) {
+                continue;
+            }
+            List<String> symbols = null;
+            if (lspSymbols != null) {
+                List<String> fromLsp = lspSymbols.symbolsByPath().get(file.path());
+                if (fromLsp != null && !fromLsp.isEmpty()) {
+                    symbols = fromLsp;
+                }
+            }
+            if (symbols == null) {
+                symbols = displaySymbols(file.symbols());
+            }
+            entries.add(new FileEntry(path, symbols));
         }
-        return render(entries, index.limited());
+        if (entries.isEmpty()) {
+            return "";
+        }
+        String footer = lspFooter(lspSymbols);
+        if (index.stopReason() != null) {
+            String budgetNote = "（索引达到预算已提前停止：" + index.stopReason()
+                    + "，仅包含部分文件；可聚焦子目录或调高 workspace.index 预算）";
+            footer = footer.isEmpty() ? budgetNote : footer + "\n" + budgetNote;
+        }
+        return render(entries, index.limited(), footer);
+    }
+
+    private static String lspFooter(LspSemanticService.RepoMapSymbols lspSymbols) {
+        if (lspSymbols == null) {
+            return "";
+        }
+        if (lspSymbols.fallbackOccurred()) {
+            return LSP_PARTIAL_FOOTER;
+        }
+        if (!lspSymbols.anyServerAvailable()) {
+            return LSP_MISSING_FOOTER;
+        }
+        return "";
+    }
+
+    private static String normalizeSubPath(String subPath) {
+        if (subPath == null || subPath.isBlank()) {
+            return null;
+        }
+        String normalized = subPath.trim().replace('\\', '/');
+        while (normalized.startsWith("./")) {
+            normalized = normalized.substring(2);
+        }
+        while (normalized.startsWith("/")) {
+            normalized = normalized.substring(1);
+        }
+        while (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        return normalized.isEmpty() || ".".equals(normalized) ? null : normalized;
+    }
+
+    private static String stripPrefix(String path, String prefix) {
+        String withSlash = prefix.endsWith("/") ? prefix : prefix + "/";
+        return path.startsWith(withSlash) ? path.substring(withSlash.length()) : "";
     }
 
     private List<String> displaySymbols(List<CodeSymbol> symbols) {
@@ -67,7 +163,7 @@ public class RepoMapService {
         return displayed;
     }
 
-    private String render(List<FileEntry> entries, boolean scanLimited) {
+    private String render(List<FileEntry> entries, boolean scanLimited, String footer) {
         DirNode root = new DirNode("");
         for (FileEntry entry : entries) {
             String[] parts = entry.path().split("/");
@@ -78,14 +174,22 @@ public class RepoMapService {
             dir.files.put(parts[parts.length - 1], entry.symbols());
         }
 
+        String safeFooter = footer == null ? "" : footer;
         StringBuilder sb = new StringBuilder();
-        int budget = Math.max(0, properties.getMaxChars() - TRUNCATED_NOTE.length() - 1);
+        int reserved = TRUNCATED_NOTE.length() + 1 + (safeFooter.isEmpty() ? 0 : safeFooter.length() + 1);
+        int budget = Math.max(0, properties.getMaxChars() - reserved);
         boolean truncated = renderDir(root, 0, sb, budget);
         if (truncated || scanLimited) {
             if (!sb.isEmpty()) {
                 sb.append('\n');
             }
             sb.append(TRUNCATED_NOTE);
+        }
+        if (!safeFooter.isEmpty()) {
+            if (!sb.isEmpty()) {
+                sb.append('\n');
+            }
+            sb.append(safeFooter);
         }
         return sb.toString();
     }

@@ -40,6 +40,8 @@ public final class ContextAssembler {
     private final PlanSnapshotProvider planProvider;
     private final ContextCondenser condenser;
     private final RunHistoryRetriever retriever;
+    /** A2：provider 真实用量锚点；null 时压缩只看本地估算 */
+    private final PromptUsageTracker usageTracker;
     private final ObjectMapper mapper = new ObjectMapper();
 
     /**
@@ -60,10 +62,22 @@ public final class ContextAssembler {
                             PlanSnapshotProvider planProvider,
                             ContextCondenser condenser,
                             RunHistoryRetriever retriever) {
+        this(planInjectionEnabled, planProvider, condenser, retriever, null);
+    }
+
+    /**
+     * @param usageTracker 真实用量锚点；可为 null（只按本地估算触发压缩）
+     */
+    public ContextAssembler(boolean planInjectionEnabled,
+                            PlanSnapshotProvider planProvider,
+                            ContextCondenser condenser,
+                            RunHistoryRetriever retriever,
+                            PromptUsageTracker usageTracker) {
         this.planInjectionEnabled = planInjectionEnabled;
         this.planProvider = planProvider;
         this.condenser = condenser;
         this.retriever = retriever;
+        this.usageTracker = usageTracker;
     }
 
     /**
@@ -84,12 +98,104 @@ public final class ContextAssembler {
         List<ObjectNode> beforeCondense = null;
         if (condenser != null) {
             beforeCondense = List.copyOf(working);
-            working = condenser.condense(working);
+            int anchored = usageTracker == null ? PromptUsageTracker.NO_ANCHOR
+                    : usageTracker.estimate(messages);
+            working = condenser.condense(working, anchored);
+            if (usageTracker != null && working.size() < beforeCondense.size()) {
+                // 压缩已经改变了发送内容，旧锚点对应的前缀不再成立
+                usageTracker.invalidate();
+            }
         }
         if (retriever != null && beforeCondense != null) {
             injectHistoryMemory(working, beforeCondense, plan);
         }
         return working;
+    }
+
+    /**
+     * A2-P1：provider 报上下文超长后强制压一次，返回可直接重试的副本。
+     *
+     * <p>只压缩发送副本，权威消息列表保持原样——重试只重发模型调用，不重跑工具。
+     *
+     * @param messages 主循环权威消息列表
+     * @return 压缩后的列表；没有压缩器或列表为空时返回原列表
+     */
+    public List<ObjectNode> compactNow(List<ObjectNode> messages) {
+        if (condenser == null || messages == null || messages.isEmpty()) {
+            return messages;
+        }
+        List<ObjectNode> compacted = condenser.compactForced(messages);
+        if (usageTracker != null) {
+            usageTracker.invalidate();
+        }
+        return compacted;
+    }
+
+    /**
+     * 模型调用前登记本轮基于多少条权威消息，供 {@link #noteUsage(long)} 配对锚定。
+     *
+     * @param authoritativeMessageCount 主循环权威消息列表的条数
+     */
+    public void noteRequest(int authoritativeMessageCount) {
+        if (usageTracker != null) {
+            usageTracker.noteRequest(authoritativeMessageCount);
+        }
+    }
+
+    /**
+     * provider 上报真实 prompt tokens 后锚定；下一轮据此判断是否接近窗口。
+     *
+     * @param promptTokens 本轮真实 prompt token（含系统提示与工具 schema）；非正数忽略
+     */
+    public void noteUsage(long promptTokens) {
+        if (usageTracker != null) {
+            usageTracker.noteUsage(promptTokens);
+        }
+    }
+
+    /**
+     * A2-P2：取走本 run 新产生的压缩事件；没有压缩器时为空。
+     */
+    public List<ContextCondenser.CompactionEvent> drainNewCompactions() {
+        return condenser == null ? List.of() : condenser.drainNewCompactions();
+    }
+
+    /**
+     * A1：取走本 run 因压缩而丢失原文的 read_file 文件路径；没有压缩器时为空。
+     */
+    public Set<String> drainCompactedReadPaths() {
+        return condenser == null ? Set.of() : condenser.drainCompactedReadPaths();
+    }
+
+    /** A2-P2：本 run 累计压缩次数（含强制压缩） */
+    public int compactionCount() {
+        return condenser == null ? 0 : condenser.compactionCount();
+    }
+
+    /** A2-P2：本 run 观测到的最大 prompt tokens（真实用量优先，回退本地估算）；无压缩器时为 0 */
+    public int maxPromptTokens() {
+        long anchored = usageTracker == null ? 0 : usageTracker.maxPromptTokens();
+        int estimated = condenser == null ? 0 : condenser.maxEstimatedTokens();
+        return (int) Math.max(anchored, estimated);
+    }
+
+    /** A2-P2：拆分建议是否已提示过（每个 run 只提示一次） */
+    private boolean thrashHinted;
+
+    /**
+     * A2-P2：累计压缩次数达到阈值时返回 true（每个 run 只返回一次）。
+     *
+     * @param thrashGuardCount 提示阈值；&le;0 表示关闭该提示
+     */
+    public boolean shouldHint(int thrashGuardCount) {
+        if (thrashHinted || thrashGuardCount <= 0 || condenser == null) {
+            return false;
+        }
+        if (condenser.compactionCount() >= thrashGuardCount) {
+            thrashHinted = true;
+            return true;
+        }
+        return false;
     }
 
     /**

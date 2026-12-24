@@ -48,20 +48,7 @@
               </el-select>
             </div>
 
-            <div class="card">
-              <h3><Icon name="sparkles" :size="15" /> 默认推理强度</h3>
-              <el-radio-group v-model="local.defaultReasoningEffort" @change="saveChatDefaults">
-                <el-radio
-                  v-for="opt in REASONING_EFFORT_OPTIONS"
-                  :key="opt.value"
-                  :value="opt.value"
-                >{{ opt.label }}</el-radio>
-              </el-radio-group>
-              <p class="hint">
-                推理强度会作为模型原生参数随请求发送；模型不支持时只能使用「自动」。
-                该选项只表示请求模型使用相应强度，不保证高档一定得到更好结果。
-              </p>
-            </div>
+            <!-- 推理强度默认值卡片已隐藏（2026-12-17）：统一由后端默认 AUTO -->
 
             <div class="card">
               <h3><Icon name="shield" :size="15" /> 默认工作权限</h3>
@@ -138,6 +125,20 @@
             <div class="card">
               <McpServersPanel v-if="meta.has('MCP_READ')" />
               <p v-else class="hint">当前部署模式不支持 MCP server 管理。</p>
+            </div>
+          </div>
+        </template>
+
+        <!-- ============ tab: 语言服务（LSP） ============ -->
+        <template v-else-if="activeTab === 'lsp'">
+          <div class="section">
+            <h2 class="section-title">语言服务</h2>
+            <p class="section-desc">
+              管理代码语义理解使用的本地语言服务器（LSP）：符号、引用与诊断优先走 LSP，不可用时自动降级到内置索引。
+            </p>
+            <div class="card">
+              <LspServersPanel v-if="meta.has('LSP')" />
+              <p v-else class="hint">当前部署模式不支持本地语言服务管理。</p>
             </div>
           </div>
         </template>
@@ -309,12 +310,12 @@ import * as mcpApi from '../api/mcp';
 import { encryptPassword } from '../utils/crypto';
 import RulesPanel from '../components/RulesPanel.vue';
 import McpServersPanel from '../components/McpServersPanel.vue';
+import LspServersPanel from '../components/LspServersPanel.vue';
 import ExperienceDiagnosticsPanel from '../components/ExperienceDiagnosticsPanel.vue';
 import MetricsPanel from '../components/MetricsPanel.vue';
 import KeysView from './KeysView.vue';
 import Icon from '../components/Icon.vue';
 import type { ModelInfo, ChatDefaults } from '../api/settings';
-import { REASONING_EFFORT_OPTIONS } from '../types/chat';
 import type { McpStatusResponse } from '../api/mcp';
 
 const router = useRouter();
@@ -334,6 +335,7 @@ const BASE_TABS = [
   { id: 'models', label: '模型服务', icon: 'key' },
   { id: 'rules', label: 'Agent 指令', icon: 'file-text' },
   { id: 'mcp', label: '插件管理', icon: 'cpu' },
+  { id: 'lsp', label: '语言服务', icon: 'code' },
   { id: 'appearance', label: '外观', icon: 'palette' },
   { id: 'account', label: '账号安全', icon: 'user' },
   { id: 'about', label: '应用信息', icon: 'info' },
@@ -347,6 +349,7 @@ const BASE_TABS = [
 const tabs = computed(() =>
   BASE_TABS.filter((tab) => {
     if (tab.id === 'mcp') return meta.has('MCP_READ');
+    if (tab.id === 'lsp') return meta.has('LSP');
     if (tab.id === 'account') return meta.mode !== 'DESKTOP';
     return true;
   })

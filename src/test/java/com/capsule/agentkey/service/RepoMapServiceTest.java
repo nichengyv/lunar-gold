@@ -91,6 +91,21 @@ class RepoMapServiceTest {
     }
 
     @Test
+    void focusesSubDirectoryWithDepthCountedFromIt() throws IOException {
+        write("src/main/java/com/demo/deep/Deep.java", "public class Deep {\n}\n");
+        AgentRepoMapProperties properties = new AgentRepoMapProperties();
+        properties.setMaxDepth(2);
+
+        String full = service(properties).build(workspace.toString());
+        assertFalse(full.contains("Deep.java"), full);
+
+        String focused = service(properties).build(workspace.toString(), "src/main/java/com/demo");
+        assertTrue(focused.contains("Deep.java"), focused);
+        assertTrue(focused.contains("deep/"), focused);
+        assertFalse(focused.contains("src/main/java"), "聚焦后应去掉子目录前缀: " + focused);
+    }
+
+    @Test
     void capsSymbolsPerFile() throws IOException {
         StringBuilder source = new StringBuilder("public class Many {\n");
         for (int i = 0; i < 10; i++) {
@@ -115,6 +130,22 @@ class RepoMapServiceTest {
 
         assertEquals("", service(new AgentRepoMapProperties()).build(""));
         assertEquals("", service(new AgentRepoMapProperties()).build(workspace.resolve("missing").toString()));
+    }
+
+    @Test
+    void explainsBudgetDegradationInFooter() throws IOException {
+        write("src/A.java", "public class A {\n    void m() {}\n}\n");
+        write("src/B.java", "public class B {\n    void m() {}\n}\n");
+        CodeIndexService indexService = new CodeIndexService(new LightweightCodeIndexer());
+        // 预算足够放入第一个文件、放不下第二个：应保留部分结果并附带降级提示
+        org.springframework.test.util.ReflectionTestUtils.setField(indexService,
+                "defaultMaxMemoryBytes", 600L);
+        RepoMapService service = new RepoMapService(new AgentRepoMapProperties(), indexService);
+
+        String map = service.build(workspace.toString());
+
+        assertTrue(map.contains("索引达到预算已提前停止"), map);
+        assertTrue(map.contains("内存预算"), map);
     }
 
     @Test

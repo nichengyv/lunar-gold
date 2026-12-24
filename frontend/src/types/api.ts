@@ -97,7 +97,7 @@ export interface MessageTrace {
   /** 本轮从开始到完成回答的耗时（毫秒），用于「已完成，用时…」 */
   durationMs?: number;
   /** 本轮 token 用量；与 usage 事件同形，刷新后仍能还原 */
-  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number; cacheReadTokens?: number };
   /** 本轮任务的验证与完成状态 */
   completion?: CompletionInfo;
   /** P5-05：最近一批变更文件诊断，用于展示编译检查结果 */
@@ -106,6 +106,23 @@ export interface MessageTrace {
   verify?: VerifyInfo;
   /** SA-02：本轮子任务状态快照（按 subtaskId 去重），用于完成后回看时间线 */
   subtasks?: SubtaskUpdate[];
+  /** A2-P2：本轮上下文压缩事件（顺序保留），运行详情与历史回看共用 */
+  compactions?: ContextCompactionInfo[];
+}
+
+/** A2-P2：一次上下文压缩的可见记录（tokens 为本地估算口径） */
+export interface ContextCompactionInfo {
+  /** 本轮累计压缩次数（含本次） */
+  count: number;
+  beforeTokens: number;
+  afterTokens: number;
+  /** 实际生效的压缩层级，如 L1、L0+L2+L3 */
+  levels?: string;
+  /** provider 报上下文超长后触发的强制压缩 */
+  forced?: boolean;
+  /** 累计压缩达到阈值时的拆分建议（本轮只出现一次） */
+  hint?: boolean;
+  hintMessage?: string;
 }
 
 /** 会话历史消息（后端返回） */
@@ -204,6 +221,8 @@ export interface PendingFileChange {
   deletions: number;
   status: 'PENDING' | 'REVERTED' | 'ACCEPTED';
   createTime: string;
+  /** 非空表示不支持撤回（如单文件超过 256MB 熔断） */
+  revertUnsupportedReason?: string | null;
 }
 
 /** P5-14：任务级 ChangeSet 状态 */
@@ -296,6 +315,8 @@ export interface ChangeSetChange {
   diffText?: string | null;
   status: 'PENDING' | 'REVERTED' | 'ACCEPTED';
   createTime?: string | null;
+  /** 非空表示不支持撤回（如单文件超过 256MB 熔断），UI 需提示并禁用撤回 */
+  revertUnsupportedReason?: string | null;
 }
 
 export interface ChangeSetTotals {
@@ -365,7 +386,7 @@ export interface UiMessage {
   /** 本轮耗时（毫秒）：生成中用开始时间计时，完成后固定，历史消息从 trace 还原 */
   durationMs?: number;
   /** 本轮 token 用量（来自 usage 事件；历史消息暂不回填） */
-  usage?: { promptTokens: number; completionTokens: number; totalTokens: number };
+  usage?: { promptTokens: number; completionTokens: number; totalTokens: number; cacheReadTokens?: number };
   /** 本轮任务的验证与完成状态 */
   completion?: CompletionInfo;
   /** P5-05：最近一批变更文件诊断 */
@@ -374,6 +395,8 @@ export interface UiMessage {
   verify?: VerifyInfo;
   /** R7c：本轮串行子智能体的最新状态（按 subtaskId 去重） */
   subtasks?: SubtaskUpdate[];
+  /** A2-P2：本轮上下文压缩事件（顺序保留），时间线收尾展示 */
+  compactions?: ContextCompactionInfo[];
   /** R7b：进程重启中断后保留的断点 Run，可在气泡上点「继续执行」 */
   resumableRunId?: number;
 }
@@ -443,6 +466,8 @@ export interface SessionStats {
     promptTokens: number;
     completionTokens: number;
     totalTokens: number;
+    /** A1-09：缓存命中的输入 token；provider 不返回时为 0 */
+    cacheReadTokens?: number;
   };
 }
 

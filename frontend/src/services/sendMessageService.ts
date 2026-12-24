@@ -186,6 +186,11 @@ async function runStream(
           target.eventSeq = ref.seq;
           target.eventCount = (target.eventCount ?? 0) + 1;
         },
+        // A2-P2：上下文压缩事件按顺序追加到气泡，时间线收尾展示水位与次数
+        onContextCompacted: (compaction) => {
+          if (!aiMsg.compactions) aiMsg.compactions = [];
+          aiMsg.compactions.push(compaction);
+        },
         // 同一文件被多次改动时只保留最新一条，避免面板里重复堆叠
         onFileChange: (change: FileChange) => {
           if (!aiMsg.changes) aiMsg.changes = [];

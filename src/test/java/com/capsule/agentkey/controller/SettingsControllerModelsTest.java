@@ -48,6 +48,7 @@ class SettingsControllerModelsTest {
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
+        com.capsule.agentkey.agent.context.ModelWindowCatalog.clearProviderWindows();
     }
 
     private UserApiKey key(String provider) {
@@ -115,6 +116,26 @@ class SettingsControllerModelsTest {
         // 未知模型不猜能力：只允许自动，避免前端放出实际发不出去的档位
         assertEquals(Boolean.FALSE, unknown.get("supportsReasoningEffort"));
         assertEquals(List.of("AUTO"), unknown.get("reasoningEfforts"));
+    }
+
+    @Test
+    void 模型条目暴露上下文窗口且provider元数据优先() throws Exception {
+        when(apiKeyService.listByUserId(USER_ID)).thenReturn(List.of(deepSeekKey()));
+        when(apiKeyService.listRemoteModelsCached(USER_ID, "DEEPSEEK"))
+                .thenReturn(List.of("deepseek-chat", "custom-model"));
+        com.capsule.agentkey.agent.context.ModelWindowCatalog
+                .registerProviderWindow("deepseek-chat", 64_000);
+        com.capsule.agentkey.agent.context.ModelWindowCatalog
+                .registerProviderWindow("custom-model", 32_000);
+
+        List<Map<String, Object>> models = body();
+        Map<String, Object> ds = models.stream()
+                .filter(m -> "deepseek-chat".equals(m.get("id"))).findFirst().orElseThrow();
+        Map<String, Object> custom = models.stream()
+                .filter(m -> "custom-model".equals(m.get("id"))).findFirst().orElseThrow();
+
+        assertEquals(64_000, ds.get("contextWindowTokens"), "provider 元数据优先于本地目录的 128k");
+        assertEquals(32_000, custom.get("contextWindowTokens"), "目录未收录也使用模型自身配置");
     }
 
     @Test

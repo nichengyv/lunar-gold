@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * shell 模式下的命令允许 / 拒绝策略（docs/COMMAND_SHELL_MODE_PLAN.md P1-1）。
+ * shell 模式下的命令允许 / 拒绝策略（P1-1）。
  *
  * <p>纯函数、不依赖 Spring：执行前的预检（{@code CommandService.validate}）与真正的
  * 执行共用同一份判定，避免「预检说可以、执行又拒绝」。</p>
@@ -155,7 +155,7 @@ public final class ShellCommandPolicy {
 
     /**
      * @param allowAny 沙箱隔离生效时为 true：跳过允许列表（内置/用户拒绝列表仍然生效），
-     *                 对应 docs/SANDBOX_PLAN.md「沙箱内放开、沙箱外收紧」
+     *                 对应「沙箱内放开、沙箱外收紧」原则
      */
     public static Decision check(String command, Rules rules, boolean allowAny) {
         if (command == null || command.isBlank()) {
@@ -181,13 +181,37 @@ public final class ShellCommandPolicy {
             return Decision.allow("sandbox");
         }
         for (String rule : rules.allow()) {
-            if (matches(rule, normalized)) {
+            if (matches(rule, normalized) || matches(rule, withExecutableBasename(normalized))) {
                 return Decision.allow(rule);
             }
         }
         return Decision.deny(null,
                 "命令未在允许列表内：只允许内置的开发工具命令（npm/git/mvn/python 等），"
                         + "请改用允许的命令完成同样的操作");
+    }
+
+    /**
+     * 若命令首段是带路径的可执行文件（如 {@code D:\python3.11.2\python.exe -c ...}），
+     * 把路径剥掉、只保留可执行文件名（再去掉 {@code .exe/.cmd/.bat/.com}），
+     * 让它能命中 {@code python *} 这类按程序名写的允许规则。
+     * 首段不含路径分隔符时原样返回。
+     */
+    private static String withExecutableBasename(String command) {
+        int space = command.indexOf(' ');
+        String exe = space < 0 ? command : command.substring(0, space);
+        if (!exe.contains("\\") && !exe.contains("/")) {
+            return command;
+        }
+        int lastSlash = Math.max(exe.lastIndexOf('\\'), exe.lastIndexOf('/'));
+        String basename = exe.substring(lastSlash + 1);
+        for (String ext : new String[]{".exe", ".cmd", ".bat", ".com"}) {
+            if (basename.endsWith(ext)) {
+                basename = basename.substring(0, basename.length() - ext.length());
+                break;
+            }
+        }
+        String rest = space < 0 ? "" : command.substring(space);
+        return basename + rest;
     }
 
     /**

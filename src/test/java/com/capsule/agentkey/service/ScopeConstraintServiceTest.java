@@ -96,4 +96,33 @@ class ScopeConstraintServiceTest {
         assertTrue(ScopeConstraintService.isWithinScope("src\\components\\Foo.vue",
                 List.of("src/components")));
     }
+
+    @Test
+    void edit_files_任一条路径越界即拦截() throws Exception {
+        com.capsule.agentkey.tool.WorkspaceContext.set(1L, 1L);
+        try {
+            com.capsule.agentkey.tool.WorkspaceContext.get().setScope(List.of("src/components"));
+            com.fasterxml.jackson.databind.JsonNode args = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree("{\"edits\":[{\"path\":\"src/components/A.vue\"},{\"path\":\"src/utils/B.ts\"}]}");
+            com.capsule.agentkey.exception.BusinessException e = assertThrows(
+                    com.capsule.agentkey.exception.BusinessException.class,
+                    () -> svc.checkToolCall("edit_files", args, null));
+            assertTrue(e.getMessage().contains("src/utils/B.ts"), e.getMessage());
+        } finally {
+            com.capsule.agentkey.tool.WorkspaceContext.clear();
+        }
+    }
+
+    @Test
+    void edit_files_全部路径在scope内_放行() throws Exception {
+        com.capsule.agentkey.tool.WorkspaceContext.set(1L, 1L);
+        try {
+            com.capsule.agentkey.tool.WorkspaceContext.get().setScope(List.of("src/components"));
+            com.fasterxml.jackson.databind.JsonNode args = new com.fasterxml.jackson.databind.ObjectMapper()
+                    .readTree("{\"edits\":[{\"path\":\"src/components/A.vue\"},{\"path\":\"src/components/B.vue\"}]}");
+            assertDoesNotThrow(() -> svc.checkToolCall("edit_files", args, null));
+        } finally {
+            com.capsule.agentkey.tool.WorkspaceContext.clear();
+        }
+    }
 }

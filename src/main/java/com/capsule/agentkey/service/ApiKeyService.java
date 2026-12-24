@@ -1,5 +1,6 @@
 package com.capsule.agentkey.service;
 
+import com.capsule.agentkey.agent.context.ModelWindowCatalog;
 import com.capsule.agentkey.client.ProviderCatalog;
 import com.capsule.agentkey.entity.UserApiKey;
 import com.capsule.agentkey.exception.BusinessException;
@@ -174,10 +175,61 @@ public class ApiKeyService {
             List<String> ids = new java.util.ArrayList<>();
             for (com.fasterxml.jackson.databind.JsonNode node : root.path("data")) {
                 String id = node.path("id").asText("");
-                if (!id.isBlank()) ids.add(id);
+                if (!id.isBlank()) {
+                    ids.add(id);
+                    // 模型自身的上下文窗口配置（如 OpenRouter 的 context_length）优先用于压缩预算，
+                    // 查不到时再回落到本地 ModelWindowCatalog 目录
+                    Integer contextWindow = extractContextWindow(node);
+                    if (contextWindow != null) {
+                        ModelWindowCatalog.registerProviderWindow(id, contextWindow);
+                    }
+                }
             }
             return ids;
         }
+    }
+
+    /** 常见 OpenAI 兼容 /models 条目里的上下文窗口字段别名（不同厂商命名不同） */
+    private static final String[] CONTEXT_WINDOW_FIELDS = {
+            "context_length", "context_window", "max_context_length",
+            "max_model_len", "max_input_tokens"
+    };
+
+    /**
+     * 从单个 /models 模型条目解析上下文窗口 tokens；没有或非法返回 null。
+     * 支持顶层别名字段与 OpenRouter 的 {@code top_provider.context_length}。
+     */
+    static Integer extractContextWindow(com.fasterxml.jackson.databind.JsonNode node) {
+        if (node == null) {
+            return null;
+        }
+        for (String field : CONTEXT_WINDOW_FIELDS) {
+            Integer value = positiveInt(node.path(field));
+            if (value != null) {
+                return value;
+            }
+        }
+        return positiveInt(node.path("top_provider").path("context_length"));
+    }
+
+    private static Integer positiveInt(com.fasterxml.jackson.databind.JsonNode valueNode) {
+        if (valueNode == null || valueNode.isMissingNode() || valueNode.isNull()) {
+            return null;
+        }
+        long value;
+        if (valueNode.isNumber()) {
+            value = valueNode.asLong();
+        } else {
+            try {
+                value = Long.parseLong(valueNode.asText("").trim());
+            } catch (NumberFormatException e) {
+                return null;
+            }
+        }
+        if (value <= 0) {
+            return null;
+        }
+        return value > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) value;
     }
 
     /** 按服务约定附加鉴权头：OpenAI 兼容用 Bearer，Anthropic 用 x-api-key + 版本号 */

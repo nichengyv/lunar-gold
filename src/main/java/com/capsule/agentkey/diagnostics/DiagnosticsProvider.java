@@ -18,6 +18,14 @@ public interface DiagnosticsProvider {
     }
 
     /**
+     * 该文件当前是否有可用实现（auto 路由用）。
+     * 默认等同 {@link #supports(Path)}；LSP provider 覆盖为检查语言服务器可用性。
+     */
+    default boolean canHandle(Path workspaceRoot, Path file) {
+        return supports(file);
+    }
+
+    /**
      * 批量采集诊断。
      *
      * @param workspaceRoot 工作区根目录（绝对路径）

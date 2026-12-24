@@ -1,0 +1,13 @@
+{
+  "enabled": true,
+  "maxRetries": 1,
+  "commands": [
+    {
+      "name": "npm-test",
+      "command": "npm test",
+      "cwd": "",
+      "timeoutSeconds": 60,
+      "required": true
+    }
+  ]
+}

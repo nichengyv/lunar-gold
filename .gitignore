@@ -62,4 +62,5 @@ eval/index-reports/
 /.lunargold/
 frontend/.tmp-e2e/
 eval/self-knowledge-reports/
+eval/coding-bench/reports/
 

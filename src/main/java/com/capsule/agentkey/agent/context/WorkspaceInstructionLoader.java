@@ -18,7 +18,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * 工作区项目规则的发现与渲染（docs/agent-rules-files.md）。
+ * 工作区项目规则的发现与渲染。
  *
  * <p>核心竞争力是「适应用户已有的规则文件」，而不是要求用户按我们的命名建文件。按优先级读取：
  * <ol>
@@ -124,6 +124,8 @@ public final class WorkspaceInstructionLoader {
         try (Stream<Path> stream = Files.walk(dir, maxDepth)) {
             return stream
                     .filter(p -> Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS))
+                    .filter(p -> !com.capsule.agentkey.service.WorkspaceIgnoreRules
+                            .isUnderIgnoredDirectory(dir, p))
                     .filter(WorkspaceInstructionLoader::isRuleFile)
                     .sorted(Comparator.comparing(p -> p.toString().toLowerCase(Locale.ROOT)))
                     .toList();

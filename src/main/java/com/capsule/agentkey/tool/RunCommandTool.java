@@ -6,6 +6,7 @@ import com.capsule.agentkey.entity.Project;
 import com.capsule.agentkey.repository.PendingFileChangeRepository;
 import com.capsule.agentkey.service.CommandService;
 import com.capsule.agentkey.service.ProjectService;
+import com.capsule.agentkey.service.WorkspaceIgnoreRules;
 import com.capsule.agentkey.util.SimpleDiff;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
@@ -38,10 +39,15 @@ public class RunCommandTool implements BaseTool {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.capsule.agentkey.service.sandbox.SandboxSettings sandboxSettings;
 
-    /** 这些目录里通常是依赖/构建产物，内容变化不展示给用户，避免「改了 3000 个文件」的噪音 */
-    private static final Set<String> SKIP_DIRS = Set.of(
-            ".git", "node_modules", "target", "build", "dist", ".idea", ".gradle",
-            ".next", ".nuxt", "coverage", "__pycache__", ".venv", "venv");
+    /** blob 化：Spring 注入后命令副作用新记录改存旧内容 blob；单测手工 new 时保持旧全文路径 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.capsule.agentkey.service.FileBlobStore blobStore;
+
+    public void setBlobStore(com.capsule.agentkey.service.FileBlobStore blobStore) {
+        this.blobStore = blobStore;
+    }
+
+    /** 依赖/构建产物目录统一由 WorkspaceIgnoreRules 跳过，避免「改了 3000 个文件」的噪音 */
 
     /** 命令前后快照的规模上限：工作区再大也不会扫全盘 */
     private static final int MAX_SNAPSHOT_FILES = 4000;
@@ -65,8 +71,16 @@ public class RunCommandTool implements BaseTool {
 
     @Override
     public String getDescription() {
+        String osInfo = System.getProperty("os.name", "");
+        boolean windows = osInfo.toLowerCase(Locale.ROOT).contains("win");
+        String shellHint = windows
+                ? "当前运行环境：Windows，shell 为 cmd.exe。"
+                        + "不要使用 ls/wc/tail/cat/grep/find 等 Unix 命令（cmd.exe 不支持）。"
+                        + "浏览目录用 list_dir，读文件用 read_file，统计行数用 read_file（带行号）或 python -c。"
+                        + "如需执行脚本，用 python -c \"...\" 或 node -e \"...\"。"
+                : "当前运行环境：类 Unix（" + osInfo + "），shell 为 /bin/sh。";
         if (shellMode()) {
-            return "在项目工作区内执行终端命令（由系统 shell 解释）。用途：构建（mvn/gradle/npm build）、"
+            return shellHint + "在项目工作区内执行终端命令（由系统 shell 解释）。用途：构建（mvn/gradle/npm build）、"
                     + "测试（mvn test/npm test）、查看版本（mvn -version/node -v）、"
                     + "启动开发服务器（npm run dev）、git 状态等。"
                     + "规则：\n"
@@ -76,10 +90,11 @@ public class RunCommandTool implements BaseTool {
                     + "4. 执行前可能需要用户审批；被拒绝时请换方案，不要重复提交同一条命令\n"
                     + "5. 命令失败会返回退出码和输出，请据此修复后重试\n"
                     + "6. 浏览目录或读文件请用 list_dir / read_file，不要用 dir/cat/ls\n"
-                    + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd"
+                    + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd\n"
+                    + "8. 调用时请用 reason 简短说明为什么要执行这条命令（会展示给用户，如「运行测试验证改动」）"
                     + sandboxHint();
         }
-        return "在项目工作区内执行终端命令。用途：构建（mvn/gradle/npm build）、"
+        return shellHint + "在项目工作区内执行终端命令。用途：构建（mvn/gradle/npm build）、"
                 + "测试（mvn test/npm test）、查看版本（mvn -version/node -v）、"
                 + "启动开发服务器（npm run dev）、git 状态等。"
                 + "规则：\n"
@@ -92,7 +107,8 @@ public class RunCommandTool implements BaseTool {
                 + "4. 不支持管道(|)、重定向(>)、命令串联(&& 或 ;)；多条命令请分多次调用本工具\n"
                 + "5. 命令失败会返回退出码和输出，请据此修复后重试\n"
                 + "6. 浏览目录或读文件请用 list_dir / read_file，不要用 dir/cat/ls\n"
-                + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd"
+                + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd\n"
+                + "8. 调用时请用 reason 简短说明为什么要执行这条命令（会展示给用户，如「运行测试验证改动」）"
                 + sandboxHint();
     }
 
@@ -127,6 +143,11 @@ public class RunCommandTool implements BaseTool {
         timeout.put("type", "integer");
         timeout.put("description", "超时秒数，默认 60，最大 300；构建类命令可适当调大");
         props.put("timeout", timeout);
+
+        Map<String, Object> reason = new HashMap<>();
+        reason.put("type", "string");
+        reason.put("description", "为什么要执行这条命令（简短目的说明，会展示给用户），如「运行单元测试验证修改」");
+        props.put("reason", reason);
 
         schema.put("properties", props);
         schema.put("required", new String[]{"command"});
@@ -287,7 +308,14 @@ public class RunCommandTool implements BaseTool {
                     change.path(), change.action(), "run_command",
                     diff.additions(), diff.deletions(), diff.text()));
             if (revertible && ctx != null && changeRepo != null) {
-                audits.add(pendingChange(change, diff, ctx));
+                try {
+                    audits.add(blobStore != null
+                            ? pendingBlobChange(workspaceRoot, change, diff, ctx)
+                            : pendingChange(change, diff, ctx));
+                } catch (Exception e) {
+                    log.warn("命令文件变更快照保存失败 {}: {}", change.path(), e.getMessage());
+                    hasUnrevertible = true;
+                }
             } else if (!revertible) {
                 hasUnrevertible = true;
             }
@@ -327,6 +355,34 @@ public class RunCommandTool implements BaseTool {
         return pfc;
     }
 
+    /** 新路径：命令副作用也写入旧内容 blob，记录只保留 hash，不再写全文 */
+    private PendingFileChange pendingBlobChange(String workspaceRoot, DetectedChange change,
+                                                SimpleDiff.Result diff, WorkspaceContext ctx)
+            throws Exception {
+        PendingFileChange pfc = new PendingFileChange();
+        pfc.setProjectId(ctx.projectId());
+        pfc.setSessionId(ctx.sessionId());
+        pfc.setTurnId(ctx.turnId());
+        pfc.setUserId(ctx.userId());
+        pfc.setFilePath(change.path());
+        pfc.setAction(change.action());
+        pfc.setSource("run_command");
+        String oldBlobHash = null;
+        if (change.before() != null) {
+            oldBlobHash = blobStore.storeBytes(Path.of(workspaceRoot),
+                    change.before().content().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            pfc.setOldBlobHash(oldBlobHash);
+            pfc.setOldHash(oldBlobHash);
+        }
+        if (change.after() != null) {
+            pfc.setNewHash(com.capsule.agentkey.service.WorkspaceFileService.sha256Hex(change.after().content()));
+        }
+        pfc.setDiffText(diff.text());
+        pfc.setAdditions(diff.additions());
+        pfc.setDeletions(diff.deletions());
+        return pfc;
+    }
+
     private boolean changed(FileStamp before, FileStamp after) {
         if (before.content() != null && after.content() != null) {
             return !before.content().equals(after.content());
@@ -344,13 +400,7 @@ public class RunCommandTool implements BaseTool {
     }
 
     private boolean isInSkippedDir(Path root, Path file) {
-        Path rel = root.relativize(file);
-        for (Path part : rel) {
-            if (SKIP_DIRS.contains(part.toString().toLowerCase(Locale.ROOT))) {
-                return true;
-            }
-        }
-        return false;
+        return WorkspaceIgnoreRules.isUnderIgnoredDirectory(root, file);
     }
 
     private String relative(Path root, Path file) {
@@ -359,12 +409,13 @@ public class RunCommandTool implements BaseTool {
 
     private String format(String command, CommandService.CommandResult r) {
         StringBuilder sb = new StringBuilder();
-        sb.append("命令: ").append(command).append('\n');
+        sb.append("命令: ").append(com.capsule.agentkey.util.SensitiveDataRedactor.redactSecrets(command)).append('\n');
         sb.append("耗时: ").append(r.durationMs()).append("ms，退出码: ").append(r.exitCode()).append('\n');
         if (r.timedOut()) sb.append("已超时强制终止\n");
         if (r.cancelled()) sb.append("用户已停止\n");
         sb.append("输出:\n");
-        sb.append(r.output().isBlank() ? "（无输出）" : r.output());
+        sb.append(r.output().isBlank() ? "（无输出）"
+                : com.capsule.agentkey.util.SensitiveDataRedactor.redactSecrets(r.output()));
         if (r.truncated()) sb.append("\n[输出过长，已截断]");
         return sb.toString();
     }

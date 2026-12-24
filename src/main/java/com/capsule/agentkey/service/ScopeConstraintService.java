@@ -35,7 +35,8 @@ public class ScopeConstraintService {
 
     /** 接受文件路径参数的工具——scope 只拦这些 */
     public static final Set<String> FILE_TOOLS = Set.of(
-            "write_file", "edit_file", "read_file", "list_dir", "search_files", "delete_file");
+            "write_file", "edit_file", "edit_files", "read_file", "list_dir", "search_files",
+            "find_references", "repo_map", "delete_file");
 
     // —— 正则 ——
 
@@ -123,45 +124,60 @@ public class ScopeConstraintService {
 
         if (!FILE_TOOLS.contains(toolName)) return; // run_command 等不拦
 
-        String filePath = extractFilePath(toolName, arguments);
-        if (filePath == null) return;         // 没传路径参数？放行（让工具自己校验）
+        List<String> filePaths = extractFilePaths(toolName, arguments);
+        if (filePaths.isEmpty()) return;      // 没传路径参数？放行（让工具自己校验）
 
-        // 规范化：相对路径就直接用；绝对路径 → 转相对 workDir
-        String normalized;
-        try {
-            Path p = Paths.get(filePath);
-            if (p.isAbsolute()) {
-                if (workDir != null) {
-                    normalized = workDir.relativize(p).toString().replace('\\', '/');
+        for (String filePath : filePaths) {
+            // 规范化：相对路径就直接用；绝对路径 → 转相对 workDir
+            String normalized;
+            try {
+                Path p = Paths.get(filePath);
+                if (p.isAbsolute()) {
+                    if (workDir != null) {
+                        normalized = workDir.relativize(p).toString().replace('\\', '/');
+                    } else {
+                        normalized = filePath.replace('\\', '/');
+                    }
                 } else {
                     normalized = filePath.replace('\\', '/');
                 }
-            } else {
+            } catch (Exception e) {
                 normalized = filePath.replace('\\', '/');
             }
-        } catch (Exception e) {
-            normalized = filePath.replace('\\', '/');
-        }
 
-        if (!isWithinScope(normalized, scope)) {
-            throw new BusinessException(
-                    "D1 scope 约束：该路径 '" + normalized + "' 不在用户声明的范围内 ["
-                            + String.join(", ", scope) + "]。"
-                            + "请只在 scope 内的目录/文件上操作，或让用户取消 scope 声明。");
+            if (!isWithinScope(normalized, scope)) {
+                throw new BusinessException(
+                        "D1 scope 约束：该路径 '" + normalized + "' 不在用户声明的范围内 ["
+                                + String.join(", ", scope) + "]。"
+                                + "请只在 scope 内的目录/文件上操作，或让用户取消 scope 声明。");
+            }
         }
     }
 
     // —— 工具 ——
 
-    /** 不同工具的路径参数名不同 */
-    private String extractFilePath(String toolName, JsonNode args) {
-        if (args == null) return null;
-        return switch (toolName) {
-            case "write_file", "edit_file", "read_file", "delete_file" -> textOrNull(args, "filePath", "path", "file_path");
+    /** 不同工具的路径参数名不同；edit_files 一次带多条路径，必须逐条校验 */
+    private List<String> extractFilePaths(String toolName, JsonNode args) {
+        if (args == null) return List.of();
+        if ("edit_files".equals(toolName)) {
+            JsonNode edits = args.path("edits");
+            if (!edits.isArray()) return List.of();
+            List<String> paths = new ArrayList<>();
+            for (JsonNode edit : edits) {
+                String path = textOrNull(edit, "path", "filePath");
+                if (path != null) paths.add(path);
+            }
+            return paths;
+        }
+        String single = switch (toolName) {
+            case "write_file", "edit_file", "read_file", "delete_file" ->
+                    textOrNull(args, "filePath", "path", "file_path");
             case "list_dir" -> textOrNull(args, "dirPath", "path", "directory");
-            case "search_files" -> textOrNull(args, "dirPath", "rootPath", "path");
+            case "search_files", "find_references", "repo_map" ->
+                    textOrNull(args, "dirPath", "rootPath", "path");
             default -> null;
         };
+        return single == null ? List.of() : List.of(single);
     }
 
     private String textOrNull(JsonNode args, String... keys) {

@@ -93,6 +93,7 @@ class McpServerRuntimeTest {
         assertTrue(status.connected());
         assertEquals(1, status.toolCount());
         verify(client).initialize();
+        verify(bridge).attachManagedClient(client);
         verify(healthMonitor).attachClient("demo", client);
     }
 
@@ -133,6 +134,7 @@ class McpServerRuntimeTest {
 
         verify(toolRegistry).unregister("mcp_demo_read");
         verify(toolRegistry).unregister("mcp_demo_write");
+        verify(bridge).detachManagedClient(client);
         verify(client).close();
         verify(healthMonitor).unregisterServer("demo");
     }

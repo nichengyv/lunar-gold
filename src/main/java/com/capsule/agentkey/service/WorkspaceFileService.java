@@ -2,14 +2,20 @@ package com.capsule.agentkey.service;
 
 import com.capsule.agentkey.exception.BusinessException;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -31,6 +37,10 @@ public class WorkspaceFileService {
     @Value("${workspace.max-write-bytes:524288}")
     private int maxWriteBytes;
 
+    /** 单文件流式 edit_file 的大小上限（字节）；边读边写，不整文件载入内存 */
+    @Value("${workspace.max-edit-bytes:16777216}")
+    private long maxEditBytes = 16L * 1024 * 1024;
+
     @Value("${workspace.max-search-results:50}")
     private int maxSearchResults;
 
@@ -50,11 +60,262 @@ public class WorkspaceFileService {
             "sql", "proto", "gradle", "properties", "csv", "log", "env", "gitignore", "dockerfile"
     );
 
-    /** @ 引用搜索时跳过的目录：依赖/构建产物/版本库，否则结果会被这些目录淹掉 */
-    private static final Set<String> SKIPPED_DIRS = Set.of(
-            ".git", ".idea", ".gradle", "node_modules", "target", "build", "dist", "out",
-            "vendor", "__pycache__", ".venv", "venv", ".tmp"
-    );
+    /** 单次检索/文件遍历的时间预算（毫秒）；<=0 表示不限制 */
+    @Value("${workspace.max-search-millis:60000}")
+    private long maxSearchMillis = 60000;
+
+    /** 可替换时钟，供离线单测稳定验证时间预算 */
+    private java.util.function.LongSupplier nanoClock = System::nanoTime;
+
+    /** 最近读取/写入的文件状态快照（mtime + size + SHA-256），用于编辑前检测外部修改 */
+    private final Map<String, FileState> fileSnapshots = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final int MAX_FILE_SNAPSHOTS = 4096;
+
+    /**
+     * M3 第三阶段：写前日志；无 Spring/单测手工 new 时为 null（不启用 WAL）。
+     * FileWriteWalService 回滚时又需要本服务刷新快照，用 @Lazy 代理打破启动期循环依赖。
+     */
+    @Lazy
+    @Autowired(required = false)
+    private FileWriteWalService walService;
+
+    /** 测试/手工装配入口：注入 WAL 服务 */
+    public void setWalService(FileWriteWalService walService) {
+        this.walService = walService;
+    }
+
+    /**
+     * 完成一条被延后的 WAL：只有 PendingFileChange（或“无变更”判定）落库后才调用，
+     * 确保「文件已改但审查记录未写」的崩溃窗口内 WAL 仍为 PENDING，启动可恢复且 GC 不删快照。
+     */
+    public void completeWal(String workspaceRoot, String walEntryId) {
+        if (walService == null || walEntryId == null || walEntryId.isBlank()) {
+            return;
+        }
+        try {
+            Path root = Paths.get(workspaceRoot).toAbsolutePath().normalize();
+            FileWriteWalEntry entry = walService.find(root, walEntryId);
+            if (entry != null) {
+                walService.complete(root, entry);
+            }
+        } catch (Exception e) {
+            log.warn("完成延后 WAL 失败 id={}: {}", walEntryId, e.getMessage());
+        }
+    }
+
+    /** M3 blob 化：旧内容快照存储；Spring 注入，纯单测手工 new 时为 null（保留旧备份路径） */
+    @Autowired(required = false)
+    private FileBlobStore blobStore;
+
+    public void setBlobStore(FileBlobStore blobStore) {
+        this.blobStore = blobStore;
+    }
+
+    public boolean isBlobStoreEnabled() {
+        return blobStore != null;
+    }
+
+    /**
+     * 写入前把旧内容存入 blob 并 fsync；返回旧内容 hash。
+     * 文件超过 256MB 熔断返回 null；blob 落盘失败抛错拒绝写入（避免出现无法撤回的静默变更）。
+     */
+    private String storeOldBlob(Path root, Path source) {
+        if (blobStore == null || !Files.isRegularFile(source)) {
+            return null;
+        }
+        try {
+            if (!blobStore.canStore(source)) {
+                return null;
+            }
+            return blobStore.store(root, source);
+        } catch (Exception e) {
+            throw new BusinessException("保存旧内容快照失败，已拒绝写入：" + e.getMessage());
+        }
+    }
+
+    private static String unsupportedReasonFor(Path source) {
+        try {
+            if (Files.isRegularFile(source) && Files.size(source) > FileBlobStore.MAX_BLOB_BYTES) {
+                return "文件超过 256MB，不支持撤销";
+            }
+        } catch (IOException ignored) {
+            // 忽略大小探测失败
+        }
+        return null;
+    }
+
+    private FileWriteWalEntry walBegin(Path root, Path target, String relativePath, String action,
+                                       String source, Path backupSource, String oldHash, String newHash,
+                                       String changeSetId, String oldBlobHash) {
+        if (walService == null) {
+            return null;
+        }
+        try {
+            return walService.begin(root, changeSetId, target, relativePath, action, source,
+                    backupSource, oldHash, newHash, oldBlobHash);
+        } catch (Exception e) {
+            throw new BusinessException("写前日志落盘失败，已拒绝写入：" + e.getMessage());
+        }
+    }
+
+    private void walComplete(Path root, FileWriteWalEntry entry) {
+        if (walService != null && entry != null) {
+            walService.complete(root, entry);
+        }
+    }
+
+    private void walAbort(Path root, FileWriteWalEntry entry) {
+        if (walService != null && entry != null) {
+            walService.abort(root, entry);
+        }
+    }
+
+    private static String walRelative(Path root, Path target) {
+        Path normalizedRoot = root.toAbsolutePath().normalize();
+        Path normalizedTarget = target.toAbsolutePath().normalize();
+        return normalizedRoot.relativize(normalizedTarget).toString().replace('\\', '/');
+    }
+
+    /** 文件状态快照：大小、修改时间与 SHA-256 */
+    public record FileState(long size, long mtimeMillis, String sha256) {
+        public boolean sameAs(FileState other) {
+            return other != null
+                    && this.size == other.size
+                    && this.mtimeMillis == other.mtimeMillis
+                    && Objects.equals(this.sha256, other.sha256);
+        }
+    }
+
+    // ==================== 外部修改检测与快照 ====================
+
+    private String snapshotKey(Path root, Path file) {
+        Path normalizedRoot = root.toAbsolutePath().normalize();
+        Path normalizedFile = file.toAbsolutePath().normalize();
+        return normalizedRoot + "|" + normalizedRoot.relativize(normalizedFile).toString().replace('\\', '/');
+    }
+
+    static FileState computeFileState(Path file) throws IOException {
+        BasicFileAttributes attr = Files.readAttributes(file, BasicFileAttributes.class);
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IOException("SHA-256 不可用", e);
+        }
+        try (InputStream in = Files.newInputStream(file)) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) >= 0) {
+                if (read > 0) {
+                    digest.update(buffer, 0, read);
+                }
+            }
+        }
+        return new FileState(attr.size(), attr.lastModifiedTime().toMillis(),
+                HexFormat.of().formatHex(digest.digest()));
+    }
+
+    /** 计算磁盘文件 SHA-256（与快照口径一致），供大文件逆补丁记录/校验使用 */
+    public static String sha256File(Path file) throws IOException {
+        return computeFileState(file).sha256();
+    }
+
+    /** 计算文本 UTF-8 内容的 SHA-256（与文件状态快照口径一致），供工具传递 expectedHash */
+    public static String sha256Hex(String content) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] bytes = (content == null ? "" : content).getBytes(StandardCharsets.UTF_8);
+            return HexFormat.of().formatHex(digest.digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 不可用", e);
+        }
+    }
+
+    /** 记录文件当前状态到快照表（读取/写入/编辑成功后调用） */
+    private void rememberFileSnapshot(Path root, Path file) {
+        try {
+            if (file == null || !Files.isRegularFile(file)) {
+                return;
+            }
+            if (fileSnapshots.size() > MAX_FILE_SNAPSHOTS) {
+                fileSnapshots.clear();
+            }
+            fileSnapshots.put(snapshotKey(root, file), computeFileState(file));
+        } catch (IOException e) {
+            log.debug("记录文件快照失败: {}, {}", file, e.getMessage());
+        }
+    }
+
+    private void forgetFileSnapshot(Path root, Path file) {
+        if (root == null || file == null) {
+            return;
+        }
+        fileSnapshots.remove(snapshotKey(root, file));
+    }
+
+    /** 供撤回等外部写入路径刷新快照，避免后续 edit_file 误报“自上次读取后被修改” */
+    void rememberFileState(String workspaceRoot, String relativePath) {
+        try {
+            Path root = Paths.get(workspaceRoot);
+            Path file = resolveInWorkspace(root, relativePath);
+            if (Files.isRegularFile(file)) {
+                rememberFileSnapshot(root, file);
+            } else {
+                forgetFileSnapshot(root, file);
+            }
+        } catch (Exception e) {
+            log.debug("刷新文件快照失败: {}, {}", relativePath, e.getMessage());
+        }
+    }
+
+    private FileState captureState(Path file, String relativePath) {
+        try {
+            return computeFileState(file);
+        } catch (IOException e) {
+            throw new BusinessException("读取文件状态失败：" + relativePath + "：" + e.getMessage());
+        }
+    }
+
+    private void verifyExpectedState(FileState actual, String relativePath,
+                                     String expectedHash, Long expectedMtime) {
+        boolean hashProvided = expectedHash != null && !expectedHash.isBlank();
+        if (!hashProvided && expectedMtime == null) {
+            return;
+        }
+        boolean hashMismatch = hashProvided
+                && !expectedHash.trim().equalsIgnoreCase(actual.sha256());
+        boolean mtimeMismatch = expectedMtime != null && expectedMtime != actual.mtimeMillis();
+        if (hashMismatch || mtimeMismatch) {
+            throw new BusinessException("文件已被外部修改，已拒绝写入：" + relativePath
+                    + "（预期 mtime=" + expectedMtime + "，实际 mtime=" + actual.mtimeMillis()
+                    + "，实际 hash=" + actual.sha256()
+                    + "）。请重新 read_file 获取最新内容后再编辑");
+        }
+    }
+
+    private void verifySnapshotMatches(Path root, Path file, String relativePath, FileState actual) {
+        FileState snapshot = fileSnapshots.get(snapshotKey(root, file));
+        if (snapshot != null && !snapshot.sameAs(actual)) {
+            throw new BusinessException("文件已被外部修改，已拒绝写入：" + relativePath
+                    + "（上次读取后 mtime/size/hash 发生变化）。请重新 read_file 确认最新内容后再编辑");
+        }
+    }
+
+    private FileState verifyEditableState(Path root, Path file, String relativePath,
+                                          String expectedHash, Long expectedMtime) {
+        FileState actual = captureState(file, relativePath);
+        verifyExpectedState(actual, relativePath, expectedHash, expectedMtime);
+        verifySnapshotMatches(root, file, relativePath, actual);
+        return actual;
+    }
+
+    private void verifyUnchangedBeforeCommit(Path file, String relativePath, FileState initial) {
+        FileState current = captureState(file, relativePath);
+        if (!initial.sameAs(current)) {
+            throw new BusinessException("写入期间文件被外部修改，已中止写入：" + relativePath
+                    + "。请重新 read_file 后再编辑");
+        }
+    }
 
     // ==================== 沙箱工具方法 ====================
 
@@ -145,8 +406,8 @@ public class WorkspaceFileService {
                     // 目录项也可能是指向工作区外的软链接，属性读取前同样校验真实路径。
                     resolveInWorkspace(root, root.relativize(p).toString());
                     BasicFileAttributes attr = Files.readAttributes(p, BasicFileAttributes.class);
-                    // 与搜索保持一致的忽略规则：版本库/依赖/构建产物不在资源管理器里展示
-                    if (attr.isDirectory() && SKIPPED_DIRS.contains(p.getFileName().toString())) continue;
+                    // 与搜索/索引共用同一份忽略规则：版本库/依赖/构建产物不在资源管理器里展示
+                    if (attr.isDirectory() && WorkspaceIgnoreRules.isIgnoredDirectoryName(p.getFileName().toString())) continue;
                     FileNode node = new FileNode(
                             p.getFileName().toString(),
                             attr.isDirectory(),
@@ -179,7 +440,7 @@ public class WorkspaceFileService {
             Iterator<Path> it = stream.iterator();
             while (it.hasNext()) {
                 Path child = it.next();
-                if (SKIPPED_DIRS.contains(child.getFileName().toString())) continue;
+                if (WorkspaceIgnoreRules.isIgnoredDirectoryName(child.getFileName().toString())) continue;
                 if (only != null) return null;
                 only = child;
             }
@@ -229,27 +490,35 @@ public class WorkspaceFileService {
             if (size > maxReadBytes) {
                 // 超限：只读前 maxReadBytes 字节并提示
                 byte[] bytes = new byte[maxReadBytes];
+                String text;
                 try (var in = Files.newInputStream(file)) {
                     int read = in.read(bytes);
-                    String text = new String(bytes, 0, read, StandardCharsets.UTF_8);
-                    return text + "\n\n[文件过大，已截断到 " + maxReadBytes + " 字节，完整内容请直接在编辑器查看]";
+                    text = new String(bytes, 0, read, StandardCharsets.UTF_8);
                 }
+                // 即使只截断读取也记录完整文件快照，供后续编辑检测外部修改
+                rememberFileSnapshot(root, file);
+                return text + "\n\n[文件过大，已截断到 " + maxReadBytes + " 字节，完整内容请直接在编辑器查看]";
             }
-            return Files.readString(file, StandardCharsets.UTF_8);
+            String text = Files.readString(file, StandardCharsets.UTF_8);
+            rememberFileSnapshot(root, file);
+            return text;
         } catch (IOException e) {
             throw new BusinessException("读取文件失败：" + e.getMessage());
         }
     }
 
     /**
-     * 按行区间读取文件；大文件不必整读，模型可以精确查看指定行。
+     * 按行区间读取文件；传入 offset/limit 时无论文件大小都只返回请求的行区间（带行号），
+     * 模型可以精确查看指定行而不必把整文件塞回上下文。
      *
      * @param offsetLine 起始行（1-based，含）；null 或 &lt;=0 表示从第一行开始
      * @param limitLines 最多读取行数；null 或 &lt;=0 表示读到文件末尾
      * @return 带行号的文本（形如 {@code 42| 代码}）
      */
     public String readFile(String workspaceRoot, String relativePath, Integer offsetLine, Integer limitLines) {
-        if ((offsetLine == null || offsetLine <= 0) && (limitLines == null || limitLines <= 0)) {
+        boolean hasOffset = offsetLine != null && offsetLine > 0;
+        boolean hasLimit = limitLines != null && limitLines > 0;
+        if (!hasOffset && !hasLimit) {
             return readFile(workspaceRoot, relativePath);
         }
         Path root = Paths.get(workspaceRoot);
@@ -259,8 +528,8 @@ public class WorkspaceFileService {
         }
         assertReadableText(file);
 
-        int start = offsetLine == null || offsetLine <= 0 ? 1 : offsetLine;
-        int limit = limitLines == null || limitLines <= 0 ? Integer.MAX_VALUE : limitLines;
+        int start = hasOffset ? offsetLine : 1;
+        int limit = hasLimit ? limitLines : Integer.MAX_VALUE;
         StringBuilder sb = new StringBuilder();
         int lineNo = 0;
         int collected = 0;
@@ -282,6 +551,7 @@ public class WorkspaceFileService {
         } catch (IOException e) {
             throw new BusinessException("读取文件失败：" + e.getMessage());
         }
+        rememberFileSnapshot(root, file);
         if (collected == 0) {
             return "（第 " + start + " 行开始没有内容：文件共 " + lineNo + " 行）";
         }
@@ -291,14 +561,40 @@ public class WorkspaceFileService {
         return sb.toString();
     }
 
-    /** 写入/创建文件（覆盖） */
-    public void writeFile(String workspaceRoot, String relativePath, String content) {
+    /** 写入/创建文件（覆盖）；返回旧内容 blob hash（新建/熔断/未启用 blob 时为 null） */
+    public String writeFile(String workspaceRoot, String relativePath, String content) {
+        return writeFileInternal(workspaceRoot, relativePath, content, false).oldBlobHash();
+    }
+
+    /** 供 write_file 工具使用：延后完成 WAL，待 PendingFileChange 落库后调用 {@link #completeWal} */
+    public WriteOutcome writeFileTracked(String workspaceRoot, String relativePath, String content) {
+        return writeFileInternal(workspaceRoot, relativePath, content, true);
+    }
+
+    private WriteOutcome writeFileInternal(String workspaceRoot, String relativePath, String content,
+                                           boolean deferWal) {
         if (content == null) content = "";
         if (content.getBytes(StandardCharsets.UTF_8).length > maxWriteBytes) {
             throw new BusinessException("文件内容超过 " + maxWriteBytes + " 字节限制");
         }
         Path root = Paths.get(workspaceRoot);
         Path file = resolveInWorkspace(root, relativePath);
+        boolean existed = Files.isRegularFile(file);
+        String oldHash = null;
+        String oldBlobHash = null;
+        if (existed) {
+            try {
+                oldHash = sha256File(file);
+            } catch (IOException e) {
+                throw new BusinessException("读取文件状态失败：" + e.getMessage());
+            }
+            oldBlobHash = storeOldBlob(root, file);
+        }
+        String newHash = sha256Hex(content);
+        Path walBackup = blobStore == null && existed ? file : null;
+        FileWriteWalEntry walEntry = walBegin(root, file, walRelative(root, file),
+                existed ? "modify" : "create", "write_file", walBackup,
+                oldHash, newHash, null, oldBlobHash);
         try {
             // 自动创建父目录
             Path parent = file.getParent();
@@ -307,8 +603,14 @@ public class WorkspaceFileService {
             }
             Files.writeString(file, content, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+            rememberFileSnapshot(root, file);
+            if (!deferWal) {
+                walComplete(root, walEntry);
+            }
             log.info("工作区写入文件: {}", relativePath);
+            return new WriteOutcome(oldBlobHash, walEntry == null ? null : walEntry.getId());
         } catch (IOException e) {
+            walAbort(root, walEntry);
             throw new BusinessException("写入文件失败：" + e.getMessage());
         }
     }
@@ -340,82 +642,357 @@ public class WorkspaceFileService {
     }
 
     /**
-     * 精确编辑：把文件中第一处出现的 oldText 替换为 newText。
-     * 类似 sed 的行为，适合 Agent 做小范围代码修改。
+     * 精确编辑：要求 oldText 在文件中唯一匹配（或显式 replaceAll=true），
+     * 流式扫描与写入，不整文件载入内存，支持大文件局部修改。
      */
     public String editFile(String workspaceRoot, String relativePath, String oldText, String newText) {
         editFile(workspaceRoot, relativePath, oldText, newText, false);
         return "替换成功";
     }
 
-    /** 一次编辑的结果：匹配到多少处、实际替换了多少处 */
-    public record EditOutcome(int occurrences, int replaced) {}
+    /**
+     * 一次编辑的结果：匹配到多少处、实际替换了多少处；同时带前后 hash、逆补丁步骤（仅旧路径兼容）、
+     * 旧内容 blob hash 与熔断原因。
+     */
+    public record EditOutcome(int occurrences, int replaced, String oldHash, String newHash,
+                              FileInversePatch.Step inverseStep, String oldBlobHash,
+                              String revertUnsupportedReason, String walEntryId) {
+        public EditOutcome(int occurrences, int replaced) {
+            this(occurrences, replaced, null, null, null, null, null, null);
+        }
+    }
+
+    /** write_file 落盘结果：旧内容 blob hash + 待审查记录落库后再完成的 WAL id */
+    public record WriteOutcome(String oldBlobHash, String walEntryId) {
+    }
+
+    private record MatchScan(int occurrences, List<Integer> lines) {}
+
+    /** 多处匹配提示里最多展示的行号数量 */
+    private static final int MAX_MATCH_LINE_HINTS = 5;
 
     /**
      * 精确编辑，可选替换全部匹配。
      *
-     * @param replaceAll true 替换所有匹配；false 只替换第一处（与旧行为一致）
+     * <p>第一遍流式统计匹配次数与行号，第二遍流式写入临时文件后原子替换原文件，
+     * 内存占用只与 oldText 长度和固定缓冲区有关，不随文件大小增长。</p>
+     *
+     * @param replaceAll true 替换所有匹配；false 要求唯一匹配，多处匹配时拒绝并提示扩大 oldText 或显式 replaceAll
      */
     public EditOutcome editFile(String workspaceRoot, String relativePath, String oldText,
                                 String newText, boolean replaceAll) {
+        return editFile(workspaceRoot, relativePath, oldText, newText, replaceAll, null, null);
+    }
+
+    /**
+     * 精确编辑（带外部修改校验）：编辑前后校验 mtime + size + SHA-256，
+     * 发现与最近读取快照或调用方预期不一致时拒绝写入。
+     */
+    public EditOutcome editFile(String workspaceRoot, String relativePath, String oldText,
+                                String newText, boolean replaceAll,
+                                String expectedHash, Long expectedMtime) {
+        return editFileInternal(workspaceRoot, relativePath, oldText, newText, replaceAll,
+                expectedHash, expectedMtime, false);
+    }
+
+    /** 供 edit_file 工具使用：延后完成 WAL，待 PendingFileChange 落库后调用 {@link #completeWal} */
+    public EditOutcome editFileDeferred(String workspaceRoot, String relativePath, String oldText,
+                                        String newText, boolean replaceAll,
+                                        String expectedHash, Long expectedMtime) {
+        return editFileInternal(workspaceRoot, relativePath, oldText, newText, replaceAll,
+                expectedHash, expectedMtime, true);
+    }
+
+    private EditOutcome editFileInternal(String workspaceRoot, String relativePath, String oldText,
+                                         String newText, boolean replaceAll,
+                                         String expectedHash, Long expectedMtime, boolean deferWal) {
         if (oldText == null || oldText.isEmpty()) {
             throw new BusinessException("待替换的原文不能为空");
         }
-        // 编辑必须读写完整内容；不能用会截断的 readFile，否则大文件会被写坏
-        String current = readFileForEdit(workspaceRoot, relativePath);
-        int occurrences = countOccurrences(current, oldText);
-        if (occurrences == 0) {
-            throw new BusinessException("文件中找不到指定的原文片段，无法替换");
+        Path root = Paths.get(workspaceRoot);
+        Path file = resolveInWorkspace(root, relativePath);
+        if (!Files.exists(file) || Files.isDirectory(file)) {
+            throw new BusinessException("文件不存在：" + relativePath);
         }
+        assertReadableText(file);
+        long size;
+        try {
+            size = Files.size(file);
+        } catch (IOException e) {
+            throw new BusinessException("读取文件失败：" + e.getMessage());
+        }
+        long limit = maxEditBytes > 0 ? maxEditBytes : Long.MAX_VALUE;
+        if (size > limit) {
+            throw new BusinessException("文件超过编辑上限 " + limit + " 字节（当前 " + size
+                    + " 字节），请先拆分文件或仅修改必要部分");
+        }
+        // 编辑前冲突检测：读取快照 / expectedHash / expectedMtime 任一不匹配都拒绝写入
+        FileState initialState = verifyEditableState(root, file, relativePath, expectedHash, expectedMtime);
+
+        MatchScan scan;
+        try {
+            scan = scanMatches(file, oldText);
+        } catch (IOException e) {
+            throw new BusinessException("读取文件失败：" + e.getMessage());
+        }
+        if (scan.occurrences() == 0) {
+            throw new BusinessException("文件中找不到指定的原文片段，无法替换：" + relativePath
+                    + "（请先用 read_file 查看实际内容，注意缩进与换行需完全一致）");
+        }
+        if (scan.occurrences() > 1 && !replaceAll) {
+            throw new BusinessException("在 " + relativePath + " 中找到 " + scan.occurrences()
+                    + " 处相同原文（第 " + formatMatchLines(scan.lines(), scan.occurrences()) + " 行），"
+                    + "已拒绝写入：请扩大 oldText 范围使其唯一，或设置 replaceAll=true 全部替换");
+        }
+
         String replacement = newText == null ? "" : newText;
-        String replaced;
-        int replacedCount;
-        if (replaceAll) {
-            replaced = current.replace(oldText, replacement);
-            replacedCount = occurrences;
-        } else {
-            int idx = current.indexOf(oldText);
-            replaced = current.substring(0, idx) + replacement + current.substring(idx + oldText.length());
-            replacedCount = 1;
+        StagedWrite staged;
+        try {
+            staged = stageStreamingReplace(root, file, relativePath, oldText, replacement, replaceAll);
+        } catch (IOException e) {
+            throw new BusinessException("生成编辑结果失败：" + e.getMessage());
         }
-        writeFileAtomically(workspaceRoot, relativePath, replaced);
-        return new EditOutcome(occurrences, replacedCount);
+        String oldHash = initialState.sha256();
+        String newHash;
+        try {
+            newHash = sha256File(staged.temp());
+        } catch (IOException e) {
+            cleanupTemps(List.of(staged.temp()));
+            throw new BusinessException("计算编辑结果校验和失败：" + e.getMessage());
+        }
+        // 写入顺序：先写旧内容 blob 并 fsync，再写 WAL（携带 oldBlobHash），最后原子替换文件
+        String oldBlobHash;
+        try {
+            verifyUnchangedBeforeCommit(file, relativePath, initialState);
+            oldBlobHash = storeOldBlob(root, file);
+        } catch (RuntimeException e) {
+            cleanupTemps(List.of(staged.temp()));
+            throw e;
+        } catch (Exception e) {
+            cleanupTemps(List.of(staged.temp()));
+            throw new BusinessException("写入前校验失败：" + e.getMessage());
+        }
+        String unsupportedReason = blobStore != null && oldBlobHash == null
+                ? unsupportedReasonFor(file) : null;
+        Path walBackup = blobStore == null ? file : null;
+        FileWriteWalEntry walEntry = walBegin(root, staged.target(), walRelative(root, staged.target()),
+                "modify", "edit_file", walBackup, oldHash, newHash, null, oldBlobHash);
+        try {
+            // 写入窗口再校验一次：扫描/生成临时文件期间若被外部改动则中止，原文件保持完整
+            verifyUnchangedBeforeCommit(file, relativePath, initialState);
+            commit(staged.temp(), staged.target());
+        } catch (Exception e) {
+            walAbort(root, walEntry);
+            try {
+                Files.deleteIfExists(staged.temp());
+            } catch (IOException ignored) {
+                // 临时文件清理失败不影响主错误
+            }
+            if (e instanceof BusinessException businessException) {
+                throw businessException;
+            }
+            throw new BusinessException("替换写入失败：" + e.getMessage());
+        }
+        rememberFileSnapshot(root, staged.target());
+        if (!deferWal) {
+            walComplete(root, walEntry);
+        }
+        int replacedCount = replaceAll ? scan.occurrences() : 1;
+        FileInversePatch.Step step = new FileInversePatch.Step(oldHash, newHash,
+                staged.inverseOperations());
+        return new EditOutcome(scan.occurrences(), replacedCount, oldHash, newHash, step,
+                oldBlobHash, unsupportedReason, walEntry == null ? null : walEntry.getId());
     }
 
-    private static int countOccurrences(String text, String sub) {
-        int count = 0;
-        int idx = text.indexOf(sub);
-        while (idx >= 0) {
-            count++;
-            idx = text.indexOf(sub, idx + sub.length());
+    private static String formatMatchLines(List<Integer> lines, int occurrences) {
+        List<Integer> unique = new ArrayList<>();
+        for (Integer line : lines) {
+            if (line != null && !unique.contains(line)) {
+                unique.add(line);
+            }
+        }
+        String joined = unique.stream().map(String::valueOf).reduce((a, b) -> a + "、" + b).orElse("?");
+        return occurrences > lines.size() ? joined + " 等" : joined;
+    }
+
+    /** 流式扫描文件匹配次数与首次若干匹配所在行号（1 起始），不整文件读入 */
+    private MatchScan scanMatches(Path file, String pattern) throws IOException {
+        int occurrences = 0;
+        List<Integer> lines = new ArrayList<>();
+        int overlap = pattern.length() - 1;
+        String carry = "";
+        long linesBefore = 0;
+        try (java.io.Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            char[] buffer = new char[8192];
+            while (true) {
+                int read = reader.read(buffer);
+                boolean eof = read < 0;
+                if (eof && carry.isEmpty()) {
+                    break;
+                }
+                String data = eof ? carry : carry + new String(buffer, 0, Math.max(read, 0));
+                int from = 0;
+                int idx;
+                while ((idx = data.indexOf(pattern, from)) >= 0) {
+                    occurrences++;
+                    if (lines.size() < MAX_MATCH_LINE_HINTS) {
+                        long line = linesBefore + countNewlines(data, 0, idx) + 1;
+                        lines.add((int) Math.min(Integer.MAX_VALUE, line));
+                    }
+                    from = idx + pattern.length();
+                }
+                if (eof) {
+                    break;
+                }
+                int drop = Math.max(0, data.length() - overlap);
+                linesBefore += countNewlines(data, 0, drop);
+                carry = data.substring(drop);
+            }
+        }
+        return new MatchScan(occurrences, lines);
+    }
+
+    private static long countNewlines(CharSequence data, int from, int to) {
+        long count = 0;
+        for (int i = from; i < to; i++) {
+            if (data.charAt(i) == '\n') {
+                count++;
+            }
         }
         return count;
     }
 
-    /** 批量编辑的单条指令；同一文件可多条，按数组顺序依次应用 */
-    public record BatchEdit(String relativePath, String oldText, String newText, boolean replaceAll) {}
+    /** 流式生成替换后的临时文件：内存占用固定，不把整文件读入字符串 */
+    private StagedWrite stageStreamingReplace(Path root, Path file, String relativePath,
+                                              String oldText, String replacement,
+                                              boolean replaceAll) throws IOException {
+        Path target = resolveInWorkspace(root, relativePath);
+        Path parent = target.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Path temp = Files.createTempFile(parent, ".agentkey-edit-", ".tmp");
+        try {
+            int overlap = oldText.length() - 1;
+            String carry = "";
+            long replaced = 0;
+            long writtenChars = 0;
+            List<FileInversePatch.Operation> inverseOperations = new ArrayList<>();
+            try (java.io.Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
+                 java.io.Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8,
+                         StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+                char[] buffer = new char[8192];
+                while (true) {
+                    int read = reader.read(buffer);
+                    boolean eof = read < 0;
+                    if (eof && carry.isEmpty()) {
+                        break;
+                    }
+                    String data = eof ? carry : carry + new String(buffer, 0, Math.max(read, 0));
+                    int cursor = 0;
+                    int from = 0;
+                    int idx;
+                    while ((idx = data.indexOf(oldText, from)) >= 0) {
+                        boolean doReplace = replaceAll || replaced == 0;
+                        if (doReplace) {
+                            writer.write(data, cursor, idx - cursor);
+                            writtenChars += idx - cursor;
+                            writer.write(replacement);
+                            // 逆补丁坐标：本次写入的新文本在输出文件中的起始字符位置
+                            inverseOperations.add(new FileInversePatch.Operation(
+                                    writtenChars, replacement.length(), oldText));
+                            writtenChars += replacement.length();
+                            cursor = idx + oldText.length();
+                            replaced++;
+                        }
+                        from = idx + oldText.length();
+                        if (!replaceAll && replaced > 0) {
+                            break;
+                        }
+                    }
+                    int keepTail = eof ? 0 : overlap;
+                    int emitEnd = Math.max(cursor, data.length() - keepTail);
+                    if (emitEnd > cursor) {
+                        writer.write(data, cursor, emitEnd - cursor);
+                        writtenChars += emitEnd - cursor;
+                    }
+                    if (eof) {
+                        break;
+                    }
+                    carry = data.substring(emitEnd);
+                }
+            }
+            return new StagedWrite(relativePath, temp, target, inverseOperations);
+        } catch (IOException e) {
+            try {
+                Files.deleteIfExists(temp);
+            } catch (IOException ignored) {
+                // 忽略临时文件清理失败
+            }
+            throw e;
+        } catch (RuntimeException e) {
+            try {
+                Files.deleteIfExists(temp);
+            } catch (IOException ignored) {
+                // 忽略临时文件清理失败
+            }
+            throw e;
+        }
+    }
 
-    /** 单个文件在批量编辑中的结果 */
-    public record FileEditOutcome(String relativePath, int occurrences, int replaced) {}
+    /** 批量编辑的单条指令；同一文件可多条，按数组顺序依次应用；expectedHash/expectedMtime 可选 */
+    public record BatchEdit(String relativePath, String oldText, String newText, boolean replaceAll,
+                            String expectedHash, Long expectedMtime) {
+        public BatchEdit(String relativePath, String oldText, String newText, boolean replaceAll) {
+            this(relativePath, oldText, newText, replaceAll, null, null);
+        }
+    }
+
+    /** 单个文件在批量编辑中的结果；带前后 hash、旧内容 blob hash、熔断原因与旧逆补丁步骤 */
+    public record FileEditOutcome(String relativePath, int occurrences, int replaced,
+                                  String oldHash, String newHash,
+                                  List<FileInversePatch.Step> inverseSteps,
+                                  String oldBlobHash, String revertUnsupportedReason,
+                                  String walEntryId) {
+        public FileEditOutcome(String relativePath, int occurrences, int replaced) {
+            this(relativePath, occurrences, replaced, null, null, List.of(), null, null, null);
+        }
+    }
 
     /** 单次批量编辑的条数与文件数上限，按影响面控制，避免一次改动过多难以审查 */
     private static final int MAX_BATCH_EDITS = 40;
     private static final int MAX_BATCH_FILES = 12;
 
     /** 路径已解析、基础字段已校验的编辑指令 */
-    private record ResolvedEdit(String relativePath, String oldText, String newText, boolean replaceAll) {}
+    private record ResolvedEdit(String relativePath, String oldText, String newText, boolean replaceAll,
+                                String expectedHash, Long expectedMtime) {}
 
     /** 暂存待提交的临时文件；原文件在 commit 之前完全不被触碰 */
-    private record StagedWrite(String relativePath, Path temp, Path target) {}
+    private record StagedWrite(String relativePath, Path temp, Path target,
+                               List<FileInversePatch.Operation> inverseOperations) {
+        private StagedWrite(String relativePath, Path temp, Path target) {
+            this(relativePath, temp, target, List.of());
+        }
+    }
 
     /**
-     * 一次修改多个文件：先全部校验并在内存中完成替换，再写临时文件，最后逐个 rename 提交。
-     * 任一条原文找不到则整批不写入；提交中途失败时恢复已提交文件并清理临时文件。
+     * 一次修改多个文件（批量变更集）：逐文件流式校验并生成临时文件，提交前统一核对文件状态，
+     * 再逐个原子 rename 提交；提交中途失败时用备份恢复已提交文件并清理全部临时文件。
      *
-     * <p>不是严格的事务：跨文件多次 rename 之间仍有窗口。但原文件在 commit 前不会被动过，
-     * 断电最多留下临时文件，不会出现「写了一半的源文件」。</p>
+     * <p>任一条原文缺失/多处匹配/外部修改/提交失败都会使整批不生效（原文件保持原样或全部回滚），
+     * 不把整文件载入内存。</p>
      */
     public List<FileEditOutcome> editFiles(String workspaceRoot, List<BatchEdit> edits) {
+        return editFilesInternal(workspaceRoot, edits, false);
+    }
+
+    /** 供 edit_files 工具使用：延后完成批量 WAL，待各文件 PendingFileChange 落库后再逐条完成 */
+    public List<FileEditOutcome> editFilesDeferred(String workspaceRoot, List<BatchEdit> edits) {
+        return editFilesInternal(workspaceRoot, edits, true);
+    }
+
+    private List<FileEditOutcome> editFilesInternal(String workspaceRoot, List<BatchEdit> edits,
+                                                    boolean deferWal) {
         if (edits == null || edits.isEmpty()) {
             throw new BusinessException("编辑列表不能为空");
         }
@@ -423,8 +1000,7 @@ public class WorkspaceFileService {
             throw new BusinessException("单次最多修改 " + MAX_BATCH_EDITS + " 处（当前 " + edits.size() + " 处）");
         }
         Path root = Paths.get(workspaceRoot);
-        List<ResolvedEdit> resolved = new ArrayList<>();
-        Set<String> fileSet = new LinkedHashSet<>();
+        Map<String, List<ResolvedEdit>> editsByFile = new LinkedHashMap<>();
         for (BatchEdit edit : edits) {
             if (edit.relativePath() == null || edit.relativePath().isBlank()) {
                 throw new BusinessException("文件路径不能为空");
@@ -434,97 +1010,404 @@ public class WorkspaceFileService {
             }
             Path file = resolveInWorkspace(root, edit.relativePath());
             String rel = root.relativize(file).toString().replace('\\', '/');
-            resolved.add(new ResolvedEdit(rel, edit.oldText(), edit.newText(), edit.replaceAll()));
-            fileSet.add(rel);
+            editsByFile.computeIfAbsent(rel, k -> new ArrayList<>()).add(new ResolvedEdit(
+                    rel, edit.oldText(), edit.newText(), edit.replaceAll(),
+                    edit.expectedHash(), edit.expectedMtime()));
         }
-        if (fileSet.size() > MAX_BATCH_FILES) {
+        if (editsByFile.size() > MAX_BATCH_FILES) {
             throw new BusinessException("单次最多修改 " + MAX_BATCH_FILES + " 个文件（当前 "
-                    + fileSet.size() + " 个）");
+                    + editsByFile.size() + " 个）");
         }
 
-        Map<String, String> originals = new LinkedHashMap<>();
-        Map<String, String> working = new LinkedHashMap<>();
-        Map<String, Integer> occurrences = new LinkedHashMap<>();
-        Map<String, Integer> replaced = new LinkedHashMap<>();
-
-        for (ResolvedEdit edit : resolved) {
-            String rel = edit.relativePath();
-            if (!working.containsKey(rel)) {
-                String content = readFileForEdit(workspaceRoot, rel);
-                originals.put(rel, content);
-                working.put(rel, content);
+        long limit = maxEditBytes > 0 ? maxEditBytes : Long.MAX_VALUE;
+        Map<String, Path> targets = new LinkedHashMap<>();
+        Map<String, FileState> initialStates = new LinkedHashMap<>();
+        for (Map.Entry<String, List<ResolvedEdit>> entry : editsByFile.entrySet()) {
+            String rel = entry.getKey();
+            Path file = resolveInWorkspace(root, rel);
+            if (!Files.exists(file) || Files.isDirectory(file)) {
+                throw new BusinessException("文件不存在：" + rel);
             }
-            String current = working.get(rel);
-            int count = countOccurrences(current, edit.oldText());
-            if (count == 0) {
-                throw new BusinessException("在 " + rel + " 中找不到原文，批量编辑未生效："
-                        + preview(edit.oldText()));
+            assertReadableText(file);
+            long size;
+            try {
+                size = Files.size(file);
+            } catch (IOException e) {
+                throw new BusinessException("读取文件失败：" + rel + "：" + e.getMessage());
             }
-            if (count > 1 && !edit.replaceAll()) {
-                // 批量改动宁可不做，也不静默猜位置：要求扩大 oldText 或显式 replaceAll
-                throw new BusinessException("在 " + rel + " 中找到 " + count + " 处相同原文，"
-                        + "请扩大 oldText 范围使其唯一，或设置 replaceAll=true；批量编辑未生效");
+            if (size > limit) {
+                throw new BusinessException("文件超过编辑上限 " + limit + " 字节（当前 " + size
+                        + " 字节），请先拆分文件或仅修改必要部分");
             }
-            String replacement = edit.newText() == null ? "" : edit.newText();
-            String next;
-            int take;
-            if (edit.replaceAll()) {
-                next = current.replace(edit.oldText(), replacement);
-                take = count;
-            } else {
-                int idx = current.indexOf(edit.oldText());
-                next = current.substring(0, idx) + replacement + current.substring(idx + edit.oldText().length());
-                take = 1;
+            FileState state = captureState(file, rel);
+            for (ResolvedEdit edit : entry.getValue()) {
+                verifyExpectedState(state, rel, edit.expectedHash(), edit.expectedMtime());
             }
-            working.put(rel, next);
-            occurrences.merge(rel, count, Integer::sum);
-            replaced.merge(rel, take, Integer::sum);
+            verifySnapshotMatches(root, file, rel, state);
+            targets.put(rel, file);
+            initialStates.put(rel, state);
         }
 
-        List<StagedWrite> staged = new ArrayList<>();
-        List<String> committed = new ArrayList<>();
+        // 逐文件流式生成结果：同一文件多条编辑通过临时文件链依次应用，全部校验通过前不触碰原文件
+        Map<String, StagedWrite> finalStaged = new LinkedHashMap<>();
+        Map<String, int[]> counts = new LinkedHashMap<>();
+        Map<String, List<FileInversePatch.Step>> inverseStepsByFile = new LinkedHashMap<>();
+        Map<String, String> finalHashes = new LinkedHashMap<>();
+        List<Path> createdTemps = new ArrayList<>();
         try {
-            for (Map.Entry<String, String> entry : working.entrySet()) {
-                if (!entry.getValue().equals(originals.get(entry.getKey()))) {
-                    staged.add(stageWrite(workspaceRoot, entry.getKey(), entry.getValue()));
+            for (Map.Entry<String, List<ResolvedEdit>> entry : editsByFile.entrySet()) {
+                String rel = entry.getKey();
+                Path original = targets.get(rel);
+                Path source = original;
+                Path sourceTemp = null;
+                int occurrencesSum = 0;
+                int replacedSum = 0;
+                String previousHash = initialStates.get(rel).sha256();
+                List<FileInversePatch.Step> steps = new ArrayList<>();
+                for (ResolvedEdit edit : entry.getValue()) {
+                    MatchScan scan;
+                    try {
+                        scan = scanMatches(source, edit.oldText());
+                    } catch (IOException e) {
+                        throw new BusinessException("读取文件失败：" + rel + "：" + e.getMessage());
+                    }
+                    if (scan.occurrences() == 0) {
+                        throw new BusinessException("在 " + rel + " 中找不到原文，批量编辑未生效："
+                                + preview(edit.oldText()));
+                    }
+                    if (scan.occurrences() > 1 && !edit.replaceAll()) {
+                        throw new BusinessException("在 " + rel + " 中找到 " + scan.occurrences()
+                                + " 处相同原文（第 " + formatMatchLines(scan.lines(), scan.occurrences())
+                                + " 行），请扩大 oldText 范围使其唯一，或设置 replaceAll=true；批量编辑未生效");
+                    }
+                    occurrencesSum += scan.occurrences();
+                    replacedSum += edit.replaceAll() ? scan.occurrences() : 1;
+                    String replacement = edit.newText() == null ? "" : edit.newText();
+                    StagedWrite next;
+                    try {
+                        next = stageStreamingReplace(root, source, rel, edit.oldText(), replacement, edit.replaceAll());
+                    } catch (IOException e) {
+                        throw new BusinessException("生成编辑结果失败：" + rel + "：" + e.getMessage());
+                    }
+                    createdTemps.add(next.temp());
+                    String nextHash = sha256File(next.temp());
+                    steps.add(new FileInversePatch.Step(previousHash, nextHash, next.inverseOperations()));
+                    previousHash = nextHash;
+                    if (sourceTemp != null) {
+                        try {
+                            Files.deleteIfExists(sourceTemp);
+                        } catch (IOException cleanupError) {
+                            log.debug("临时文件清理失败 {}: {}", sourceTemp, cleanupError.getMessage());
+                        }
+                    }
+                    source = next.temp();
+                    sourceTemp = next.temp();
                 }
-            }
-            for (StagedWrite write : staged) {
-                commit(write.temp(), write.target());
-                committed.add(write.relativePath());
+                finalStaged.put(rel, new StagedWrite(rel, source, original));
+                counts.put(rel, new int[]{occurrencesSum, replacedSum});
+                inverseStepsByFile.put(rel, steps);
+                finalHashes.put(rel, previousHash);
             }
         } catch (Exception e) {
-            for (StagedWrite write : staged) {
-                try {
-                    Files.deleteIfExists(write.temp());
-                } catch (IOException cleanupError) {
-                    log.warn("临时文件清理失败 {}: {}", write.temp(), cleanupError.getMessage());
+            cleanupTemps(createdTemps);
+            if (e instanceof BusinessException businessException) {
+                throw businessException;
+            }
+            throw new BusinessException("批量编辑生成结果失败：" + e.getMessage());
+        }
+
+        // 提交前统一校验：任一文件在扫描/生成临时文件期间被外部修改，整批中止
+        List<String> modifiedRels = new ArrayList<>();
+        for (String rel : editsByFile.keySet()) {
+            FileState current;
+            try {
+                current = computeFileState(targets.get(rel));
+            } catch (IOException e) {
+                cleanupTemps(createdTemps);
+                throw new BusinessException("读取文件状态失败：" + rel + "：" + e.getMessage());
+            }
+            if (!initialStates.get(rel).sameAs(current)) {
+                modifiedRels.add(rel);
+            }
+        }
+        if (!modifiedRels.isEmpty()) {
+            cleanupTemps(createdTemps);
+            throw new BusinessException("写入前检测到文件被外部修改，批量编辑已中止（未写入任何文件）："
+                    + String.join("、", modifiedRels) + "。请重新 read_file 确认后再编辑");
+        }
+
+        // 备份原文件，提交中途失败时逐个恢复；写前日志先落盘，全部写入完成后再标记
+        Map<String, Path> backups = new LinkedHashMap<>();
+        List<Path> backupTemps = new ArrayList<>();
+        List<String> committed = new ArrayList<>();
+        Map<String, FileWriteWalEntry> walEntries = new LinkedHashMap<>();
+        Map<String, String> oldBlobHashes = new LinkedHashMap<>();
+        Map<String, String> unsupportedByFile = new LinkedHashMap<>();
+        String changeSetId = UUID.randomUUID().toString();
+        try {
+            // 1) 先把所有旧内容写入 blob 并 fsync；2) 再写 WAL 并携带 oldBlobHash；3) 最后提交文件
+            if (blobStore != null) {
+                for (String rel : finalStaged.keySet()) {
+                    Path target = targets.get(rel);
+                    String hash = storeOldBlob(root, target);
+                    oldBlobHashes.put(rel, hash);
+                    if (hash == null) {
+                        String reason = unsupportedReasonFor(target);
+                        if (reason != null) {
+                            unsupportedByFile.put(rel, reason);
+                        }
+                    }
                 }
             }
+            for (Map.Entry<String, StagedWrite> stagedEntry : finalStaged.entrySet()) {
+                String rel = stagedEntry.getKey();
+                String oldBlobHash = oldBlobHashes.get(rel);
+                Path walBackup = blobStore == null || oldBlobHash == null ? targets.get(rel) : null;
+                FileWriteWalEntry wal = walBegin(root, targets.get(rel), rel, "modify", "edit_files",
+                        walBackup, initialStates.get(rel).sha256(), finalHashes.get(rel),
+                        changeSetId, oldBlobHash);
+                if (wal != null) {
+                    walEntries.put(rel, wal);
+                }
+            }
+            for (String rel : finalStaged.keySet()) {
+                if (oldBlobHashes.get(rel) != null) {
+                    // 旧内容已在 blob 中，无需再复制一份临时备份；失败回滚直接从 blob 恢复
+                    continue;
+                }
+                Path target = targets.get(rel);
+                Path backup = Files.createTempFile(target.getParent(), ".agentkey-backup-", ".tmp");
+                Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING);
+                backups.put(rel, backup);
+                backupTemps.add(backup);
+            }
+            for (Map.Entry<String, StagedWrite> entry : finalStaged.entrySet()) {
+                String rel = entry.getKey();
+                verifyUnchangedBeforeCommit(targets.get(rel), rel, initialStates.get(rel));
+                commit(entry.getValue().temp(), entry.getValue().target());
+                committed.add(rel);
+            }
+        } catch (Exception e) {
             for (String rel : committed) {
                 try {
-                    writeFileAtomically(workspaceRoot, rel, originals.get(rel));
+                    Path backup = backups.get(rel);
+                    Path target = targets.get(rel);
+                    if (backup != null && Files.exists(backup)) {
+                        Files.copy(backup, target, StandardCopyOption.REPLACE_EXISTING);
+                    } else if (oldBlobHashes.get(rel) != null) {
+                        Path restored = blobStore.stageRestore(root, oldBlobHashes.get(rel), target);
+                        commit(restored, target);
+                    } else {
+                        log.error("批量编辑恢复失败，缺少旧内容备份，请人工检查 {}", rel);
+                        continue;
+                    }
+                    long mtime = initialStates.get(rel).mtimeMillis();
+                    try {
+                        Files.setLastModifiedTime(target, FileTime.fromMillis(mtime));
+                    } catch (IOException ignored) {
+                        // 恢复 mtime 失败不影响内容完整性
+                    }
                 } catch (Exception rollbackError) {
                     log.error("批量编辑恢复失败，请人工检查 {}: {}", rel, rollbackError.getMessage());
                 }
             }
+            for (FileWriteWalEntry wal : walEntries.values()) {
+                walAbort(root, wal);
+            }
+            cleanupTemps(createdTemps);
+            cleanupTemps(backupTemps);
+            if (e instanceof BusinessException businessException) {
+                throw businessException;
+            }
             throw new BusinessException("批量编辑失败，已恢复已提交的文件：" + e.getMessage());
+        }
+        cleanupTemps(createdTemps);
+        cleanupTemps(backupTemps);
+        for (String rel : finalStaged.keySet()) {
+            rememberFileSnapshot(root, targets.get(rel));
+        }
+        if (!deferWal) {
+            for (FileWriteWalEntry wal : walEntries.values()) {
+                walComplete(root, wal);
+            }
         }
 
         List<FileEditOutcome> outcomes = new ArrayList<>();
-        for (Map.Entry<String, Integer> entry : replaced.entrySet()) {
-            outcomes.add(new FileEditOutcome(entry.getKey(),
-                    occurrences.getOrDefault(entry.getKey(), 0), entry.getValue()));
+        for (Map.Entry<String, int[]> entry : counts.entrySet()) {
+            String rel = entry.getKey();
+            FileWriteWalEntry wal = walEntries.get(rel);
+            outcomes.add(new FileEditOutcome(rel, entry.getValue()[0], entry.getValue()[1],
+                    initialStates.get(rel).sha256(), finalHashes.get(rel),
+                    inverseStepsByFile.getOrDefault(rel, List.of()),
+                    oldBlobHashes.get(rel), unsupportedByFile.get(rel),
+                    wal == null ? null : wal.getId()));
         }
         return outcomes;
+    }
+
+    private void cleanupTemps(List<Path> temps) {
+        for (Path temp : temps) {
+            try {
+                Files.deleteIfExists(temp);
+            } catch (IOException cleanupError) {
+                log.warn("临时文件清理失败 {}: {}", temp, cleanupError.getMessage());
+            }
+        }
+    }
+
+    /**
+     * 按逆补丁步骤把 {@code source} 流式还原为临时文件（停在 target 同目录，调用方负责原子提交）。
+     *
+     * <p>每一步都校验「输出 hash 与当前文件一致、还原后 hash 与输入 hash 一致」，
+     * 任一步不符立即失败并清理中间临时文件，原文件不被触碰。</p>
+     */
+    public Path stageInversePatch(Path source, Path target, List<FileInversePatch.Step> steps) {
+        if (steps == null || steps.isEmpty()) {
+            throw new BusinessException("逆补丁为空，无法撤回");
+        }
+        Path parent = target.getParent();
+        Path current = source;
+        Path currentTemp = null;
+        try {
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            for (FileInversePatch.Step step : steps) {
+                String currentHash = sha256File(current);
+                if (step.outputHash() != null && !step.outputHash().isBlank()
+                        && !step.outputHash().equalsIgnoreCase(currentHash)) {
+                    throw new BusinessException("逆补丁校验失败：当前文件内容与编辑后 hash 不一致");
+                }
+                Path temp = Files.createTempFile(parent, ".agentkey-inv-", ".tmp");
+                try {
+                    applyInverseOperations(current, temp, step.operations());
+                    String restoredHash = sha256File(temp);
+                    if (step.inputHash() != null && !step.inputHash().isBlank()
+                            && !step.inputHash().equalsIgnoreCase(restoredHash)) {
+                        throw new BusinessException("逆补丁还原校验失败：还原后内容与编辑前 hash 不一致");
+                    }
+                } catch (Exception e) {
+                    try {
+                        Files.deleteIfExists(temp);
+                    } catch (IOException ignored) {
+                        // 忽略清理失败
+                    }
+                    throw e;
+                }
+                if (currentTemp != null) {
+                    try {
+                        Files.deleteIfExists(currentTemp);
+                    } catch (IOException cleanupError) {
+                        log.debug("逆补丁中间临时文件清理失败 {}: {}", currentTemp, cleanupError.getMessage());
+                    }
+                }
+                current = temp;
+                currentTemp = temp;
+            }
+            return currentTemp;
+        } catch (IOException e) {
+            cleanupTemps(currentTemp == null ? List.of() : List.of(currentTemp));
+            throw new BusinessException("应用逆补丁失败：" + e.getMessage());
+        } catch (RuntimeException e) {
+            cleanupTemps(currentTemp == null ? List.of() : List.of(currentTemp));
+            throw e;
+        }
+    }
+
+    private static void applyInverseOperations(Path source, Path temp,
+                                               List<FileInversePatch.Operation> operations) throws IOException {
+        List<FileInversePatch.Operation> sorted = new ArrayList<>(
+                operations == null ? List.of() : operations);
+        sorted.sort(Comparator.comparingLong(FileInversePatch.Operation::offset));
+        try (java.io.Reader reader = Files.newBufferedReader(source, StandardCharsets.UTF_8);
+             java.io.Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8,
+                     StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+            long position = 0;
+            for (FileInversePatch.Operation op : sorted) {
+                if (op.offset() < position || op.offset() < 0 || op.deleteLength() < 0) {
+                    throw new IOException("逆补丁操作区间非法");
+                }
+                copyChars(reader, writer, op.offset() - position);
+                skipChars(reader, op.deleteLength());
+                writer.write(op.replacement());
+                position = op.offset() + op.deleteLength();
+            }
+            char[] buffer = new char[8192];
+            int read;
+            while ((read = reader.read(buffer)) >= 0) {
+                if (read > 0) {
+                    writer.write(buffer, 0, read);
+                }
+            }
+        }
+    }
+
+    private static void copyChars(java.io.Reader reader, java.io.Writer writer, long count)
+            throws IOException {
+        char[] buffer = new char[8192];
+        long remaining = count;
+        while (remaining > 0) {
+            int want = (int) Math.min(buffer.length, remaining);
+            int read = reader.read(buffer, 0, want);
+            if (read < 0) {
+                throw new IOException("逆补丁偏移量超出文件长度");
+            }
+            writer.write(buffer, 0, read);
+            remaining -= read;
+        }
+    }
+
+    private static void skipChars(java.io.Reader reader, long count) throws IOException {
+        char[] buffer = new char[8192];
+        long remaining = count;
+        while (remaining > 0) {
+            int want = (int) Math.min(buffer.length, remaining);
+            int read = reader.read(buffer, 0, want);
+            if (read < 0) {
+                throw new IOException("逆补丁删除区间超出文件长度");
+            }
+            remaining -= read;
+        }
     }
 
     /** 单文件原子写：先写同目录临时文件，再 rename 覆盖，避免写一半留下损坏文件 */
     public void writeFileAtomically(String workspaceRoot, String relativePath, String content) {
         StagedWrite write = stageWrite(workspaceRoot, relativePath, content);
+        Path root = Paths.get(workspaceRoot);
+        boolean existed = Files.isRegularFile(write.target());
+        String oldHash = null;
+        if (existed) {
+            try {
+                oldHash = sha256File(write.target());
+            } catch (IOException e) {
+                cleanupTemps(List.of(write.temp()));
+                throw new BusinessException("读取文件状态失败：" + e.getMessage());
+            }
+        }
+        String oldBlobHash = null;
+        try {
+            if (existed) {
+                oldBlobHash = storeOldBlob(root, write.target());
+            }
+        } catch (Exception e) {
+            cleanupTemps(List.of(write.temp()));
+            throw e;
+        }
+        String newHash = sha256Hex(content == null ? "" : content);
+        Path walBackup = blobStore == null && existed ? write.target() : null;
+        FileWriteWalEntry walEntry;
+        try {
+            walEntry = walBegin(root, write.target(), walRelative(root, write.target()),
+                    existed ? "modify" : "create", "write_file_atomically", walBackup,
+                    oldHash, newHash, null, oldBlobHash);
+        } catch (Exception e) {
+            cleanupTemps(List.of(write.temp()));
+            throw e;
+        }
         try {
             commit(write.temp(), write.target());
         } catch (IOException e) {
+            walAbort(root, walEntry);
             try {
                 Files.deleteIfExists(write.temp());
             } catch (IOException cleanupError) {
@@ -532,6 +1415,8 @@ public class WorkspaceFileService {
             }
             throw new BusinessException("写入文件失败：" + e.getMessage());
         }
+        rememberFileState(workspaceRoot, relativePath);
+        walComplete(root, walEntry);
     }
 
     /** 把新内容写到目标同目录的临时文件；失败时原文件不受影响 */
@@ -588,6 +1473,7 @@ public class WorkspaceFileService {
                 Files.createDirectory(target);
             } else {
                 Files.writeString(target, "", StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
+                rememberFileSnapshot(root, target);
             }
             log.info("工作区新建{}: {}", directory ? "目录" : "文件", relativePath);
         } catch (IOException e) {
@@ -615,6 +1501,10 @@ public class WorkspaceFileService {
             Path parent = dst.getParent();
             if (parent != null) Files.createDirectories(parent);
             Files.move(src, dst);
+            forgetFileSnapshot(root, src);
+            if (Files.isRegularFile(dst)) {
+                rememberFileSnapshot(root, dst);
+            }
             log.info("工作区重命名: {} -> {}", from, to);
         } catch (IOException e) {
             throw new BusinessException("重命名失败：" + e.getMessage());
@@ -633,6 +1523,19 @@ public class WorkspaceFileService {
         if (!Files.exists(target)) {
             throw new BusinessException("路径不存在：" + relativePath);
         }
+        FileWriteWalEntry walEntry = null;
+        if (Files.isRegularFile(target)) {
+            String oldHash;
+            try {
+                oldHash = sha256File(target);
+            } catch (IOException e) {
+                throw new BusinessException("读取文件状态失败：" + e.getMessage());
+            }
+            String oldBlobHash = storeOldBlob(root, target);
+            Path walBackup = blobStore == null ? target : null;
+            walEntry = walBegin(root, target, walRelative(root, target), "delete", "delete_entry",
+                    walBackup, oldHash, null, null, oldBlobHash);
+        }
         try {
             if (Files.isDirectory(target)) {
                 try (Stream<Path> walk = Files.walk(target)) {
@@ -647,8 +1550,11 @@ public class WorkspaceFileService {
             } else {
                 Files.delete(target);
             }
+            forgetFileSnapshot(root, target);
+            walComplete(root, walEntry);
             log.info("工作区删除: {}", relativePath);
         } catch (IOException e) {
+            walAbort(root, walEntry);
             throw new BusinessException("删除失败：" + e.getMessage());
         }
     }
@@ -665,6 +1571,7 @@ public class WorkspaceFileService {
         int scanned = 0;
         boolean truncated = false;
         String lastScanned = null;
+        long deadline = searchDeadlineNanos();
         try (Stream<Path> walk = Files.walk(root, effectiveScanDepth())) {
             Iterator<Path> it = walk.iterator();
             while (it.hasNext() && nodes.size() < limit) {
@@ -672,16 +1579,24 @@ public class WorkspaceFileService {
                     truncated = true;
                     break;
                 }
+                if (nanoClock.getAsLong() >= deadline) {
+                    truncated = true;
+                    break;
+                }
                 Path p = it.next();
                 if (Files.isDirectory(p) || isUnderSkippedDir(root, p)) continue;
+                String fileName = p.getFileName().toString();
+                if (WorkspaceIgnoreRules.isIgnoredFileName(fileName)) continue;
                 scanned++;
                 lastScanned = root.relativize(p).toString().replace('\\', '/');
                 String rel = lastScanned;
                 if (!rel.toLowerCase().contains(q)) continue;
                 try {
-                    resolveInWorkspace(root, rel);
+                    if (Files.isSymbolicLink(p)) {
+                        resolveInWorkspace(root, rel);
+                    }
                     BasicFileAttributes attr = Files.readAttributes(p, BasicFileAttributes.class);
-                    nodes.add(new FileNode(p.getFileName().toString(), false, attr.size(),
+                    nodes.add(new FileNode(fileName, false, attr.size(),
                             attr.lastModifiedTime().toMillis(), rel));
                 } catch (IOException | BusinessException e) {
                     log.debug("跳过无法安全读取属性的文件: {}", p);
@@ -691,7 +1606,7 @@ public class WorkspaceFileService {
             throw new BusinessException("搜索文件失败：" + e.getMessage());
         }
         if (truncated) {
-            log.warn("按文件名检索达到扫描上限，结果可能不完整: root={}, query={}, scanned={}, limit={}, results={}, last={}",
+            log.warn("按文件名检索达到扫描/时间预算，结果可能不完整: root={}, query={}, scanned={}, limit={}, results={}, last={}",
                     workspaceRoot, q, scanned, maxScanFiles, nodes.size(), lastScanned);
         }
         // 文件名命中优先，其次浅层路径优先，最后按路径字典序，保证结果稳定可预期
@@ -702,8 +1617,12 @@ public class WorkspaceFileService {
         return nodes;
     }
 
-    /** 按 glob 查找文件的结果：文件列表、实际扫描文件数、是否达到扫描预算 */
-    public record FindFilesOutcome(List<FileNode> files, int scannedFiles, boolean truncated) {}
+    /** 按 glob 查找文件的结果：文件列表、实际扫描文件数、是否达到扫描预算与停止原因 */
+    public record FindFilesOutcome(List<FileNode> files, int scannedFiles, boolean truncated, String stopReason) {
+        public FindFilesOutcome(List<FileNode> files, int scannedFiles, boolean truncated) {
+            this(files, scannedFiles, truncated, null);
+        }
+    }
 
     /**
      * 按 glob 查找文件。
@@ -737,16 +1656,26 @@ public class WorkspaceFileService {
         List<FileNode> files = new ArrayList<>();
         int scanned = 0;
         boolean truncated = false;
+        String stopReason = null;
         String lastScanned = null;
+        long deadline = searchDeadlineNanos();
         try (Stream<Path> walk = Files.walk(base, effectiveScanDepth())) {
             Iterator<Path> it = walk.iterator();
             while (it.hasNext() && files.size() < maxResults) {
                 if (maxScanFiles > 0 && scanned >= maxScanFiles) {
                     truncated = true;
+                    stopReason = scanFileLimitReason();
+                    break;
+                }
+                if (nanoClock.getAsLong() >= deadline) {
+                    truncated = true;
+                    stopReason = searchTimeLimitReason();
                     break;
                 }
                 Path p = it.next();
                 if (Files.isDirectory(p) || isUnderSkippedDir(root, p)) continue;
+                String fileName = p.getFileName().toString();
+                if (WorkspaceIgnoreRules.isIgnoredFileName(fileName)) continue;
                 scanned++;
                 String rel = root.relativize(p).toString().replace('\\', '/');
                 lastScanned = rel;
@@ -754,9 +1683,11 @@ public class WorkspaceFileService {
                         : matcher.matches(p.getFileName());
                 if (!matched) continue;
                 try {
-                    resolveInWorkspace(root, rel);
+                    if (Files.isSymbolicLink(p)) {
+                        resolveInWorkspace(root, rel);
+                    }
                     BasicFileAttributes attr = Files.readAttributes(p, BasicFileAttributes.class);
-                    files.add(new FileNode(p.getFileName().toString(), false, attr.size(),
+                    files.add(new FileNode(fileName, false, attr.size(),
                             attr.lastModifiedTime().toMillis(), rel));
                 } catch (IOException | BusinessException e) {
                     log.debug("跳过无法安全读取属性的文件: {}", p);
@@ -766,20 +1697,44 @@ public class WorkspaceFileService {
             throw new BusinessException("查找文件失败：" + e.getMessage());
         }
         if (truncated) {
-            log.warn("按 glob 查找文件达到扫描上限，结果可能不完整: root={}, pattern={}, scanned={}, limit={}, results={}, last={}",
-                    workspaceRoot, pattern, scanned, maxScanFiles, files.size(), lastScanned);
+            log.warn("按 glob 查找文件达到预算，结果可能不完整: root={}, pattern={}, scanned={}, limit={}, results={}, reason={}, last={}",
+                    workspaceRoot, pattern, scanned, maxScanFiles, files.size(), stopReason, lastScanned);
         }
         files.sort(Comparator.comparingInt((FileNode n) -> n.relativePath().length())
                 .thenComparing(FileNode::relativePath, String.CASE_INSENSITIVE_ORDER));
-        return new FindFilesOutcome(files, scanned, truncated);
+        return new FindFilesOutcome(files, scanned, truncated, stopReason);
     }
 
-    /** 判断文件是否位于被跳过的目录下（任一祖先目录命中 SKIPPED_DIRS） */
+    /** 判断文件是否位于被跳过的目录下（与索引/引用共用统一忽略规则） */
     private boolean isUnderSkippedDir(Path root, Path file) {
-        for (Path part : root.relativize(file)) {
-            if (SKIPPED_DIRS.contains(part.toString())) return true;
-        }
-        return false;
+        return WorkspaceIgnoreRules.isUnderIgnoredDirectory(root, file);
+    }
+
+    /** 单次遍历时间预算（毫秒）；供引用扫描等复用同一配置，<=0 表示不限制 */
+    public long searchTimeBudgetMillis() {
+        return maxSearchMillis;
+    }
+
+    /** 供引用扫描等复用同一时间预算时钟；返回当前 tick（纳秒） */
+    public long clockNanos() {
+        return nanoClock.getAsLong();
+    }
+
+    private long searchDeadlineNanos() {
+        return maxSearchMillis > 0 ? nanoClock.getAsLong() + maxSearchMillis * 1_000_000L : Long.MAX_VALUE;
+    }
+
+    private String scanFileLimitReason() {
+        return "达到扫描文件上限（workspace.max-scan-files=" + maxScanFiles + "）";
+    }
+
+    private String searchTimeLimitReason() {
+        return "达到搜索时间预算（workspace.max-search-millis=" + maxSearchMillis + "ms）";
+    }
+
+    /** 测试注入可控时钟，稳定验证时间预算 */
+    void setNanoClock(java.util.function.LongSupplier clock) {
+        this.nanoClock = clock;
     }
 
     /**
@@ -800,8 +1755,12 @@ public class WorkspaceFileService {
         return searchFiles(workspaceRoot, pattern, glob, regex).hits();
     }
 
-    /** 一次检索的结果：命中、实际扫描的文本文件数、是否因预算或深度提前停止 */
-    public record SearchOutcome(List<SearchHit> hits, int scannedFiles, boolean truncated) {}
+    /** 一次检索的结果：命中、实际扫描的文本文件数、是否因预算或深度提前停止、停止原因 */
+    public record SearchOutcome(List<SearchHit> hits, int scannedFiles, boolean truncated, String stopReason) {
+        public SearchOutcome(List<SearchHit> hits, int scannedFiles, boolean truncated) {
+            this(hits, scannedFiles, truncated, null);
+        }
+    }
 
     /**
      * 带扫描预算的内容检索。
@@ -816,7 +1775,10 @@ public class WorkspaceFileService {
             throw new BusinessException("搜索内容不能为空");
         }
         if (pattern.length() > 500) {
-            throw new BusinessException("搜索内容过长（上限 500 字符）");
+            throw new BusinessException("搜索内容过长（当前 " + pattern.length()
+                    + " 字符，上限 500 字符）。请拆成多个较短的 pattern 分多次搜索，"
+                    + "或直接用 read_file 读取目标文件；注意：regex=false 时 | 只是普通字符、不会按 OR 匹配，"
+                    + "需要 OR 请设置 regex=true 并缩短表达式。");
         }
         Pattern compiled = null;
         if (regex) {
@@ -832,13 +1794,21 @@ public class WorkspaceFileService {
                 : FileSystems.getDefault().getPathMatcher("glob:" + glob);
         int scanned = 0;
         boolean truncated = false;
+        String stopReason = null;
         String lastScanned = null;
+        long deadline = searchDeadlineNanos();
 
         try (Stream<Path> walk = Files.walk(root, effectiveScanDepth())) {
             Iterator<Path> it = walk.iterator();
             while (it.hasNext() && hits.size() < maxSearchResults) {
                 if (maxScanFiles > 0 && scanned >= maxScanFiles) {
                     truncated = true;
+                    stopReason = scanFileLimitReason();
+                    break;
+                }
+                if (nanoClock.getAsLong() >= deadline) {
+                    truncated = true;
+                    stopReason = searchTimeLimitReason();
                     break;
                 }
                 Path p = it.next();
@@ -846,43 +1816,55 @@ public class WorkspaceFileService {
                 // 与 @ 引用选择器口径一致：依赖/构建产物目录里的内容不算「工作区源码」，
                 // 而且放开遍历深度后不跳过会把 node_modules 之类的噪音全搜出来
                 if (isUnderSkippedDir(root, p)) continue;
+                String fileName = p.getFileName().toString();
+                if (WorkspaceIgnoreRules.isIgnoredFileName(fileName)) continue;
                 if (matcher != null && !matcher.matches(p.getFileName())) continue;
+                String rel;
                 try {
-                    // grep 会跟随文件软链接读取内容，必须在打开文件前做 realpath 边界校验。
-                    resolveInWorkspace(root, root.relativize(p).toString());
+                    rel = root.relativize(p).toString().replace('\\', '/');
+                    // 只有文件本身是软链接时才需要 realpath 边界校验（目录软链接不会被 Files.walk 跟随），
+                    // 避免每个普通文件都做两次 realpath 系统调用。
+                    if (Files.isSymbolicLink(p)) {
+                        resolveInWorkspace(root, rel);
+                    }
                 } catch (BusinessException e) {
                     continue;
                 }
-                if (!isLikelyText(p)) continue;
+                if (!isLikelyText(fileName, p)) continue;
                 scanned++;
-                lastScanned = root.relativize(p).toString().replace('\\', '/');
-                try {
-                    List<String> lines = Files.readAllLines(p, StandardCharsets.UTF_8);
-                    for (int i = 0; i < lines.size() && hits.size() < maxSearchResults; i++) {
-                        String line = lines.get(i);
+                lastScanned = rel;
+                try (BufferedReader reader = Files.newBufferedReader(p, StandardCharsets.UTF_8)) {
+                    String line;
+                    int lineNo = 0;
+                    while ((line = reader.readLine()) != null && hits.size() < maxSearchResults) {
+                        lineNo++;
+                        if ((lineNo & 255) == 0 && nanoClock.getAsLong() >= deadline) {
+                            truncated = true;
+                            stopReason = searchTimeLimitReason();
+                            break;
+                        }
                         boolean matched = compiled != null
                                 ? compiled.matcher(line).find()
                                 : line.contains(pattern);
                         if (matched) {
-                            hits.add(new SearchHit(
-                                    root.relativize(p).toString().replace('\\', '/'),
-                                    i + 1,
-                                    line.trim()
-                            ));
+                            hits.add(new SearchHit(rel, lineNo, line.trim()));
                         }
                     }
                 } catch (IOException | OutOfMemoryError e) {
                     // 读不了的文件跳过
+                }
+                if (stopReason != null) {
+                    break;
                 }
             }
         } catch (IOException e) {
             throw new BusinessException("搜索失败：" + e.getMessage());
         }
         if (truncated) {
-            log.warn("内容检索达到扫描上限，结果可能不完整: root={}, pattern={}, scanned={}, limit={}, hits={}, depthLimit={}, last={}",
-                    workspaceRoot, pattern, scanned, maxScanFiles, hits.size(), maxListDepth, lastScanned);
+            log.warn("内容检索达到预算，结果可能不完整: root={}, pattern={}, scanned={}, limit={}, hits={}, depthLimit={}, reason={}, last={}",
+                    workspaceRoot, pattern, scanned, maxScanFiles, hits.size(), maxListDepth, stopReason, lastScanned);
         }
-        return new SearchOutcome(hits, scanned, truncated);
+        return new SearchOutcome(hits, scanned, truncated, stopReason);
     }
 
     /** 深度配置为 0 时视为不设上限；正常项目默认 64 层已足够 */
@@ -900,13 +1882,17 @@ public class WorkspaceFileService {
         return maxScanFiles;
     }
 
-    /** 简单判断是否为文本文件（按扩展名 + 前 512 字节是否含 NUL） */
-    private boolean isLikelyText(Path p) {
-        String name = p.getFileName().toString().toLowerCase();
+    /** 简单判断是否为文本文件（已知文本扩展名直接通过；其余按前 512 字节是否含 NUL 判断） */
+    private boolean isLikelyText(String fileName, Path p) {
+        String name = fileName.toLowerCase(Locale.ROOT);
         int dot = name.lastIndexOf('.');
         if (dot >= 0) {
             String ext = name.substring(dot + 1);
-            if (!TEXT_EXTENSIONS.contains(ext) && !ext.isEmpty()) return false;
+            if (!ext.isEmpty()) {
+                if (!TEXT_EXTENSIONS.contains(ext)) return false;
+                // 已知文本扩展名不再额外打开一次做 NUL 探测；非法编码由逐行读取时捕获
+                return true;
+            }
         }
         try {
             byte[] head = new byte[512];

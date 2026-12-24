@@ -110,7 +110,7 @@ public class SettingsController {
         return v;
     }
 
-    // ========== 命令执行规则（docs/COMMAND_SHELL_MODE_PLAN.md P1-4） ==========
+    // ========== 命令执行规则（P1-4） ==========
 
     /** 命令执行设置：模式只读展示，允许/拒绝列表用户可编辑 */
     @GetMapping("/command")
@@ -233,6 +233,10 @@ public class SettingsController {
         m.put("available", available);
         m.put("supportsReasoningEffort", supportsEffort);
         m.put("reasoningEfforts", supportsEffort ? EFFORT_LEVELS : List.of("AUTO"));
+        // 模型自身的上下文窗口：优先 provider /models 元数据，其次本地目录；都没有则不返回该字段
+        com.capsule.agentkey.agent.context.ModelWindowCatalog.lookupProviderWindow(id)
+                .or(() -> com.capsule.agentkey.agent.context.ModelWindowCatalog.lookup(id))
+                .ifPresent(window -> m.put("contextWindowTokens", window));
         list.add(m);
     }
 }

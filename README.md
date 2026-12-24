@@ -101,9 +101,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-compliance.ps1
 
 ## 文档
 
-- [文档索引与书写规则](docs/README.md)
-- [项目状态速查](docs/STATUS.md)
-- [定位与路线图](docs/POSITIONING_PLAN.md)
+- [测试总览](docs/TESTING.md)
 - [Windows 打包排障](docs/troubleshooting/windows-nsis.md)
 
 ## 许可证

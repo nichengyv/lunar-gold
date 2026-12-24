@@ -47,7 +47,7 @@
 
 <script setup lang="ts">
 /**
- * 会话规则面板（聊天输入框 /rules 命令打开，docs/agent-rules-files.md）：
+ * 会话规则面板（聊天输入框 /rules 命令打开）：
  * SESSION 规则存 DB、仅当前会话注入，不参与文件化迁移；这里提供增删 + 开关。
  */
 import { ref, watch } from 'vue';

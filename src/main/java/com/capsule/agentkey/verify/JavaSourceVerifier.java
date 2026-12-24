@@ -52,12 +52,14 @@ final class JavaSourceVerifier {
     /** 与构建命令同名风格的审计条目名 */
     static final String COMMAND_NAME = "javac-source-compile";
 
-    /** 依赖、版本控制与生成目录：不扫描，避免把第三方源码当成工作区源码 */
-    private static final Set<String> EXCLUDED_DIRS = Set.of(
-            ".git", ".hg", ".svn", ".idea", ".gradle", ".mvn", ".lunargold", ".vscode",
-            ".settings", ".tox", ".cache", ".next", ".nuxt", ".venv", "venv", "__pycache__",
-            "target", "build", "out", "dist", "node_modules", "vendor", "coverage",
-            "obj", "bin", "generated");
+    /** 依赖、版本控制与生成目录统一走 WorkspaceIgnoreRules，此处仅保留应用自有配置目录 */
+    private static final Set<String> EXTRA_EXCLUDED_DIRS = Set.of(".lunargold");
+
+    private static boolean isExcludedDir(Path dir) {
+        String name = fileName(dir);
+        return com.capsule.agentkey.service.WorkspaceIgnoreRules.isIgnoredDirectoryName(name)
+                || EXTRA_EXCLUDED_DIRS.contains(name.toLowerCase(Locale.ROOT));
+    }
 
     /** 出现即视为混合语言工作区：裸 Java 编译无法覆盖这些源码 */
     private static final Set<String> FOREIGN_EXTENSIONS = Set.of(
@@ -131,7 +133,7 @@ final class JavaSourceVerifier {
                         if (attrs.isSymbolicLink()) {
                             return FileVisitResult.SKIP_SUBTREE;
                         }
-                        if (EXCLUDED_DIRS.contains(fileName(dir))) {
+                        if (isExcludedDir(dir)) {
                             return FileVisitResult.SKIP_SUBTREE;
                         }
                         int depth = normalizedRoot.relativize(dir).getNameCount();
@@ -305,7 +307,7 @@ final class JavaSourceVerifier {
                     return false;
                 }
                 if (Files.isDirectory(child)) {
-                    return !EXCLUDED_DIRS.contains(fileName(child));
+                    return !isExcludedDir(child);
                 }
                 String extension = extension(child);
                 return "java".equals(extension) || FOREIGN_EXTENSIONS.contains(extension);

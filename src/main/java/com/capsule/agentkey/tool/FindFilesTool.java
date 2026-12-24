@@ -86,11 +86,12 @@ public class FindFilesTool implements BaseTool {
             WorkspaceFileService.FindFilesOutcome outcome =
                     workspaceFileService.findFilesByGlob(p.getWorkspacePath(), pattern, path, limit);
             List<WorkspaceFileService.FileNode> files = outcome.files();
+            String stopReason = outcome.stopReason() == null ? "达到扫描上限" : outcome.stopReason();
             if (files.isEmpty()) {
                 if (outcome.truncated()) {
                     return ToolResult.ok("没有找到匹配 " + pattern + " 的文件"
-                            + "（truncated=true，已扫描 " + outcome.scannedFiles() + " 个文件后达到扫描上限，结果不完整；"
-                            + "请缩小 path 或调高 workspace.max-scan-files）");
+                            + "（truncated=true，已扫描 " + outcome.scannedFiles() + " 个文件后" + stopReason + "，结果不完整；"
+                            + "请缩小 path 或调高扫描预算）");
                 }
                 return ToolResult.ok("没有找到匹配 " + pattern + " 的文件（已扫描 "
                         + outcome.scannedFiles() + " 个文件；可用 list_dir 确认目录）");
@@ -102,7 +103,7 @@ public class FindFilesTool implements BaseTool {
             }
             if (outcome.truncated()) {
                 sb.append("（truncated=true，已扫描 ").append(outcome.scannedFiles())
-                        .append(" 个文件后达到扫描上限，结果可能不完整）\n");
+                        .append(" 个文件后").append(stopReason).append("，结果可能不完整）\n");
             }
             return ToolResult.ok(sb.toString());
         } catch (Exception e) {

@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 工作区项目规则：适应用户已有的多种规则格式——自有 .lunargold/rules、Cursor 的 .cursor/rules 与
- * .cursorrules、AGENTS.md、CLAUDE.md、.github/copilot-instructions.md（docs/agent-rules-files.md）。
+ * .cursorrules、AGENTS.md、CLAUDE.md、.github/copilot-instructions.md。
  */
 class WorkspaceInstructionLoaderTest {
 

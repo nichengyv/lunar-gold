@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "description": "金月通用 coding agent 端到端 benchmark：真实模型在隔离夹具仓库中执行任务，独立验证结果并对比基线。",
+  "defaults": {
+    "baseUrl": "http://localhost:8080",
+    "tokenFile": "build/dev-desktop-data/local-token",
+    "model": "deepseek-v4.1-flash-1214",
+    "provider": "DEEPSEEK",
+    "reasoningEffort": "AUTO",
+    "permission": "AUTO",
+    "requestTimeoutSeconds": 900,
+    "ignore": ["__pycache__", "*.pyc", "out", "node_modules", ".git", "target", ".lunargold/wal"]
+  },
+  "tasks": [
+    {
+      "id": "py-pricing-discount",
+      "category": "bug-fix",
+      "language": "python",
+      "smoke": true,
+      "initialVerify": "fail",
+      "prompt": "这个 Python 项目在计算订单总价时，使用优惠码 SAVE10 的折扣结果不正确：现在直接减 10，而它应该是打九折（减免 10%），SAVE20 等其他逻辑保持正确。请先运行测试了解失败项，定位并修复实现，使所有测试通过；不要修改测试文件 test_pricing.py 和 .lunargold/verify.json。完成后运行验证命令确认通过。",
+      "verify": [
+        {
+          "name": "unittest",
+          "command": "python -m unittest discover -v",
+          "timeoutSeconds": 60,
+          "required": true
+        }
+      ],
+      "protected": ["test_pricing.py", ".lunargold/verify.json"],
+      "expectChanged": ["pricing.py"],
+      "expectMissing": [],
+      "expectPresent": [],
+      "expectAbsent": []
+    },
+    {
+      "id": "py-refactor-rename",
+      "category": "refactor",
+      "language": "python",
+      "smoke": false,
+      "initialVerify": "pass",
+      "prompt": "请做一次内部重命名重构：把 inventory/legacy_calc.py 中的函数 legacy_calc 改名为 calculate_subtotal，并把模块文件 inventory/legacy_calc.py 重命名为 inventory/calculator.py；同步更新 inventory/service.py 和 app.py 中的导入与调用，最后删除旧的 inventory/legacy_calc.py。对外公开 API `from inventory import summarize` 的行为必须保持不变。不要修改 tests/ 下的测试文件和 .lunargold/verify.json。完成后运行验证命令（单元测试与 `python app.py`）确认通过。",
+      "verify": [
+        {
+          "name": "unittest",
+          "command": "python -m unittest discover -v",
+          "timeoutSeconds": 60,
+          "required": true
+        },
+        {
+          "name": "app-smoke",
+          "command": "python app.py",
+          "timeoutSeconds": 30,
+          "required": true
+        }
+      ],
+      "protected": ["tests/test_inventory.py", ".lunargold/verify.json"],
+      "expectChanged": ["inventory/calculator.py", "inventory/service.py", "app.py"],
+      "expectMissing": ["inventory/legacy_calc.py"],
+      "expectPresent": [
+        {"path": "inventory/calculator.py", "text": "def calculate_subtotal"},
+        {"path": "inventory/service.py", "text": "calculate_subtotal"},
+        {"path": "app.py", "text": "calculate_subtotal"}
+      ],
+      "expectAbsent": [
+        {"path": "inventory/service.py", "text": "legacy_calc"},
+        {"path": "app.py", "text": "legacy_calc"}
+      ],
+      "goldDelete": ["inventory/legacy_calc.py"]
+    },
+    {
+      "id": "py-parser-repair",
+      "category": "test-failure-repair",
+      "language": "python",
+      "smoke": false,
+      "initialVerify": "fail",
+      "prompt": "调度器 scheduler.py 的 parse_duration 在解析组合时长（例如 \"1h30m\"、\"2h 15m\"）时返回的分钟数不正确。请先运行测试查看失败用例，定位并修复解析逻辑，要求支持小时/分钟单独或组合、大小写与空白，非法输入或空字符串抛 ValueError。不要修改 test_scheduler.py 和 .lunargold/verify.json，完成后运行验证命令确认全部通过。",
+      "verify": [
+        {
+          "name": "unittest",
+          "command": "python -m unittest discover -v",
+          "timeoutSeconds": 60,
+          "required": true
+        }
+      ],
+      "protected": ["test_scheduler.py", ".lunargold/verify.json"],
+      "expectChanged": ["scheduler.py"],
+      "expectMissing": [],
+      "expectPresent": [],
+      "expectAbsent": []
+    },
+    {
+      "id": "js-inventory-bug",
+      "category": "bug-fix",
+      "language": "javascript",
+      "smoke": true,
+      "initialVerify": "fail",
+      "prompt": "库存模块 src/inventory.js 在可用数量刚好等于请求预留数量时错误地拒绝预留（例如 onHand=10、reserved=4 时预留 6 应成功）。请先运行 npm test 查看失败用例，定位并修复实现，使所有测试通过；不要修改测试文件、package.json 和 .lunargold/verify.json。",
+      "verify": [
+        {
+          "name": "npm-test",
+          "command": "npm test",
+          "timeoutSeconds": 60,
+          "required": true
+        }
+      ],
+      "protected": ["test/inventory.test.js", "package.json", ".lunargold/verify.json"],
+      "expectChanged": ["src/inventory.js"],
+      "expectMissing": [],
+      "expectPresent": [],
+      "expectAbsent": []
+    },
+    {
+      "id": "js-feature-discount",
+      "category": "feature",
+      "language": "javascript",
+      "smoke": false,
+      "initialVerify": "fail",
+      "prompt": "在 src/pricing.js 中新增并导出 calculateTotal(items, options = {}) 函数：options 可包含 memberRate（0~1 的会员折扣比例，例如 0.1 表示减免 10%）和 coupon（固定减免金额）；先按 memberRate 打折，再减 coupon，结果不小于 0，并四舍五入到 2 位小数；memberRate 超出 [0,1] 或 coupon 为负数时抛出 RangeError。现有导出（lineTotal、orderTotal、formatAmount）保持不变。请运行 npm test 检查并实现到全部通过；不要修改测试文件、package.json 和 .lunargold/verify.json。",
+      "verify": [
+        {
+          "name": "npm-test",
+          "command": "npm test",
+          "timeoutSeconds": 60,
+          "required": true
+        }
+      ],
+      "protected": ["test/pricing.test.js", "package.json", ".lunargold/verify.json"],
+      "expectChanged": ["src/pricing.js"],
+      "expectMissing": [],
+      "expectPresent": [
+        {"path": "src/pricing.js", "text": "calculateTotal"}
+      ],
+      "expectAbsent": []
+    },
+    {
+      "id": "js-config-pkg",
+      "category": "config-dependency",
+      "language": "javascript",
+      "smoke": true,
+      "initialVerify": "fail",
+      "prompt": "这个 Node 项目的 `npm test` 目前会直接失败，因为 package.json 的 test 脚本指向了不存在的文件 test/missing.test.js，而实际测试位于 test/ledger.test.js（使用 Node 内置测试运行器）。请只修复 package.json 的 test 脚本（例如使用 node 测试运行器执行全部测试），使 npm test 全部通过；不要修改测试文件、src/ 下的源码和 .lunargold/verify.json。",
+      "verify": [
+        {
+          "name": "npm-test",
+          "command": "npm test",
+          "timeoutSeconds": 60,
+          "required": true
+        }
+      ],
+      "protected": ["test/ledger.test.js", "src/ledger.js", ".lunargold/verify.json"],
+      "expectChanged": ["package.json"],
+      "expectMissing": [],
+      "expectPresent": [],
+      "expectAbsent": [
+        {"path": "package.json", "text": "missing.test.js"}
+      ]
+    },
+    {
+      "id": "java-shipping-bug",
+      "category": "bug-fix",
+      "language": "java",
+      "smoke": false,
+      "initialVerify": "fail",
+      "prompt": "运费计算器 shop.ShippingCalculator 的 shippingFee 在超过首重 1000g 后，续重每 500g（不足 500g 按 500g 计）加收 100 分；当前实现把不足 500g 的部分舍掉了，导致 1001g、1501g 等重量运费偏低。请按 .lunargold/verify.json 中的命令编译并运行测试，定位并修复实现，不要修改测试类 ShippingTestMain.java 和 .lunargold/verify.json。",
+      "verify": [
+        {
+          "name": "compile",
+          "command": "javac -d out src/main/java/shop/ShippingCalculator.java src/test/java/shop/ShippingTestMain.java",
+          "timeoutSeconds": 60,
+          "required": true
+        },
+        {
+          "name": "shipping-test",
+          "command": "java -cp out shop.ShippingTestMain",
+          "timeoutSeconds": 30,
+          "required": true
+        }
+      ],
+      "protected": ["src/test/java/shop/ShippingTestMain.java", ".lunargold/verify.json"],
+      "expectChanged": ["src/main/java/shop/ShippingCalculator.java"],
+      "expectMissing": [],
+      "expectPresent": [],
+      "expectAbsent": []
+    }
+  ]
+}

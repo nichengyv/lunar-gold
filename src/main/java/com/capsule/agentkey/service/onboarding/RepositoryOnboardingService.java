@@ -9,8 +9,11 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -54,36 +57,61 @@ public class RepositoryOnboardingService {
             );
         }
 
-        try (Stream<Path> files = Files.walk(root, 3)) {
-            files.filter(Files::isRegularFile).forEach(file -> {
-                String relative = root.relativize(file).toString().replace('\\', '/');
-                String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-                try {
-                    if (name.equals("pom.xml")) {
-                        inspectMaven(file, relative, techStacks, buildCommands, testCommands, runCommands, entryPoints, evidence);
-                    } else if (name.equals("build.gradle") || name.equals("build.gradle.kts")) {
-                        inspectGradle(relative, techStacks, buildCommands, testCommands, runCommands, evidence);
-                    } else if (name.equals("package.json")) {
-                        inspectPackageJson(file, relative, techStacks, buildCommands, testCommands, runCommands, entryPoints, evidence);
-                    } else if (name.equals("requirements.txt") || name.equals("pyproject.toml")) {
-                        techStacks.add("Python");
-                        evidence.add(codeEvidence(relative, "static"));
-                    } else if (name.equals("go.mod")) {
-                        techStacks.add("Go");
-                        evidence.add(codeEvidence(relative, "static"));
-                    } else if (name.equals("cargo.toml")) {
-                        techStacks.add("Rust");
-                        evidence.add(codeEvidence(relative, "static"));
-                    } else if (name.endsWith(".sln") || name.endsWith(".csproj")) {
-                        techStacks.add(".NET");
-                        evidence.add(codeEvidence(relative, "static"));
-                    } else if (name.equals(".env.example") || name.equals("application.yml") || name.equals("application.yaml")
-                            || name.equals("application.properties") || name.equals("docker-compose.yml") || name.equals("docker-compose.yaml")) {
-                        envHints.add(relative);
-                        evidence.add(codeEvidence(relative, "static"));
+        try {
+            Files.walkFileTree(root, Set.of(), 3, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (dir.equals(root)) {
+                        return FileVisitResult.CONTINUE;
                     }
-                } catch (IOException ex) {
-                    unknowns.add("解析清单失败: " + relative);
+                    // 与搜索/索引共用统一忽略规则，不把 node_modules/.venv 里的清单当项目清单
+                    if (com.capsule.agentkey.service.WorkspaceIgnoreRules
+                            .isHiddenOrIgnoredDirectoryName(dir.getFileName().toString())) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (!attrs.isRegularFile()) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    String relative = root.relativize(file).toString().replace('\\', '/');
+                    String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
+                    try {
+                        if (name.equals("pom.xml")) {
+                            inspectMaven(file, relative, techStacks, buildCommands, testCommands, runCommands, entryPoints, evidence);
+                        } else if (name.equals("build.gradle") || name.equals("build.gradle.kts")) {
+                            inspectGradle(relative, techStacks, buildCommands, testCommands, runCommands, evidence);
+                        } else if (name.equals("package.json")) {
+                            inspectPackageJson(file, relative, techStacks, buildCommands, testCommands, runCommands, entryPoints, evidence);
+                        } else if (name.equals("requirements.txt") || name.equals("pyproject.toml")) {
+                            techStacks.add("Python");
+                            evidence.add(codeEvidence(relative, "static"));
+                        } else if (name.equals("go.mod")) {
+                            techStacks.add("Go");
+                            evidence.add(codeEvidence(relative, "static"));
+                        } else if (name.equals("cargo.toml")) {
+                            techStacks.add("Rust");
+                            evidence.add(codeEvidence(relative, "static"));
+                        } else if (name.endsWith(".sln") || name.endsWith(".csproj")) {
+                            techStacks.add(".NET");
+                            evidence.add(codeEvidence(relative, "static"));
+                        } else if (name.equals(".env.example") || name.equals("application.yml") || name.equals("application.yaml")
+                                || name.equals("application.properties") || name.equals("docker-compose.yml") || name.equals("docker-compose.yaml")) {
+                            envHints.add(relative);
+                            evidence.add(codeEvidence(relative, "static"));
+                        }
+                    } catch (IOException ex) {
+                        unknowns.add("解析清单失败: " + relative);
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    return FileVisitResult.CONTINUE;
                 }
             });
         } catch (IOException ex) {
@@ -187,6 +215,8 @@ public class RepositoryOnboardingService {
         try (Stream<Path> files = Files.walk(javaRoot)) {
             files.filter(Files::isRegularFile)
                     .filter(file -> file.getFileName().toString().endsWith(".java"))
+                    .filter(file -> !com.capsule.agentkey.service.WorkspaceIgnoreRules
+                            .isUnderHiddenOrIgnoredDirectory(javaRoot, file))
                     .forEach(file -> {
                         try {
                             String content = Files.readString(file, StandardCharsets.UTF_8);

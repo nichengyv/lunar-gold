@@ -34,12 +34,19 @@
 
       <div class="ai-answer">
       <MarkdownContent v-if="msg.content" :content="msg.content" :streaming="msg.streaming" />
-      <div v-else-if="msg.streaming" class="md-content">
-        <div class="typing"><span></span><span></span><span></span></div>
+      <div v-else-if="showWorking" class="md-content">
+        <div class="typing">
+          <span></span><span></span><span></span>
+          <!-- 当前动作（等待审批/执行命令/读取搜索编辑等）+ 本轮已用时，避免像卡死 -->
+          <span v-if="currentAction" class="typing-action">{{ currentAction }}</span>
+          <span v-if="taskElapsedText" class="typing-elapsed">已用时 {{ taskElapsedText }}</span>
+        </div>
       </div>
-      <!-- 已有部分正文但仍在生成：末尾追加动态省略号，避免看起来像回答卡住 -->
-      <span v-if="msg.content && msg.streaming && !hasRunning" class="typing-inline" aria-label="正在生成">
+      <!-- 已有部分正文但仍在运行：末尾追加动态省略号与当前动作，避免看起来像回答卡住 -->
+      <span v-if="msg.content && showWorking" class="typing-inline" aria-label="正在生成">
         <i></i><i></i><i></i>
+        <span v-if="currentAction" class="typing-action">{{ currentAction }}</span>
+        <span v-if="taskElapsedText" class="typing-elapsed">已用时 {{ taskElapsedText }}</span>
       </span>
       <div v-if="completionHint" class="completion-hint">
         <Icon name="alert" :size="14" />
@@ -143,11 +150,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import type { UiMessage } from '../types/api';
 import { classifyFailure, useChatStore } from '../stores/chat';
 import { copyToClipboard } from '../utils/format';
+import { currentActionText, formatDuration } from '../utils/executionTimeline';
 import MarkdownContent from './MarkdownContent.vue';
 import Icon from './Icon.vue';
 import ExecutionTimeline from './ExecutionTimeline.vue';
@@ -199,7 +207,50 @@ function toggleAll(id: number) {
 function truncate(s: string, n: number): string {
   return s.length <= n ? s : s.slice(0, n) + '…';
 }
-const hasRunning = computed(() => props.msg.tools.some((t) => t.status === 'running'));
+// 当前动作：等待审批 > 运行中工具 > 子任务 > 分析/生成；审批只取当前会话未处理的项
+const pendingApprovalsForSession = computed(() =>
+  chat.pendingApprovals.filter(
+    (a) => !a.resolved && (a.sessionId == null || a.sessionId === chat.currentSessionId)
+  )
+);
+const currentAction = computed(() => currentActionText(props.msg, pendingApprovalsForSession.value));
+const showWorking = computed(() => !!props.msg.streaming || !!currentAction.value);
+
+// ——— 本轮任务已用时：显示在三点打字动画后，每秒刷新 ———
+// 开始时间优先用本轮 run 的开始时间；拿不到时退回最早的工具开始时间
+const elapsedNow = ref(Date.now());
+let elapsedTimer: ReturnType<typeof setInterval> | undefined;
+const taskStartedAt = computed(() => {
+  if (chat.runStartedAt > 0) return chat.runStartedAt;
+  const starts = props.msg.tools
+    .map((t) => t.startedAt)
+    .filter((v): v is number => typeof v === 'number' && v > 0);
+  return starts.length ? Math.min(...starts) : 0;
+});
+const taskElapsedText = computed(() => {
+  if (!props.msg.streaming || !taskStartedAt.value) return '';
+  return formatDuration(elapsedNow.value - taskStartedAt.value);
+});
+watch(
+  () => props.msg.streaming,
+  (streaming) => {
+    if (streaming) {
+      elapsedNow.value = Date.now();
+      if (!elapsedTimer) {
+        elapsedTimer = setInterval(() => {
+          elapsedNow.value = Date.now();
+        }, 1000);
+      }
+    } else if (elapsedTimer) {
+      clearInterval(elapsedTimer);
+      elapsedTimer = undefined;
+    }
+  },
+  { immediate: true }
+);
+onUnmounted(() => {
+  if (elapsedTimer) clearInterval(elapsedTimer);
+});
 
 // P5-10-3：失败分级与对应动作；失败态挂在上一轮提问上，因此以 failedReply 为准
 const failureInfo = computed(() => classifyFailure(props.failedReply?.errorText, props.failedReply?.completion));
@@ -388,11 +439,38 @@ async function onCopy() {
 
 /* 正文末尾的动态省略号：现有内容还在继续输出时给一个明确信号 */
 .typing-inline {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 8px;
-  margin-top: 2px;
+  height: auto;
+  margin-top: 4px;
+}
+
+/* 三点打字动画后面的本轮已用时与当前动作 */
+.typing-elapsed {
+  margin-left: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.typing-action {
+  margin-left: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* 全局 .typing span 会把所有 span 画成动画圆点，这里把文字 span 还原为文本样式 */
+.typing span.typing-action,
+.typing span.typing-elapsed {
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: transparent;
+  animation: none;
 }
 
 .typing-inline i {

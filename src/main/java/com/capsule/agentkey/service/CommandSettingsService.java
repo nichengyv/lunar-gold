@@ -10,7 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 /**
- * 命令执行设置：允许 / 拒绝列表的读写与生效规则（docs/COMMAND_SHELL_MODE_PLAN.md P1-4）。
+ * 命令执行设置：允许 / 拒绝列表的读写与生效规则（P1-4）。
  *
  * <p>只有列表是用户可配置的；执行模式由服务端配置决定，不暴露给设置页。</p>
  */

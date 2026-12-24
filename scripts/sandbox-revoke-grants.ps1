@@ -3,8 +3,8 @@
     回收 P2-6 给工具链目录打的 AppContainer 包 SID 授权。
 
 .DESCRIPTION
-    含包 SID ACE 的目录对普通 Low IL 进程表现为「拒绝访问」（见 docs/SANDBOX_PLAN.md §4.2
-    的 P2-7 实验结论），会导致改用受限令牌 + Low IL 后 Maven 仓库、JDK 读不到。
+    含包 SID ACE 的目录对普通 Low IL 进程表现为「拒绝访问」（P2-7 实验结论），
+    会导致改用受限令牌 + Low IL 后 Maven 仓库、JDK 读不到。
     脚本按 profile 名推导包 SID，只删这一个 SID 的 ACE，不碰其它授权。
 
     默认只打印计划，加 -Apply 才真正执行。

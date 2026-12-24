@@ -191,7 +191,7 @@
 - 过程轨仍有 2 例非满分（不影响结果判定）：L1 `r07` 计划完成率 0.6（`incompleteTurns=1`）、L2 `r03` 0.67（`incompleteTurns=1`），只记 `processFailures`。
 - 修复生效证据：30 例日志中 `scenario=qa` **0 次**（11-29 失败例的根因已消除）；`plan-unfinished-nudge` 触发 **0 次**——说明起效的是场景判定修复 + 去掉工具节流，拦截门只是兜底，本轮未参与通过。
 - 与 11-29 批次**不可比**（数据集 prompt、`success` 语义、场景判定、拦截门均有变更），旧批次数据见 §4.0.1 存档，只作历史对照。
-- **评测投入节奏（2026-11-30 起，D24）**：全量 30 例只在发版前、或改动触及计划契约 / 上下文管线 / 工具链 / 场景判定时运行；日常为每层 2 例 smoke（L1 `#r01`、L2 `#r01`、L3 两个数据集各 `#r01`，约 40 分钟 / 190 万 token），只判「无退化」。口径与恢复全量的条件见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md) §6。
+- **评测投入节奏（2026-11-30 起，D24）**：全量 30 例只在发版前、或改动触及计划契约 / 上下文管线 / 工具链 / 场景判定时运行；日常为每层 2 例 smoke（L1 `#r01`、L2 `#r01`、L3 两个数据集各 `#r01`，约 40 分钟 / 190 万 token），只判「无退化」。口径与恢复全量的条件见原定位文档 §6（该文档已删除，以测试代码为准）。
 
 ### 4.0.1 上一版基线存档：2026-11-29 批次（历史，不与本批混比）
 
@@ -280,6 +280,31 @@
    三个数据集（共 30 case）复验：全部 `noProgress=0` / `maxRounds=0`，无空转或成本膨胀迹象；
    另有离线反向用例锁定「持续失败由 `MAX_TOOL_ROUNDS` 收住」（见 §6 第 7 条）。L3 仍未在当前代码复验。
 
+### 4.3 coding benchmark 基线（M0，2026-12-20）
+
+**位置**：`eval/coding-bench/`（`manifest.json`、`fixtures/<id>/`、`gold/<id>/`、`run_bench.py`、`baseline.json`）；
+报告写入 `eval/coding-bench/reports/`（已 gitignore）。包装脚本：`scripts/run-coding-bench.ps1`。
+
+**清单**：7 个隔离端到端任务，覆盖 3 种语言、5 类任务；smoke 为其中 3 个。
+
+| 任务 | 类别 | 语言 | smoke | 初始验证 |
+|---|---|---|---|---|
+| `py-pricing-discount` | bug-fix | python | ✅ | fail |
+| `py-refactor-rename` | refactor | python |  | pass（重构后仍需 pass） |
+| `py-parser-repair` | test-failure-repair | python |  | fail |
+| `js-inventory-bug` | bug-fix | javascript | ✅ | fail |
+| `js-feature-discount` | feature | javascript |  | fail |
+| `js-config-pkg` | config-dependency | javascript | ✅ | fail |
+| `java-shipping-bug` | bug-fix | java |  | fail |
+
+**判定与报告**：
+- 每个任务声明允许变更、期望删除/文本、受保护文件（测试与 `.lunargold/verify.json`）和独立验证命令（与夹具 `verify.json` 保持一致）。
+- `passed = 独立验证通过 && 受保护文件未改 && 期望工件满足 && 无多余变更`；`statusConsistent = (产品终态 == COMPLETED) == verifyPassed`。
+- 报告记录：通过率、验证通过率、状态一致率、轮次、工具调用/失败数、prompt/completion/total tokens、模型耗时与墙钟、计划完成率、压缩次数（含 L3 标记次数）、审批数、修改/多余文件数。
+- 对比基线：基线通过任务本次失败或新增任务失败 → 硬回归（非 0 退出）；可比任务 token 增长 >25% 或模型耗时增长 >50% → 告警不阻断。
+- 基线（2026-12-20，deepseek-v4.1-flash-1214，AUTO）：**7/7 通过**，254,042 tokens，单任务中位 38,957 tokens，总墙钟 102 秒。基线仅 1 次全量样本，不用于统计置信度结论。
+- 成本控制：日常/发版前跑 smoke（3 题，约 10 万 tokens），改上下文管线、工具链、验证或提示词后再跑全量。
+
 ## 5. 如何运行
 
 ```powershell
@@ -303,6 +328,15 @@ $env:P7_02_MAX_CASES="1"
 $env:P7_02_REPEATS="1"
 $env:P7_02_MAX_SECONDS_PER_TURN="600"
 mvn '-Dtest=LongSessionLiveRunner' test
+
+# coding benchmark 离线门禁（0 模型成本：夹具初始状态 + gold overlay + 受保护文件）
+powershell -ExecutionPolicy Bypass -File scripts\run-coding-bench.ps1
+
+# coding benchmark 真实模型 smoke（需本地后端运行，约 10 万 tokens）
+powershell -ExecutionPolicy Bypass -File scripts\run-coding-bench.ps1 -Mode live -Smoke
+
+# coding benchmark 全量（约 25 万 tokens）；全部通过后写入 baseline.json
+powershell -ExecutionPolicy Bypass -File scripts\run-coding-bench.ps1 -Mode live -UpdateBaseline
 ```
 
 **环境变量**：
@@ -366,7 +400,7 @@ mvn '-Dtest=LongSessionLiveRunner' test
 16. **换非 DeepSeek 供应商时的两个坑（11-29 在 MaaS 端点实测）**：
     - **base URL 不能带 `/v1`**：`SpringAiChatModelConfig` 用 `agent.spring-ai.completions-path`（默认 `/v1/chat/completions`）剥掉 `/chat/completions` 后把 `/v1` 拼到 base 后面；按生态惯例把 base 写成 `https://maas.qianwenaiapi.com/compatible-mode/v1` 时实际请求变成 `/compatible-mode/v1/v1/chat/completions`，供应商返回 `404: Unknown`（评测侧表现为 `ModelOrProvider`、`modelCalls=1`、0 token）。正确写法是 `https://maas.qianwenaiapi.com/compatible-mode`（不带 `/v1`）。要真正支持多供应商，应在配置层做归一化。
     - **模型名必须与端点 `/models` 一致**：`LUNARGOLD_LIVE_MODEL` 默认 `deepseek-flash`，该 MaaS 端点（191 个模型）里没有这个名字，对应的是 `deepseek-v4.1-flash`；名字不对时错误体为空，只看到 `404: Unknown`，需要客户端兜底提示。
-    - 兼容性已验证：`deepseek-v4.1-flash` 支持流式、`tool_calls`、`usage.prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`，字段足够评测统计。产品侧改进项见 [POSITIONING_PLAN.md](POSITIONING_PLAN.md) §10「多供应商兼容」。
+    - 兼容性已验证：`deepseek-v4.1-flash` 支持流式、`tool_calls`、`usage.prompt_tokens_details.cached_tokens`、`completion_tokens_details.reasoning_tokens`，字段足够评测统计。产品侧改进项见原定位文档 §10「多供应商兼容」（该文档已删除）。
 17. **计划步骤 `completed` 与 `aborted` 的区别，以及「契约死局」（11-29 实测）**：
     - **`completed`**：必须过证据核对——有验收契约的步骤要满足声明的工件内容/验证，任一条不满足则整次 `update_plan` 被拒并保留上一份有效快照；首次提交不能直接 `completed`，须先 `in_progress`；有契约的 `completed` 不能重开（防绕过审计）。
     - **`aborted`**：表示「放弃、不再推进」，不校验任何证据，可从任意状态进入；但它是**欠账**——`planCompletionRate = completed / 总步数`（aborted 在分母不在分子），收口时存在 aborted 就不能宣称完成；停止/轮次耗尽时系统也会把 pending/in_progress 强制降级为 aborted。

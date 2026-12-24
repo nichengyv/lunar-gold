@@ -31,6 +31,8 @@ export interface ModelInfo {
   supportsReasoningEffort?: boolean;
   /** 可选推理强度档位；不支持时只有 AUTO */
   reasoningEfforts?: ReasoningEffort[];
+  /** 模型自身的上下文窗口 tokens（provider 元数据优先，本地目录兜底） */
+  contextWindowTokens?: number;
 }
 
 /** 可切换的模型列表：后端优先用已存 Key 实时拉取 provider 实际可用模型，失败回退静态目录 */

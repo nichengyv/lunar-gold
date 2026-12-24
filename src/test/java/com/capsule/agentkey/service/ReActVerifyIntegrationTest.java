@@ -84,11 +84,11 @@ class ReActVerifyIntegrationTest {
     }
 
     @Test
-    void verifyFailureKeepsLoopingInsteadOfStoppingEarly() throws Exception {
+    void 验证失败达到重试上限后停止并给出原因() throws Exception {
         writeVerifyConfig();
         java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
         CommandService commandService = mock(CommandService.class);
-        // 每次报错内容都不同 => 有进展，不应触发无进展停机
+        // 每次报错内容都不同 => 有进展，不应触发无进展停机；但验证尝试达到上限必须停止
         when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
                 .thenAnswer(inv -> failure("build still broken #" + seq.incrementAndGet()));
 
@@ -96,30 +96,31 @@ class ReActVerifyIntegrationTest {
                 writeTurn("public class Ok {} // 1"),
                 writeTurn("public class Ok {} // 2"),
                 writeTurn("public class Ok {} // 3"),
+                writeTurn("public class Ok {} // 4"),
                 ScriptedTurn.ofText("done")));
 
         assertEquals(ReActAgentService.CompletionStatus.INCOMPLETE, run.completion().status());
-        // 超过软上限后不再以 VERIFY_RETRY_EXHAUSTED 中止，改由轮次/无进展兜底
-        assertNotEquals("VERIFY_RETRY_EXHAUSTED", run.completion().reason());
-        verify(commandService, atLeast(3)).run(anyString(), anyString(), anyString(), any(), any());
+        assertEquals("VERIFY_RETRY_EXHAUSTED", run.completion().reason());
+        assertTrue(run.completion().message().contains("验证失败达到重试上限"),
+                "停止时必须说明重试上限原因：" + run.completion().message());
+        assertEquals(3, run.verifyEvents().size(), "默认 2 次重试 => 最多验证 3 次");
+        verify(commandService, times(3)).run(anyString(), anyString(), anyString(), any(), any());
     }
 
     /**
-     * ed017aa 删除 VERIFY_RETRY_EXHAUSTED 终止路径后的反向安全网：
      * 验证持续以不同错误失败（fingerprint 每次变 → REPEATED_VERIFY_FAILURE 不触发），
-     * 且模型每轮都改文件不放弃（roundProgress=true → 停滞计数清零 → STAGNANT_ROUNDS 不触发），
-     * 此时 LoopGuard 各计数都不停止运行，唯一兜底必须是 maxToolRounds 轮次预算——
-     * 不能无限循环烧钱，也不能退回已删除的 VERIFY_RETRY_EXHAUSTED。
+     * 且模型每轮都改文件不放弃（roundProgress=true → 停滞计数清零 → STAGNANT_ROUNDS 不触发）：
+     * 验证重试上限必须兜住，不能跑满 maxToolRounds 无限重试烧钱。
      */
     @Test
-    void 持续不同验证失败且模型不放弃时由轮次预算收住() throws Exception {
+    void 持续不同验证失败且模型不放弃时由验证重试上限收住() throws Exception {
         writeVerifyConfig();
         java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
         CommandService commandService = mock(CommandService.class);
         when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
                 .thenAnswer(inv -> failure("build still broken #" + seq.incrementAndGet()));
 
-        // FAST 档 maxToolRounds=10：前 10 轮每轮改文件触发验证（每次不同错误），第 11 次为收尾文本
+        // FAST 档 maxToolRounds=10：每轮改文件触发验证，但验证重试上限应更早收住
         List<ScriptedTurn> turns = new ArrayList<>();
         for (int i = 1; i <= 10; i++) {
             turns.add(writeTurn("public class Ok {} // attempt " + i));
@@ -129,16 +130,13 @@ class ReActVerifyIntegrationTest {
 
         RunResult run = run(commandService, 3, turns);
 
-        // 运行必须终止，且由轮次预算收住：既不是已删除的 VERIFY_RETRY_EXHAUSTED，也不是 LoopGuard 无进展
         assertEquals(ReActAgentService.CompletionStatus.INCOMPLETE, run.completion().status());
-        assertEquals("MAX_TOOL_ROUNDS", run.completion().reason());
-        assertNotEquals("VERIFY_RETRY_EXHAUSTED", run.completion().reason());
+        assertEquals("VERIFY_RETRY_EXHAUSTED", run.completion().reason());
         // 模型每轮都改了文件（有进展），所以不是无进展检测停的
         assertEquals(null, run.noProgress());
-        // 验证跑满了多轮且每次都失败，证明没有提前退出、也没有无限循环
         long failedRounds = run.verifyEvents().stream().filter(VerifyResult::failed).count();
-        assertTrue(failedRounds >= 10, "应至少跑满 10 轮验证，实际 " + failedRounds);
-        verify(commandService, atLeast(10)).run(anyString(), anyString(), anyString(), any(), any());
+        assertEquals(3, failedRounds, "验证失败达到重试上限 3 次后必须停止，实际 " + failedRounds);
+        verify(commandService, times(3)).run(anyString(), anyString(), anyString(), any(), any());
     }
 
     /**

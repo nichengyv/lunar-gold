@@ -40,11 +40,19 @@ public class DeleteFileTool implements BaseTool {
     private final WorkspaceFileService workspaceFileService;
     private final PendingFileChangeRepository pfcRepo;
 
+    /** Spring 注入 blob 存储；纯单测手工 new 时为 null（保留旧全文路径） */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.capsule.agentkey.service.FileBlobStore blobStore;
+
     public DeleteFileTool(ProjectService projectService, WorkspaceFileService workspaceFileService,
                           PendingFileChangeRepository pfcRepo) {
         this.projectService = projectService;
         this.workspaceFileService = workspaceFileService;
         this.pfcRepo = pfcRepo;
+    }
+
+    public void setBlobStore(com.capsule.agentkey.service.FileBlobStore blobStore) {
+        this.blobStore = blobStore;
     }
 
     @Override
@@ -172,6 +180,70 @@ public class DeleteFileTool implements BaseTool {
             // 不跟随软链接，避免把工作区外的内容读进审查流
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
             String rel = root.relativize(file).toString().replace('\\', '/');
+            if (blobStore != null) {
+                long size = Files.size(file);
+                if (size > com.capsule.agentkey.service.FileBlobStore.MAX_BLOB_BYTES) {
+                    // 超大文件熔断：不存 blob，但仍落一条“不支持撤销”的审查记录供 UI 提示
+                    try {
+                        WorkspaceContext ctx = WorkspaceContext.get();
+                        if (ctx != null) {
+                            PendingFileChange pfc = new PendingFileChange();
+                            pfc.setProjectId(ctx.projectId());
+                            pfc.setSessionId(ctx.sessionId());
+                            pfc.setTurnId(ctx.turnId());
+                            pfc.setUserId(ctx.userId());
+                            pfc.setFilePath(rel);
+                            pfc.setAction("delete");
+                            pfc.setSource("delete_file");
+                            pfc.setDiffText("（文件超过 256MB，不支持撤销）");
+                            pfc.setAdditions(0);
+                            pfc.setDeletions(0);
+                            pfc.setRevertUnsupportedReason("文件超过 256MB，不支持撤销");
+                            pfcRepo.save(pfc);
+                        }
+                    } catch (Exception ex) {
+                        log.warn("超大文件删除审查记录落库失败: {}", ex.getMessage());
+                    }
+                    continue;
+                }
+                String oldBlobHash;
+                try {
+                    oldBlobHash = blobStore.store(root, file);
+                } catch (Exception e) {
+                    log.warn("删除前保存旧内容快照失败 {}: {}", rel, e.getMessage());
+                    continue;
+                }
+                String old = readSnapshot(file);
+                String diffText = old != null
+                        ? SimpleDiff.compute(old, "", 40).text()
+                        : "（文件过大或不可读，未生成逐行对比）";
+                int deletions = old != null ? SimpleDiff.compute(old, "", 40).deletions() : 0;
+                WorkspaceContext.recordFileChange(new FileChange(
+                        rel, "delete", "delete_file", 0, deletions, diffText));
+                try {
+                    WorkspaceContext ctx = WorkspaceContext.get();
+                    if (ctx != null) {
+                        PendingFileChange pfc = new PendingFileChange();
+                        pfc.setProjectId(ctx.projectId());
+                        pfc.setSessionId(ctx.sessionId());
+                        pfc.setTurnId(ctx.turnId());
+                        pfc.setUserId(ctx.userId());
+                        pfc.setFilePath(rel);
+                        pfc.setAction("delete");
+                        pfc.setSource("delete_file");
+                        pfc.setOldBlobHash(oldBlobHash);
+                        pfc.setOldHash(oldBlobHash);
+                        pfc.setDiffText(diffText);
+                        pfc.setAdditions(0);
+                        pfc.setDeletions(deletions);
+                        pfcRepo.save(pfc);
+                    }
+                } catch (Exception ex) {
+                    log.warn("PendingFileChange 落库失败: {}", ex.getMessage());
+                }
+                recorded++;
+                continue;
+            }
             String old = readSnapshot(file);
             if (old == null) continue;
 

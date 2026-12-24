@@ -39,8 +39,12 @@ public class SearchFilesTool implements BaseTool {
     public String getDescription() {
         return "在工作区所有文本文件中搜索包含指定内容的行（类似 grep）。" +
                 "返回匹配的文件路径、行号和内容。" +
-                "适合定位某个函数/类/配置项在哪个文件里。" +
-                "可通过 glob 限定文件类型，如 '*.java'；设置 regex=true 时按正则表达式匹配。";
+                "适合查文本、配置值、日志文案或正则模式；" +
+                "查某个类/方法/字段在哪声明、在哪被引用时改用 find_references（能排除注释与字符串，并区分声明）。" +
+                "可通过 glob 限定文件类型，如 '*.java'；设置 regex=true 时按正则表达式匹配。" +
+                "注意：pattern 上限 500 字符，不要在一条 pattern 里拼接大量符号/方法名；" +
+                "多个关键词请拆成多次搜索，已知文件时直接用 read_file；" +
+                "regex=false 时 | 按普通字符匹配，需要 OR 请设置 regex=true。";
     }
 
     @Override
@@ -51,7 +55,8 @@ public class SearchFilesTool implements BaseTool {
 
         Map<String, Object> pattern = new HashMap<>();
         pattern.put("type", "string");
-        pattern.put("description", "要搜索的内容；默认按子串匹配，regex=true 时按正则解析");
+        pattern.put("description", "要搜索的内容（上限 500 字符）；默认按子串匹配，regex=true 时按正则解析；"
+                + "多个关键词拆成多次调用，不要拼接超长 OR");
         props.put("pattern", pattern);
 
         Map<String, Object> glob = new HashMap<>();
@@ -82,11 +87,12 @@ public class SearchFilesTool implements BaseTool {
             WorkspaceFileService.SearchOutcome outcome =
                     workspaceFileService.searchFiles(p.getWorkspacePath(), pattern, glob, regex);
             List<WorkspaceFileService.SearchHit> hits = outcome.hits();
+            String stopReason = outcome.stopReason() == null ? "达到扫描上限" : outcome.stopReason();
             if (hits.isEmpty()) {
                 if (outcome.truncated()) {
                     return ToolResult.ok("没有找到包含 '" + pattern + "' 的内容"
-                            + "（truncated=true，已扫描 " + outcome.scannedFiles() + " 个文件后达到扫描上限，结果不完整；"
-                            + "请缩小 glob 范围，或调高 workspace.max-scan-files）");
+                            + "（truncated=true，已扫描 " + outcome.scannedFiles() + " 个文件后" + stopReason + "，结果不完整；"
+                            + "请缩小 glob 范围，或调高扫描预算）");
                 }
                 return ToolResult.ok("没有找到包含 '" + pattern + "' 的内容"
                         + "（已扫描 " + outcome.scannedFiles() + " 个文件，目录深度上限 "
@@ -101,7 +107,7 @@ public class SearchFilesTool implements BaseTool {
             }
             if (outcome.truncated()) {
                 sb.append("（truncated=true，已扫描 ").append(outcome.scannedFiles())
-                        .append(" 个文件后达到扫描上限，结果可能不完整）\n");
+                        .append(" 个文件后").append(stopReason).append("，结果可能不完整）\n");
             }
             return ToolResult.ok(sb.toString());
         } catch (Exception e) {

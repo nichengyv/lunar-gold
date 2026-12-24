@@ -1,5 +1,6 @@
 package com.capsule.agentkey.controller.support;
 
+import com.capsule.agentkey.dto.ApprovalPreview;
 import com.capsule.agentkey.entity.AgentRunEvent;
 import com.capsule.agentkey.entity.ChatMessage;
 import com.capsule.agentkey.service.AgentPolicy;
@@ -316,6 +317,40 @@ class ChatStreamBridgeTest {
     }
 
     @Test
+    void 工具参数结果与审批预览在SSE与事件摘要中脱敏() throws Exception {
+        ChatSseChannel channel = mock(ChatSseChannel.class);
+        when(channel.detached()).thenReturn(new java.util.concurrent.atomic.AtomicBoolean(false));
+        ChatStreamBridge bridge = newBridge(channel);
+
+        bridge.onToolCall("run_command",
+                "{\"command\":\"curl -H 'Authorization: Bearer abcdef123456' https://example.com\"}");
+        verify(channel).send(eq("tool_call"),
+                argThat(json -> !json.contains("abcdef123456") && json.contains("Bearer ***")));
+        verify(agentRunService).appendEvent(eq(99L), eq(AgentRunEvent.EventType.TOOL_CALL),
+                argThat(map -> String.valueOf(map.get("args")).contains("Bearer ***")
+                        && !String.valueOf(map.get("args")).contains("abcdef123456")));
+
+        bridge.onToolResult("run_command", ToolResult.ok("DB_PASSWORD=mySecret123\n/home/alice/app"));
+        verify(channel).send(eq("tool_result"),
+                argThat(json -> !json.contains("mySecret123") && !json.contains("alice")
+                        && json.contains("DB_PASSWORD=***")));
+        verify(agentRunService).appendEvent(eq(99L), eq(AgentRunEvent.EventType.TOOL_RESULT),
+                argThat(map -> String.valueOf(map.get("content")).contains("DB_PASSWORD=***")
+                        && !String.valueOf(map.get("content")).contains("mySecret123")));
+
+        bridge.onApprovalRequired("ap-1", "run_command",
+                new ApprovalPreview("command", null,
+                        "curl -H 'Authorization: Bearer abcdef123456' https://example.com",
+                        null, 0, 0, false, "password=mySecret123"),
+                "EXECUTE", 0L);
+        verify(channel).send(eq("approval_required"),
+                argThat(json -> !json.contains("abcdef123456")
+                        && !json.contains("mySecret123")
+                        && json.contains("Bearer ***")));
+        verify(agentRunService).pauseForApproval(99L, "ap-1", "run_command");
+    }
+
+    @Test
     void 真实推理内容按增量下发() throws Exception {
         ChatSseChannel channel = mock(ChatSseChannel.class);
         when(channel.detached()).thenReturn(new java.util.concurrent.atomic.AtomicBoolean(false));
@@ -337,7 +372,7 @@ class ChatStreamBridgeTest {
             bridge.beginTurn();
             bridge.onReasoning("先看目录");
             bridge.onReasoning("，再读文件");
-            bridge.onUsage(120L, 80L);
+            bridge.onUsageDetail(120L, 80L, 90L, null);
             bridge.onChunk("完成");
             bridge.onCompletion(new ReActAgentService.Completion(
                     ReActAgentService.CompletionStatus.COMPLETED, "NO_VERIFICATION_REQUIRED", "完成", false));
@@ -352,6 +387,9 @@ class ChatStreamBridgeTest {
             assertEquals(120L, saved.get("usage").get("promptTokens").asLong());
             assertEquals(80L, saved.get("usage").get("completionTokens").asLong());
             assertEquals(200L, saved.get("usage").get("totalTokens").asLong());
+            // A1-09：缓存命中随轨迹落库，运行详情刷新后仍能看到
+            assertEquals(90L, saved.get("usage").get("cacheReadTokens").asLong());
+            verify(agentRunService).recordUsage(99L, 120L, 80L, 90L);
         } finally {
             channel.emitter().complete();
         }

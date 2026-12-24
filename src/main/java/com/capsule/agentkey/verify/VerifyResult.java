@@ -25,7 +25,24 @@ public record VerifyResult(Status status, String configPath, boolean configured,
 
     public record CommandOutcome(String name, String command, String cwd, boolean required,
                                  int exitCode, boolean timedOut, long durationMs,
-                                 boolean skipped, String outputTail) {
+                                 boolean skipped, String outputTail,
+                                 boolean truncated, String issue) {
+
+        /** 兼容既有构造：M2 新增 truncated / issue 字段默认 false / 空串 */
+        public CommandOutcome(String name, String command, String cwd, boolean required,
+                              int exitCode, boolean timedOut, long durationMs,
+                              boolean skipped, String outputTail) {
+            this(name, command, cwd, required, exitCode, timedOut, durationMs, skipped,
+                    outputTail, false, "");
+        }
+
+        /**
+         * 命令是否失败。M2 起除了 non-zero / 超时，输出 0 测试保护等 issue 也视为失败，
+         * 即使进程退出码为 0，避免把「没跑任何测试」误报为验证通过。
+         */
+        public boolean failed() {
+            return !skipped && (timedOut || exitCode != 0 || (issue != null && !issue.isBlank()));
+        }
     }
 
     public VerifyResult {
@@ -53,25 +70,51 @@ public record VerifyResult(Status status, String configPath, boolean configured,
             case FAILED -> {
                 sb.append("验证失败（第 ").append(attempt).append('/').append(maxAttempts)
                         .append(" 次）。\n");
+                boolean anyZeroTests = false;
+                boolean anyTimedOut = false;
+                boolean anyTruncated = false;
                 for (CommandOutcome command : commands) {
-                    if (command.skipped() || (command.exitCode() == 0 && !command.timedOut())) {
+                    if (!command.failed()) {
                         continue;
                     }
                     sb.append("- ").append(command.name().isBlank() ? command.command() : command.name())
                             .append(command.required() ? "（必跑）" : "（可选）")
                             .append(" exit=").append(command.exitCode())
                             .append(command.timedOut() ? " 超时" : "")
+                            .append(command.truncated() ? " 输出已截断" : "")
                             .append(" 耗时=").append(command.durationMs()).append("ms\n");
+                    if (command.issue() != null && !command.issue().isBlank()) {
+                        anyZeroTests = anyZeroTests || command.issue().contains("0 tests")
+                                || command.issue().contains("0 个测试");
+                        sb.append("问题：").append(command.issue()).append('\n');
+                    }
+                    anyTimedOut = anyTimedOut || command.timedOut();
+                    anyTruncated = anyTruncated || command.truncated();
                     if (command.outputTail() != null && !command.outputTail().isBlank()) {
                         sb.append(command.outputTail()).append('\n');
                     }
+                }
+                if (anyZeroTests) {
+                    sb.append("提示：测试命令没有执行任何用例（0 tests）时不算验证通过，请补充或修正测试，"
+                            + "或在 ").append(configPath).append(" 中显式配置有效的验证命令。\n");
+                }
+                if (anyTimedOut) {
+                    sb.append("提示：验证命令超时；请检查是否等待交互输入或启动常驻进程，"
+                            + "缩小验证范围，或在 ").append(configPath).append(" 中调大 timeoutSeconds。\n");
+                }
+                if (anyTruncated) {
+                    sb.append("提示：验证输出过长已被截断（仅保留尾部）；请优先查看尾部报错，"
+                            + "或缩小单次验证范围（例如只跑相关测试）。\n");
                 }
                 sb.append("请修复上述失败后再次修改文件；验证通过前不要声称任务已完成。");
             }
             case NOT_CONFIGURED -> sb.append("项目未配置验证命令（").append(configPath)
                     .append("）。不要声称验证已通过；如条件允许，请向用户说明需要配置验证或人工审查变更。");
             case UNAVAILABLE -> sb.append("验证无法执行：").append(message)
-                    .append("。不要声称验证已通过；请修复环境或改用可用的验证方式。");
+                    .append("。不要声称验证已通过；请修复环境或改用可用的验证方式。\n")
+                    .append("处理建议：1) 按上述提示安装缺失工具、修正执行目录或运行环境；"
+                            + "2) 可在 ").append(configPath).append(" 显式覆盖验证命令（优先级最高）；"
+                            + "3) 若命令超时，检查是否等待交互输入或调大 timeoutSeconds。");
         }
         return sb.toString();
     }

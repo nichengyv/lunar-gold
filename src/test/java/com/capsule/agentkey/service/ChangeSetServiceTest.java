@@ -275,7 +275,201 @@ class ChangeSetServiceTest {
         assertThat(workspace.resolve("old.txt")).hasContent("moved");
     }
 
+    @Test
+    void multiFileChangeSetRevertsAtomically() throws Exception {
+        Files.writeString(workspace.resolve("a.txt"), "A2", StandardCharsets.UTF_8);
+        Files.writeString(workspace.resolve("b.txt"), "B2", StandardCharsets.UTF_8);
+        stubProject();
+
+        PendingFileChange changeA = change(2L, "turn-1", "a.txt", "A1", "A2", 1, 1, "PENDING");
+        PendingFileChange changeB = change(1L, "turn-1", "b.txt", "B1", "B2", 1, 1, "PENDING");
+        when(changeRepo.findBySessionIdOrderByCreateTimeDescIdDesc(SESSION_ID))
+                .thenReturn(List.of(changeA, changeB));
+
+        ChangeSetService.RevertResult result = service.revertSession(SESSION_ID);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.count()).isEqualTo(2);
+        assertThat(workspace.resolve("a.txt")).hasContent("A1");
+        assertThat(workspace.resolve("b.txt")).hasContent("B1");
+        assertThat(changeA.getStatus()).isEqualTo("REVERTED");
+        assertThat(changeB.getStatus()).isEqualTo("REVERTED");
+        try (var files = Files.list(workspace)) {
+            assertThat(files.noneMatch(p -> p.getFileName().toString().startsWith(".agentkey-"))).isTrue();
+        }
+    }
+
+    @Test
+    void multiFileConflictAbortsWholeChangeSetWithoutPartialRevert() throws Exception {
+        Files.writeString(workspace.resolve("a.txt"), "A2", StandardCharsets.UTF_8);
+        Files.writeString(workspace.resolve("b.txt"), "B2-external", StandardCharsets.UTF_8);
+        stubProject();
+
+        PendingFileChange changeA = change(2L, "turn-1", "a.txt", "A1", "A2", 1, 1, "PENDING");
+        PendingFileChange changeB = change(1L, "turn-1", "b.txt", "B1", "B2", 1, 1, "PENDING");
+        when(changeRepo.findBySessionIdOrderByCreateTimeDescIdDesc(SESSION_ID))
+                .thenReturn(List.of(changeA, changeB));
+
+        ChangeSetService.RevertResult result = service.revertSession(SESSION_ID);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.count()).isZero();
+        assertThat(result.conflicts()).hasSize(1);
+        assertThat(result.conflicts().get(0).reason()).contains("外部改动");
+        // 整个变更集原子中止：a.txt 不能被部分撤回
+        assertThat(workspace.resolve("a.txt")).hasContent("A2");
+        assertThat(workspace.resolve("b.txt")).hasContent("B2-external");
+        assertThat(changeA.getStatus()).isEqualTo("PENDING");
+        assertThat(changeB.getStatus()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void revertWriteFailureMidwayRollsBackCommittedFiles() throws Exception {
+        Files.writeString(workspace.resolve("a.txt"), "A2", StandardCharsets.UTF_8);
+        Files.writeString(workspace.resolve("b.txt"), "B2", StandardCharsets.UTF_8);
+        stubProject();
+
+        PendingFileChange changeB = change(2L, "turn-1", "b.txt", "B1", "B2", 1, 1, "PENDING");
+        PendingFileChange changeA = change(1L, "turn-1", "a.txt", "A1", "A2", 1, 1, "PENDING");
+        when(changeRepo.findBySessionIdOrderByCreateTimeDescIdDesc(SESSION_ID))
+                .thenReturn(List.of(changeB, changeA));
+
+        ChangeSetService failing = new ChangeSetService(changeRepo, runRepo, eventRepo, messageRepo,
+                projectRepo, new WorkspaceFileService(), mapper) {
+            private int commits = 0;
+
+            @Override
+            void commitRevert(Path temp, Path target) throws java.io.IOException {
+                if (++commits == 2) {
+                    throw new java.io.IOException("模拟磁盘写入失败");
+                }
+                super.commitRevert(temp, target);
+            }
+        };
+
+        ChangeSetService.RevertResult result = failing.revertSession(SESSION_ID);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.count()).isZero();
+        assertThat(result.conflicts()).anySatisfy(c -> assertThat(c.reason()).contains("已回滚"));
+        // b.txt 先提交后遭遇 a.txt 写入失败：已提交内容必须恢复
+        assertThat(workspace.resolve("a.txt")).hasContent("A2");
+        assertThat(workspace.resolve("b.txt")).hasContent("B2");
+        assertThat(changeA.getStatus()).isEqualTo("PENDING");
+        assertThat(changeB.getStatus()).isEqualTo("PENDING");
+        try (var files = Files.list(workspace)) {
+            assertThat(files.noneMatch(p -> p.getFileName().toString().startsWith(".agentkey-"))).isTrue();
+        }
+    }
+
+    @Test
+    void 大文件逆补丁记录可随变更集撤回并恢复原文() throws Exception {
+        StringBuilder original = new StringBuilder("HEAD\n");
+        for (int i = 0; i < 20_000; i++) {
+            original.append("line ").append(i).append(" 一些大文件内容用于覆盖逆补丁路径\n");
+        }
+        original.append("NEEDLE-OLD\nTAIL\n");
+        Path file = workspace.resolve("large.txt");
+        Files.writeString(file, original.toString(), StandardCharsets.UTF_8);
+        stubProject();
+
+        WorkspaceFileService files = new WorkspaceFileService();
+        WorkspaceFileService.EditOutcome outcome = files.editFile(workspace.toString(),
+                "large.txt", "NEEDLE-OLD", "NEEDLE-NEW", false);
+        assertThat(outcome.inverseStep()).isNotNull();
+        PendingFileChange patch = patchChange(1L, "turn-1", "large.txt",
+                outcome.oldHash(), outcome.newHash(),
+                FileInversePatch.ofSteps(List.of(outcome.inverseStep())), "PENDING");
+        when(changeRepo.findBySessionIdOrderByCreateTimeDescIdDesc(SESSION_ID))
+                .thenReturn(List.of(patch));
+
+        ChangeSetService.RevertResult result = service.revertSession(SESSION_ID);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.count()).isEqualTo(1);
+        assertThat(patch.getStatus()).isEqualTo("REVERTED");
+        assertThat(Files.readString(file, StandardCharsets.UTF_8)).isEqualTo(original.toString());
+        assertThat(Files.size(file)).isGreaterThan(512 * 1024);
+    }
+
+    @Test
+    void 大文件逆补丁连续编辑按逆序全部撤回() throws Exception {
+        Path file = workspace.resolve("chain.txt");
+        Files.writeString(file, "A" + "x".repeat(600_000) + "B", StandardCharsets.UTF_8);
+        stubProject();
+
+        WorkspaceFileService files = new WorkspaceFileService();
+        WorkspaceFileService.EditOutcome first = files.editFile(
+                workspace.toString(), "chain.txt", "x", "y", true);
+        WorkspaceFileService.EditOutcome second = files.editFile(
+                workspace.toString(), "chain.txt", "B", "C", false);
+        PendingFileChange newer = patchChange(2L, "turn-2", "chain.txt",
+                second.oldHash(), second.newHash(),
+                FileInversePatch.ofSteps(List.of(second.inverseStep())), "PENDING");
+        PendingFileChange older = patchChange(1L, "turn-1", "chain.txt",
+                first.oldHash(), first.newHash(),
+                FileInversePatch.ofSteps(List.of(first.inverseStep())), "PENDING");
+        when(changeRepo.findBySessionIdOrderByCreateTimeDescIdDesc(SESSION_ID))
+                .thenReturn(List.of(newer, older));
+
+        ChangeSetService.RevertResult result = service.revertSession(SESSION_ID);
+
+        assertThat(result.ok()).isTrue();
+        assertThat(result.count()).isEqualTo(2);
+        assertThat(Files.readString(file, StandardCharsets.UTF_8))
+                .isEqualTo("A" + "x".repeat(600_000) + "B");
+        assertThat(newer.getStatus()).isEqualTo("REVERTED");
+        assertThat(older.getStatus()).isEqualTo("REVERTED");
+    }
+
+    @Test
+    void 大文件逆补丁检测外部修改并拒绝覆盖() throws Exception {
+        Path file = workspace.resolve("large.txt");
+        Files.writeString(file, "ORIGINAL\n" + "z".repeat(600_000), StandardCharsets.UTF_8);
+        stubProject();
+        WorkspaceFileService files = new WorkspaceFileService();
+        WorkspaceFileService.EditOutcome outcome = files.editFile(workspace.toString(),
+                "large.txt", "ORIGINAL", "EDITED", false);
+        Files.writeString(file, Files.readString(file) + "\nEXTERNAL", StandardCharsets.UTF_8);
+        PendingFileChange patch = patchChange(1L, "turn-1", "large.txt",
+                outcome.oldHash(), outcome.newHash(),
+                FileInversePatch.ofSteps(List.of(outcome.inverseStep())), "PENDING");
+        String externallyModified = Files.readString(file);
+        when(changeRepo.findBySessionIdOrderByCreateTimeDescIdDesc(SESSION_ID))
+                .thenReturn(List.of(patch));
+
+        ChangeSetService.RevertResult result = service.revertSession(SESSION_ID);
+
+        assertThat(result.ok()).isFalse();
+        assertThat(result.conflicts()).anySatisfy(c -> assertThat(c.reason()).contains("外部改动"));
+        assertThat(Files.readString(file)).isEqualTo(externallyModified);
+        assertThat(patch.getStatus()).isEqualTo("PENDING");
+    }
+
     // ---------------------------------------------------------------------
+
+    private PendingFileChange patchChange(Long id, String turnId, String path,
+                                          String oldHash, String newHash,
+                                          FileInversePatch patch, String status) {
+        PendingFileChange change = new PendingFileChange();
+        change.setId(id);
+        change.setUserId(USER_ID);
+        change.setSessionId(SESSION_ID);
+        change.setProjectId(PROJECT_ID);
+        change.setTurnId(turnId);
+        change.setFilePath(path);
+        change.setAction("modify");
+        change.setSource("edit_file");
+        change.setOldHash(oldHash);
+        change.setNewHash(newHash);
+        change.setInversePatch(patch.toJson());
+        change.setAdditions(1);
+        change.setDeletions(1);
+        change.setDiffText("@@ -1 +1 @@\n-NEEDLE-OLD\n+NEEDLE-NEW");
+        change.setStatus(status);
+        change.setCreateTime(LocalDateTime.now().minusMinutes(id));
+        return change;
+    }
 
     private void stubProject() {
         Project project = new Project();

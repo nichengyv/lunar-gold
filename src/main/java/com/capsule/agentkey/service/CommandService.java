@@ -62,7 +62,7 @@ public class CommandService {
     @Value("${workspace.command.max-output-bytes:8192}")
     private int maxOutputBytes;
 
-    @Value("${workspace.command.allowed:npm,npx,node,pnpm,yarn,git,mvn,mvnw,java,javac,gradle,gradlew,python,python3,pip,pip3,pytest,go,dotnet,cargo,make,cmake,tsc,vite}")
+    @Value("${workspace.command.allowed:npm,npx,node,pnpm,yarn,poetry,uv,git,mvn,mvnw,java,javac,gradle,gradlew,python,python3,pip,pip3,pytest,go,dotnet,cargo,make,cmake,tsc,vite}")
     private String allowedRaw;
 
     /**
@@ -204,6 +204,9 @@ public class CommandService {
     public record CommandResult(int exitCode, String output, boolean truncated,
                                 boolean timedOut, boolean cancelled, long durationMs) {}
 
+    /** M2：后台命令启动句柄；stdin 保持打开以支持交互输入，sandboxHandle 在停止/退出时关闭 */
+    public record BackgroundProcess(Process process, ProcessSandbox.Handle sandboxHandle) {}
+
     /**
      * 在工作区内执行一条命令。
      *
@@ -275,7 +278,9 @@ public class CommandService {
         // 覆盖 descendants() 枚举不到的后台 daemon；接入失败会退化为 NONE，不影响命令本身。
         ProcessSandbox.Handle sandboxHandle = processSandbox.attach(process);
 
-        log.info("执行命令: {} (cwd={}, timeout={}s)", command, cwd == null ? "." : cwd, timeout);
+        log.info("执行命令: {} (cwd={}, timeout={}s)",
+                com.capsule.agentkey.util.SensitiveDataRedactor.redact(command),
+                cwd == null ? "." : cwd, timeout);
 
         // 启动成功后再取最终引用：process 在分支里可能被赋值多次，lambda 需要 effectively final
         final Process running = process;
@@ -327,7 +332,60 @@ public class CommandService {
         long duration = System.currentTimeMillis() - start;
         log.info("命令结束: exit={}, cost={}ms, timedOut={}, cancelled={}",
                 exitCode, duration, timedOut, stopped);
-        return new CommandResult(exitCode, output.toString(), truncated.get(), timedOut, stopped, duration);
+        if (exitCode != 0 && !output.isEmpty()) {
+            String tail = output.length() > 1500
+                    ? output.substring(output.length() - 1500)
+                    : output.toString();
+            log.warn("命令输出（exit={}）: {}", exitCode,
+                    com.capsule.agentkey.util.SensitiveDataRedactor.redact(tail.replace("\r", "")));
+        }
+        // P1-3：命令输出脱敏凭据后回给模型，保留工作区路径以免破坏编译/报错定位
+        String safeOutput = com.capsule.agentkey.util.SensitiveDataRedactor.redactSecrets(output.toString());
+        return new CommandResult(exitCode, safeOutput, truncated.get(), timedOut, stopped, duration);
+    }
+
+    /**
+     * M2：启动长驻后台命令（开发服务器、watch、交互式命令）。
+     *
+     * <p>复用与 {@link #run} 完全相同的安全校验（开关、白名单/Shell 策略、工作区目录、软沙箱）；
+     * 不设超时、不关闭 stdin（支持通过管理器写入输入），输出由调用方持续读取增量日志。
+     * 进程结束后调用方必须关闭返回的 sandboxHandle，由内核回收整棵进程树与端口占用。</p>
+     */
+    public BackgroundProcess startBackground(String workspaceRoot, String command, String cwd) {
+        if (!enabled) {
+            throw new BusinessException("终端命令执行已被管理员禁用");
+        }
+        if (command == null || command.isBlank()) {
+            throw new BusinessException("命令不能为空");
+        }
+        boolean shellMode = shellMode();
+        int maxLength = shellMode ? ShellCommandPolicy.MAX_COMMAND_LENGTH : MAX_COMMAND_LENGTH;
+        if (command.length() > maxLength) {
+            throw new BusinessException("命令过长，请拆分成多条更小的命令");
+        }
+        Path root = Paths.get(workspaceRoot);
+        Path workDir = workspaceFileService.resolveInWorkspace(root, cwd);
+        if (!Files.isDirectory(workDir)) {
+            throw new BusinessException("执行目录不存在：" + (cwd == null ? "." : cwd));
+        }
+        ProcessBuilder pb;
+        if (shellMode) {
+            checkShellPolicy(command);
+            pb = buildShellProcessBuilder(command, workDir);
+        } else {
+            Prepared prepared = prepare(root, command, workDir);
+            pb = buildHostProcessBuilder(prepared.executable(), prepared.tokens(), workDir);
+        }
+        Process process;
+        try {
+            process = pb.start();
+        } catch (IOException e) {
+            throw new BusinessException("命令启动失败：" + e.getMessage());
+        }
+        ProcessSandbox.Handle sandboxHandle = processSandbox.attach(process);
+        log.info("启动后台命令: {} (cwd={}, pid={})",
+                command, cwd == null ? "." : cwd, process.pid());
+        return new BackgroundProcess(process, sandboxHandle);
     }
 
     /**
@@ -484,7 +542,9 @@ public class CommandService {
 
         // 校验 4：绝对禁止执行工作区内的相对脚本（./evil.py / ./script.sh）
         // 理由：Agent 可以先 write_file 写恶意脚本再执行，绕过白名单对解释器本身的限制
-        if (tokens.get(0).startsWith("./")) {
+        // M2 例外：项目虚拟环境解释器（.venv/venv/env 下固定 python 路径）允许使用，
+        // 由 resolveExecutable 做严格路径模式校验；其余相对脚本仍一律拒绝。
+        if (tokens.get(0).startsWith("./") && !isWorkspaceVenvInterpreter(tokens.get(0))) {
             throw new BusinessException(
                     "不允许执行工作区内的相对脚本（" + tokens.get(0) + "），"
                             + "请改用对应的解释器程序名（如 'python script.py' / 'node script.js'）");
@@ -556,6 +616,10 @@ public class CommandService {
 
     /** 校验并解析可执行程序：只接受程序名（或工作区内的 ./脚本），必须命中白名单 */
     private Path resolveExecutable(String raw, Path workDir) {
+        Path venvInterpreter = resolveWorkspaceVenvInterpreter(raw, workDir);
+        if (venvInterpreter != null) {
+            return venvInterpreter;
+        }
         String name = raw.replace('\\', '/');
         boolean relative = name.startsWith("./");
         String bare = relative ? name.substring(2) : name;
@@ -617,8 +681,54 @@ public class CommandService {
                     + "3. 项目自带 Maven Wrapper 时改用 './mvnw.cmd clean package'";
             case "java", "javac" -> "。请在 application.yml 配置 workspace.command.java-home（JDK 安装目录），"
                     + "或设置 JAVA_HOME 环境变量后重启后端";
+            case "pnpm" -> "。项目可能使用 pnpm（pnpm-lock.yaml）；请安装 pnpm（如 npm install -g pnpm），"
+                    + "或在 .lunargold/verify.json 中显式覆盖验证命令";
+            case "yarn" -> "。项目可能使用 yarn（yarn.lock）；请安装 yarn（如 npm install -g yarn），"
+                    + "或在 .lunargold/verify.json 中显式覆盖验证命令";
+            case "uv" -> "。项目检测到 uv.lock；请安装 uv，或在 .lunargold/verify.json 中显式指定项目虚拟环境解释器";
+            case "poetry" -> "。项目检测到 poetry.lock；请安装 Poetry，或在 .lunargold/verify.json 中显式指定项目虚拟环境解释器";
             default -> "，请确认已安装并在 PATH 中，或用 workspace.command.extra-path 指定所在目录";
         };
+    }
+
+    /**
+     * M2：判断并解析项目虚拟环境解释器。只允许固定目录（.venv / venv / env）下的
+     * python 可执行路径，禁止其他任意工作区相对脚本，兼顾项目环境适配与安全边界。
+     */
+    private Path resolveWorkspaceVenvInterpreter(String raw, Path workDir) {
+        String relative = workspaceVenvRelative(raw);
+        if (relative == null) {
+            return null;
+        }
+        Path base = workDir.toAbsolutePath().normalize();
+        Path candidate = base.resolve(relative).normalize();
+        if (!candidate.startsWith(base)) {
+            throw new BusinessException("虚拟环境解释器路径越界：" + raw);
+        }
+        if (!Files.isRegularFile(candidate)) {
+            throw new BusinessException("找不到项目虚拟环境解释器：" + raw
+                    + "，请检查虚拟环境是否完整，或在 .lunargold/verify.json 中显式配置验证命令");
+        }
+        return candidate;
+    }
+
+    static boolean isWorkspaceVenvInterpreter(String raw) {
+        return workspaceVenvRelative(raw) != null;
+    }
+
+    /** 返回规范化相对路径；不属于已知虚拟环境 python 位置时返回 null */
+    private static String workspaceVenvRelative(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String norm = raw.trim().replace('\\', '/');
+        if (norm.startsWith("./")) {
+            norm = norm.substring(2);
+        }
+        if (!norm.matches("(?i)^(\\.venv|venv|env)/(Scripts/python([0-9]+(\\.[0-9]+)*)?\\.exe|bin/python([0-9]+(\\.[0-9]+)*)?)$")) {
+            return null;
+        }
+        return norm;
     }
 
     /** 程序查找目录：配置的 JDK/Maven → 额外目录 → 系统 PATH */
@@ -836,15 +946,17 @@ public class CommandService {
             "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "OS", "PROCESSOR_ARCHITECTURE");
 
     private void sanitizeEnvironment(ProcessBuilder pb) {
-        Map<String, String> environment = pb.environment();
-        Map<String, String> safeValues = new java.util.LinkedHashMap<>();
-        environment.forEach((name, value) -> {
-            if (ENV_ALLOWLIST.contains(name.toUpperCase(Locale.ROOT))) {
-                safeValues.put(name, value);
-            }
-        });
-        environment.clear();
-        environment.putAll(safeValues);
+        filterByAllowlist(pb.environment());
+    }
+
+    /**
+     * 只保留白名单内的环境变量。直接操作 ProcessBuilder 的环境 map——
+     * Windows 上该 map 大小写不敏感，不会出现自建 LinkedHashMap 时
+     * key 为 "Path" 而 get("PATH") 拿不到值的问题。
+     */
+    private static void filterByAllowlist(Map<String, String> env) {
+        env.entrySet().removeIf(
+                e -> !ENV_ALLOWLIST.contains(e.getKey().toUpperCase(Locale.ROOT)));
     }
 
     /** 宿主进程执行：ProcessBuilder 直接跑，带 JDK/Maven 显式环境变量 */
@@ -898,41 +1010,47 @@ public class CommandService {
 
     /** 子进程环境：只保留工具链必需变量，并关闭交互式提示 */
     private void applyHostEnvironment(ProcessBuilder pb) {
-        pb.environment().clear();
-        pb.environment().putAll(hostEnvironment());
-    }
-
-    /** 宿主与沙箱启动器共用的环境变量（净化 + 工具链兜底） */
-    private Map<String, String> hostEnvironment() {
-        Map<String, String> env = new java.util.LinkedHashMap<>();
-        System.getenv().forEach((name, value) -> {
-            if (ENV_ALLOWLIST.contains(name.toUpperCase(Locale.ROOT))) {
-                env.put(name, value);
-            }
-        });
+        Map<String, String> env = pb.environment();
+        filterByAllowlist(env);
         // 关闭交互：git 凭据提示、分页器都会让子进程一直等输入
         env.put("GIT_TERMINAL_PROMPT", "0");
         env.put("GIT_PAGER", "cat");
         env.put("PAGER", "cat");
         env.put("NO_COLOR", "1");
-        // 显式 JDK/Maven，避免子进程找不到
+        // Windows 控制台默认 cp1252/gbk：Python 打印含中文的输出/源码会抛 UnicodeEncodeError，
+        // 强制 UTF-8 模式与 stdio 编码，避免模型为看代码反复换写法重试
+        env.put("PYTHONUTF8", "1");
+        env.put("PYTHONIOENCODING", "utf-8");
+        // 显式 JDK/Maven，避免子进程找不到。
+        // 注意：Windows 上 ProcessBuilder.environment() 的 key 是 "Path"，env.get("PATH") 拿不到值
+        // （JDK 21 实测是大小写敏感的 Map）；若按 null 覆盖 PATH，会把用户的 python/node/git/System32
+        // 等整条 PATH 丢掉，子进程只能看到 java/maven，导致命令报「不是内部或外部命令」。
         Path javaHome = resolveJavaHome();
         if (javaHome != null) {
             env.put("JAVA_HOME", javaHome.toString());
-            String oldPath = env.get("PATH");
-            env.put("PATH",
-                    javaHome.resolve("bin") + File.pathSeparator + (oldPath == null ? "" : oldPath));
+            prependPath(env, javaHome.resolve("bin"));
         }
         Path mavenHome = resolveMavenHome();
         if (mavenHome != null) {
             env.put("MAVEN_HOME", mavenHome.toString());
             // 只设 MAVEN_HOME 不够：命令是以裸名 mvn 交给 cmd 执行的，PATH 里没有 bin 就会
             // 报「'mvn' 不是内部或外部命令」，所以和 JDK 一样把 bin 前置进 PATH
-            String oldPath = env.get("PATH");
-            env.put("PATH",
-                    mavenHome.resolve("bin") + File.pathSeparator + (oldPath == null ? "" : oldPath));
+            prependPath(env, mavenHome.resolve("bin"));
         }
-        return env;
+    }
+
+    /** 大小写无关地取 PATH 并在原 key 上更新，避免 Windows 上出现 "Path" 与 "PATH" 两套或丢失原 PATH */
+    private static void prependPath(Map<String, String> env, Path binDir) {
+        String key = "PATH";
+        String oldPath = null;
+        for (Map.Entry<String, String> entry : env.entrySet()) {
+            if (entry.getKey().equalsIgnoreCase("PATH")) {
+                key = entry.getKey();
+                oldPath = entry.getValue();
+                break;
+            }
+        }
+        env.put(key, binDir + File.pathSeparator + (oldPath == null ? "" : oldPath));
     }
 
     private static boolean isWindows() {

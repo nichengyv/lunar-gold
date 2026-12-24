@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "maxRetries": 1,
+  "commands": [
+    {
+      "name": "compile",
+      "command": "javac -d out src/main/java/shop/ShippingCalculator.java src/test/java/shop/ShippingTestMain.java",
+      "cwd": "",
+      "timeoutSeconds": 60,
+      "required": true
+    },
+    {
+      "name": "shipping-test",
+      "command": "java -cp out shop.ShippingTestMain",
+      "cwd": "",
+      "timeoutSeconds": 30,
+      "required": true
+    }
+  ]
+}

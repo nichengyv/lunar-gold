@@ -249,7 +249,7 @@ export function deleteRule(id: number): Promise<void> {
   return http.delete<never, ApiResponse<void>>(`/api/agent/rules/${id}`).then(unwrap);
 }
 
-// ========== Agent 指令文件化（docs/agent-rules-files.md） ==========
+// ========== Agent 指令文件化 ==========
 
 /** 一份规则文件（全局或项目）：name 用于列表展示，path 供复制与「打开」按钮 */
 export interface RuleFile {

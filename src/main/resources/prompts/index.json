@@ -5,7 +5,7 @@
       "version": "v1",
       "scenario": "coding",
       "path": "prompts/coding/system-v1.md",
-      "sha256": "485d1f9630e979b678228bdaa9a538297ca73f9589c0a96186d85784c4e3afe6",
+      "sha256": "8c5849857eb5eaf74cc3db840aafcfd2321ea8d3195351d7b724d1d86fa6b45d",
       "default": false
     },
     {
@@ -13,7 +13,7 @@
       "version": "v2",
       "scenario": "coding",
       "path": "prompts/coding/system-v2.md",
-      "sha256": "ebc7e6e3e1f8a06b872bbf4b1d603b93acaa132783955f4996788139daa27fdf",
+      "sha256": "ef6920e03dcc838184b0c3b72860744e447c4100dec9bfcced87b782418fc329",
       "default": true
     },
     {
@@ -29,7 +29,7 @@
       "version": "v1",
       "scenario": "tool-mcp",
       "path": "prompts/tool-notes/mcp-v1.md",
-      "sha256": "bbec681de7bd39daa84a292f35a24ffb2abb7ccbf601fb938cf48ca1f314b7b0",
+      "sha256": "253877e4004da23bc3b87f96491dddcc346ef4cdc894d71cd74ff240a1ac7455",
       "default": true
     },
     {
@@ -37,7 +37,7 @@
       "version": "v1",
       "scenario": "tool-terminal",
       "path": "prompts/tool-notes/terminal-v1.md",
-      "sha256": "66b2cf9242410c89d5cd1776bd125993b9a6dcea410bd701213986f0ec3b4ea9",
+      "sha256": "78dc12ffc4cb11dcf39efb822eff967a5e5622a6538cf65d19dbbc10fffa8022",
       "default": true
     },
     {

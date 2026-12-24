@@ -35,4 +35,13 @@ public interface AgentStreamCallback {
      * 用 default 实现保证既有回调不受影响。
      */
     default void onUsage(long promptTokens, long completionTokens) {}
+
+    /**
+     * A1-09：带缓存字段的用量上报。provider 未返回缓存信息时 cacheRead/cacheWrite 为 null，
+     * 默认实现退化为 {@link #onUsage(long, long)}，既有回调无需改动。
+     */
+    default void onUsageDetail(long promptTokens, long completionTokens,
+                               Long cacheReadTokens, Long cacheWriteTokens) {
+        onUsage(promptTokens, completionTokens);
+    }
 }

@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * ReAct 线程在危险工具执行前创建一条审批记录并把 approvalId 推给前端，
  * 然后在 CompletableFuture 上等待；前端通过 REST 提交批准/拒绝，唤醒等待线程。
- * 超过 {@link #TIMEOUT_MS} 毫秒自动拒绝，避免线程悬挂。
+ * 无超时：让审批挂着直到用户显式批准/拒绝或停止会话。
  */
 @Component
 @Slf4j
@@ -60,8 +60,8 @@ public class ToolApprovalRegistry {
                           CompletableFuture<Resolution> future) {
     }
 
-    /** 审批等待上限：先于 SSE 180 秒超时，保证能正常回写 tool 结果并继续对话 */
-    public static final long TIMEOUT_MS = 120_000L;
+    /** 无限等待：让审批挂着直到用户显式批准/拒绝或停止会话 */
+    public static final long TIMEOUT_MS = 0L;
     /** 等待轮询间隔：停止标记置位后依赖这个间隔尽快退出，不必等用户点击 */
     private static final long POLL_MS = 500L;
 
@@ -121,8 +121,8 @@ public class ToolApprovalRegistry {
     /** 危险工具的风险等级；返回 null 表示不需要审批 */
     public static String riskOf(String toolName) {
         String name = toolName == null ? "" : toolName.toLowerCase(java.util.Locale.ROOT);
-        if ("run_command".equals(name)) return "EXECUTE";
-        if ("write_file".equals(name) || "edit_file".equals(name)) return "WRITE";
+        if ("run_command".equals(name) || "background_command".equals(name)) return "EXECUTE";
+        if ("write_file".equals(name) || "edit_file".equals(name) || "edit_files".equals(name)) return "WRITE";
         if ("delete_file".equals(name)) return "WRITE";
         if (name.startsWith("mcp_")) {
             if (name.endsWith("_delete_file") || name.endsWith("_delete_directory")
@@ -147,6 +147,21 @@ public class ToolApprovalRegistry {
                 && arguments.matches("(?s).*\"recursive\"\\s*:\\s*true.*")) {
             return "DESTRUCTIVE";
         }
+        // M2：后台命令的只读查询动作无需审批；start / input / stop 仍按 EXECUTE 处理
+        if ("background_command".equals(toolName)) {
+            if (arguments != null) {
+                java.util.regex.Matcher matcher = java.util.regex.Pattern
+                        .compile("\"action\"\\s*:\\s*\"([a-zA-Z]+)\"")
+                        .matcher(arguments);
+                if (matcher.find()) {
+                    String action = matcher.group(1).toLowerCase(java.util.Locale.ROOT);
+                    if ("logs".equals(action) || "status".equals(action) || "list".equals(action)) {
+                        return null;
+                    }
+                }
+            }
+            return "EXECUTE";
+        }
         return riskOf(toolName);
     }
 
@@ -156,7 +171,7 @@ public class ToolApprovalRegistry {
                           String arguments,
                           String risk) {
         String approvalId = "ap-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-        long expiresAt = System.currentTimeMillis() + TIMEOUT_MS;
+        long expiresAt = 0L; // 无超时，挂着等用户批准/拒绝
         Pending record = new Pending(approvalId, userId, sessionId, tool, arguments, risk,
                 expiresAt, new CompletableFuture<>());
         pending.put(approvalId, record);
@@ -302,19 +317,15 @@ public class ToolApprovalRegistry {
     }
 
     /**
-     * 阻塞等待审批结果。每 {@link #POLL_MS} 毫秒检查一次显式停止标记，
-     * 超时或显式停止都按拒绝处理，并在 finally 中清理记录，避免内存泄漏。
-     *
-     * <p>P6-06：客户端断流不会进入这里；断流期间审批保持等待，
-     * 只有用户通过 /chat/stop 显式停止才会按 {@link DecisionSource#SESSION_STOP} 拒绝。
+     * 阻塞等待审批结果。每 {@link #POLL_MS} 毫秒检查一次显式停止标记。
+     * 无超时：让审批挂着直到用户显式批准/拒绝或停止会话。
+     * finally 清理 pending 记录；如果不是超时场景，pending 会在 resolve / cancelSession 里先移除。
      */
     public Resolution await(Pending record, AtomicBoolean cancelRequested) {
-        long deadline = record.expiresAt();
         Resolution result = null;
         try {
-            while (System.currentTimeMillis() < deadline) {
+            while (true) {
                 if (cancelRequested != null && cancelRequested.get()) {
-                    // 停止与用户点击可能同时发生，以先完成的结果为准
                     Resolution winner = record.future().getNow(null);
                     if (winner != null) return winner;
                     log.info("显式停止，审批自动拒绝: id={}", record.approvalId());
@@ -324,14 +335,8 @@ public class ToolApprovalRegistry {
                 try {
                     return record.future().get(POLL_MS, TimeUnit.MILLISECONDS);
                 } catch (TimeoutException ignored) {
-                    // 继续轮询：不是真的超时，只是等用户点击
+                    // 不是真的超时，继续等用户点击批准/拒绝
                 }
-            }
-            if (result == null) {
-                Resolution winner = record.future().getNow(null);
-                if (winner != null) return winner;
-                log.info("审批超时，自动拒绝: id={}, tool={}", record.approvalId(), record.tool());
-                result = Resolution.of(Decision.REJECT, DecisionSource.TIMEOUT);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -341,7 +346,7 @@ public class ToolApprovalRegistry {
             result = Resolution.of(Decision.REJECT, DecisionSource.SYSTEM);
         } finally {
             pending.remove(record.approvalId());
-            if (!record.future().isDone()) {
+            if (result != null && !record.future().isDone()) {
                 record.future().complete(result);
                 persistDecision(record, "REJECTED", false, result.source(), null);
             }

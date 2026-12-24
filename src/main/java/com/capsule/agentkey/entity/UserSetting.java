@@ -32,8 +32,9 @@ public class UserSetting {
     @Column(nullable = false)
     private Long userId;
 
+    /** 默认对话模型；为空表示未选择，由前端按可用列表自动挑选，禁止硬编码占位模型名 */
     @Column(length = 64)
-    private String defaultModel = "deepseek-chat";
+    private String defaultModel = "";
 
     /** 默认对话模型所属 provider；为空按回落规则解析，避免多厂商时默认模型落到别的服务 */
     @Column(length = 32)

@@ -36,9 +36,11 @@ public class ReadFileTool implements BaseTool {
 
     @Override
     public String getDescription() {
-        return "读取工作区中某个文件的文本内容。" +
-                "大文件可用 offset/limit 只读指定行区间，返回内容会带行号，便于精确修改。" +
-                "不支持图片/二进制；整文件读取过大时会截断，此时请用 offset/limit 或 search_files 定位。";
+        return "读取工作区中某个文件的文本内容。查看代码/文本文件优先用本工具，不要用 run_command 跑 python/shell 去打印文件。" +
+                "\n\n不传 offset/limit：返回文件全文（超过 100KB 时截断并提示）。" +
+                "\n传 offset（起始行，1 开始）/ limit（行数）：只返回请求的行区间，带行号（形如 42| 代码）；" +
+                "无论文件大小都会遵守区间，适合查看大文件局部或精确定位某段代码。" +
+                "\n\n多文件读取请同一轮并行发起多个 read_file 调用，不要每轮只读一个。不支持图片/二进制。";
     }
 
     @Override
@@ -53,13 +55,13 @@ public class ReadFileTool implements BaseTool {
 
         Map<String, Object> offset = new HashMap<>();
         offset.put("type", "integer");
-        offset.put("description", "可选，起始行号（从 1 开始）；配合 limit 读取大文件的指定片段");
+        offset.put("description", "可选，起始行号（从 1 开始）；配合 limit 只读取指定行区间");
         offset.put("minimum", 1);
         props.put("offset", offset);
 
         Map<String, Object> limit = new HashMap<>();
         limit.put("type", "integer");
-        limit.put("description", "可选，最多读取多少行；不填表示读到文件末尾");
+        limit.put("description", "可选，最多读取多少行；不填表示从 offset 读到文件末尾");
         limit.put("minimum", 1);
         props.put("limit", limit);
 

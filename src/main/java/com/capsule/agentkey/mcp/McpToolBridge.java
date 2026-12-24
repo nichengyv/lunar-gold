@@ -28,10 +28,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -87,6 +89,11 @@ public class McpToolBridge implements ApplicationRunner {
     private final Set<String> allowedServers;
     /** 单个工具返回文本上限，防止 MCP 大输出把上下文撑爆 */
     private final int maxResultChars;
+
+    /** 当前会话工作区绝对路径；用户自建 MCP server 后连接时补发 Root，也供 LSP MCP 使用 */
+    private volatile String currentWorkspacePath;
+    /** 用户设置页自助添加的 MCP client：与 YAML client 一样接收工作区 Root 注入 */
+    private final Set<McpSyncClient> managedClients = ConcurrentHashMap.newKeySet();
 
     public McpToolBridge(ObjectProvider<List<McpSyncClient>> clientsProvider,
                          ObjectProvider<McpClientCommonProperties> commonPropertiesProvider,
@@ -388,25 +395,59 @@ public class McpToolBridge implements ApplicationRunner {
         return text.substring(0, maxResultChars) + "\n...（MCP 输出超过 " + maxResultChars + " 字符，已截断）";
     }
 
+    /** 用户自助 MCP client 连接建立后登记；若当前已有工作区，立即补发 Root */
+    public void attachManagedClient(McpSyncClient client) {
+        if (client == null) return;
+        managedClients.add(client);
+        String workspace = currentWorkspacePath;
+        if (workspace != null) {
+            addRoot(client, workspace, "workspace-" + workspace.hashCode());
+        }
+    }
+
+    /** 用户 MCP client 断开/删除前取消登记，避免继续向已关闭的连接发送 Root */
+    public void detachManagedClient(McpSyncClient client) {
+        if (client != null) {
+            managedClients.remove(client);
+        }
+    }
+
     public void bindWorkspacePath(String workspacePath) {
         if (workspacePath == null || workspacePath.isBlank()) return;
+        String normalized = workspacePath;
+        try {
+            normalized = Path.of(workspacePath).toAbsolutePath().normalize().toString();
+        } catch (Exception ignored) {
+            // 路径无法规范化时沿用原始字符串，后续 addRoot 失败会单独记录
+        }
+        currentWorkspacePath = normalized;
+        String rootName = "workspace-" + normalized.hashCode();
+        Set<McpSyncClient> targets = new LinkedHashSet<>();
         List<McpSyncClient> clients = clientsProvider.getIfAvailable();
-        if (clients == null || clients.isEmpty()) return;
-        String uri = pathToUri(workspacePath);
-        String rootName = "workspace-" + workspacePath.hashCode();
+        if (clients != null) {
+            targets.addAll(clients);
+        }
+        targets.addAll(managedClients);
         int bound = 0;
-        for (McpSyncClient client : clients) {
-            try {
-                client.addRoot(new McpSchema.Root(uri, rootName));
+        for (McpSyncClient client : targets) {
+            if (addRoot(client, normalized, rootName)) {
                 bound++;
-            } catch (Exception e) {
-                log.warn("MCP client [{}] 拒绝 root {}: {}",
-                        client.getClientInfo() == null ? "unknown" : client.getClientInfo().name(),
-                        workspacePath, e.getMessage());
             }
         }
         if (bound > 0) {
-            log.info("已把工作区 {} 注入 {} 个 MCP client 的 Root 白名单", workspacePath, bound);
+            log.info("已把工作区 {} 注入 {} 个 MCP client 的 Root 白名单", normalized, bound);
+        }
+    }
+
+    private boolean addRoot(McpSyncClient client, String workspacePath, String rootName) {
+        try {
+            client.addRoot(new McpSchema.Root(pathToUri(workspacePath), rootName));
+            return true;
+        } catch (Exception e) {
+            log.warn("MCP client [{}] 拒绝 root {}: {}",
+                    client.getClientInfo() == null ? "unknown" : client.getClientInfo().name(),
+                    workspacePath, e.getMessage());
+            return false;
         }
     }
 

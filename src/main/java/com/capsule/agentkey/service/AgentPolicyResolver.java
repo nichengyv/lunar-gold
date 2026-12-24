@@ -20,9 +20,11 @@ public class AgentPolicyResolver {
     private final String defaultModel;
     private final Set<String> allowedModels;
 
-    public AgentPolicyResolver(@Value("${deepseek.model:deepseek-chat}") String defaultModel,
+    public AgentPolicyResolver(@Value("${deepseek.model:}") String defaultModel,
                                @Value("${deepseek.allowed-models:}") String allowedModels) {
-        String fallback = (defaultModel == null || defaultModel.isBlank()) ? "deepseek-chat" : defaultModel.trim();
+        // 默认模型允许为空：多厂商接入后无法预知模型名，硬编码占位名（如 deepseek-chat）
+        // 会让没有该模型的 provider 每次都触发「模型已失效」提示；空值由前端按可用列表挑选
+        String fallback = defaultModel == null ? "" : defaultModel.trim();
         this.defaultModel = fallback;
 
         Set<String> set = new LinkedHashSet<>();
@@ -66,15 +68,13 @@ public class AgentPolicyResolver {
                 log.warn("模型 [{}] 不在允许列表 {} 内，回落到默认模型 {}", candidate, allowedModels, defaultModel);
             }
         }
-        AgentPolicy.ReasoningEffort effort = AgentPolicy.ReasoningEffort.from(reasoningEffort);
-        // 非法值不猜档位：回落到自动，且不会向模型发送任何原生参数
-        if (reasoningEffort != null && !reasoningEffort.isBlank()
-                && !effort.name().equalsIgnoreCase(reasoningEffort.trim())) {
-            log.warn("未知推理强度 [{}]，按自动处理", reasoningEffort);
+        // 推理强度统一由后端默认 AUTO，不暴露给用户手动控制（2026-12-17）
+        AgentPolicy.ReasoningEffort effort = AgentPolicy.ReasoningEffort.AUTO;
+        AgentPolicy.Reasoning reasoning = AgentPolicy.Reasoning.STANDARD;
+        if (resolvedModel == null || resolvedModel.isBlank()) {
+            log.warn("未指定模型且未配置默认模型（deepseek.model 为空），请求将缺少模型名；"
+                    + "前端应在可用列表中先选定模型");
         }
-        AgentPolicy.Reasoning reasoning = effort.executionProfile() == null
-                ? AgentPolicy.Reasoning.STANDARD
-                : effort.executionProfile();
         return new AgentPolicy(resolvedModel, reasoning,
                 AgentPolicy.Permission.from(permission), effort);
     }

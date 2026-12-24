@@ -6,6 +6,7 @@
  * 不再自己解析事件名与 JSON。
  */
 import { openChatStream, openResumeStream, parseSSE, SseAuthError } from '../api/sse';
+import type { ContextCompactionInfo } from '../types/api';
 import type {
   ApprovalDecisionSource,
   ApprovalRequest,
@@ -50,6 +51,8 @@ export interface StreamHooks {
   onSubtask?: (update: SubtaskUpdate) => void;
   /** SA-02：子任务内部事件游标（不含正文，正文由 child Run 事件接口拉取） */
   onSubtaskEvent?: (ref: SubtaskEventRef) => void;
+  /** A2-P2：上下文发生压缩（水位与次数）；hint 时附带拆分建议 */
+  onContextCompacted?: (compaction: ContextCompactionInfo) => void;
   onContent?: (fullText: string, chunk: string) => void;
   onSources?: (sources: SourceRef[]) => void;
   onFileChange?: (change: FileChange) => void;
@@ -199,6 +202,13 @@ async function consumeStream(
       case 'subtask_event':
         try {
           hooks.onSubtaskEvent?.(JSON.parse(data) as SubtaskEventRef);
+        } catch {
+          /* 忽略解析失败 */
+        }
+        break;
+      case 'context_compacted':
+        try {
+          hooks.onContextCompacted?.(JSON.parse(data) as ContextCompactionInfo);
         } catch {
           /* 忽略解析失败 */
         }

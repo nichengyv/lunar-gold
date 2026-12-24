@@ -94,4 +94,8 @@ public interface AgentRunRepository extends JpaRepository<AgentRun, Long> {
     @Query("SELECT COALESCE(SUM(r.totalTokens), 0) FROM AgentRun r "
             + "WHERE r.sessionId = :sessionId AND r.userId = :userId AND r.parentRunId IS NULL")
     Long sumTotalTokensBySession(@Param("sessionId") Long sessionId, @Param("userId") Long userId);
+
+    @Query("SELECT COALESCE(SUM(r.cacheReadTokens), 0) FROM AgentRun r "
+            + "WHERE r.sessionId = :sessionId AND r.userId = :userId AND r.parentRunId IS NULL")
+    Long sumCacheReadTokensBySession(@Param("sessionId") Long sessionId, @Param("userId") Long userId);
 }

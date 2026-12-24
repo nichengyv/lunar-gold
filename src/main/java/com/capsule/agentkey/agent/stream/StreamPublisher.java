@@ -65,6 +65,15 @@ public final class StreamPublisher {
          *               预算侧应对 REPORTED + ESTIMATED 一并扣减；报表侧可按 status 分列展示。
          */
         void onUsage(long promptTokens, long completionTokens, UsageStatus status);
+
+        /**
+         * A1-09：带缓存字段的用量上报。provider 未返回缓存信息时 cacheRead/cacheWrite 为 null，
+         * 默认实现退化为 {@link #onUsage(long, long, UsageStatus)}。
+         */
+        default void onUsageDetail(long promptTokens, long completionTokens, UsageStatus status,
+                                   Long cacheReadTokens, Long cacheWriteTokens) {
+            onUsage(promptTokens, completionTokens, status);
+        }
     }
 
     /**
@@ -128,6 +137,20 @@ public final class StreamPublisher {
                         long total = promptTotal.addAndGet(promptTokens)
                                 + completionTotal.addAndGet(completionTokens);
                         usage.onUsage(promptTokens, completionTokens, UsageStatus.REPORTED);
+                        if (maxTokens > 0 && total > maxTokens) {
+                            overBudgetTokens.set(total);
+                        }
+                    }
+
+                    @Override
+                    public void onUsageDetail(long promptTokens, long completionTokens,
+                                              Long cacheRead, Long cacheWrite) {
+                        usageReceived.set(true);
+                        usageStatus.set(UsageStatus.REPORTED);
+                        long total = promptTotal.addAndGet(promptTokens)
+                                + completionTotal.addAndGet(completionTokens);
+                        usage.onUsageDetail(promptTokens, completionTokens, UsageStatus.REPORTED,
+                                cacheRead, cacheWrite);
                         if (maxTokens > 0 && total > maxTokens) {
                             overBudgetTokens.set(total);
                         }

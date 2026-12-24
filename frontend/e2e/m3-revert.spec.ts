@@ -56,7 +56,8 @@ test('命令副作用提示与三个文件变更可在页面撤回', async ({ pa
   await input.press('Enter');
 
   await page.locator('.progress-toggle').click();
-  await expect(page.locator('.step-side-effect')).toContainText('网络、数据库、外部服务及工作区外副作用不可撤回');
+  // 命令不可撤回提示只在审批处提示一次，时间线不再每条命令重复展示
+  await expect(page.locator('.step-side-effect')).toHaveCount(0);
   const answerBlock = page.locator('.answer-block').last();
   const blockBox = await answerBlock.boundingBox();
   const progressBox = await answerBlock.locator('.progress').boundingBox();

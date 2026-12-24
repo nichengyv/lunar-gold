@@ -125,6 +125,14 @@ public class LongSessionLiveRunner {
     static final String CONDENSE_ENV = "P7_02_CONDENSE";
     /** R5 A/B：压缩滑窗（字符）；L2 的 prompt 峰值约 1 万 tokens，默认值不会触发，需要显式调低 */
     static final String CONDENSE_WINDOW_ENV = "P7_02_CONDENSE_WINDOW_CHARS";
+    /**
+     * A2 验收：临时压低模型窗口（tokens）；0 = 用产品默认 128k。
+     *
+     * <p>真实数据集的 prompt 峰值远低于 128k，不压低窗口就永远触发不了压缩；
+     * 压到 4 万可让 L3 用例在「接近窗口」的真实条件下触发一次压缩并完成收口，
+     * 窗口值随报告落盘（model_window_tokens），比较批次时先看它。
+     */
+    static final String MODEL_WINDOW_ENV = "P7_02_MODEL_WINDOW_TOKENS";
     static final Path REPORT_DIR = Paths.get("eval", "runtime-reports");
     /** R7a：上一版 n≥10 基线；存在时才做 token/耗时/成功率退化比较 */
     static final Path BASELINE_PATH = Paths.get("eval", "baselines", "long-session-baseline.json");
@@ -300,6 +308,12 @@ public class LongSessionLiveRunner {
         report.put("context_plan_injection", planInjection ? "on" : "off");
         report.put("context_condense", condense ? "on" : "off");
         report.put("context_condense_window_chars", condenseWindowChars);
+        // A2-P3 验收：窗口覆盖随报告落盘；未显式压窗时与运行时一致按目录解析
+        int modelWindowOverride = Math.max(0, intEnv(MODEL_WINDOW_ENV, 0));
+        report.put("model_window_tokens",
+                com.capsule.agentkey.agent.context.ModelWindowCatalog.resolve(
+                        model, modelWindowOverride,
+                        com.capsule.agentkey.agent.context.ModelWindowCatalog.DEFAULT_MODEL_WINDOW_TOKENS));
         // 产品默认关闭，评测显式打开；跨批次比较时必须先看这个字段
         report.put("plan_unfinished_nudge_max_attempts", PLAN_NUDGE_ATTEMPTS);
         return report;
@@ -320,7 +334,8 @@ public class LongSessionLiveRunner {
                                   int condenseWindowChars, long maxSeconds, List<String> caseIds) {
         return "v1|model=" + model + "|base=" + baseUrl + "|levels=" + levels + "|repeats=" + repeats
                 + "|askUser=" + askUser + "|planInjection=" + planInjection + "|condense=" + condense
-                + "|window=" + condenseWindowChars + "|maxSeconds=" + maxSeconds + "|cases=" + caseIds;
+                + "|window=" + condenseWindowChars + "|modelWindow=" + Math.max(0, intEnv(MODEL_WINDOW_ENV, 0))
+                + "|maxSeconds=" + maxSeconds + "|cases=" + caseIds;
     }
 
     static Path partialPath(String signature) {
@@ -435,6 +450,11 @@ public class LongSessionLiveRunner {
             ReflectionTestUtils.setField(agent, "planInjectionEnabled", planInjection);
             ReflectionTestUtils.setField(agent, "condenseEnabled", condense);
             ReflectionTestUtils.setField(agent, "condenseWindowChars", condenseWindowChars);
+            // A2 验收：显式压低模型窗口，让「接近窗口才压缩」的触发条件在真实数据集上可复现
+            int modelWindowOverride = Math.max(0, intEnv(MODEL_WINDOW_ENV, 0));
+            if (modelWindowOverride > 0) {
+                ReflectionTestUtils.setField(agent, "modelWindowTokens", modelWindowOverride);
+            }
             if (askTool != null) ReflectionTestUtils.setField(agent, "askUserQuestionTool", askTool);
             // R7c：与 UpdatePlanTool 共用同一实例，避免「工具判定」与「收口判定」两处漂移
             applyRunCollaborators(agent, runs, planEvidenceService);
@@ -814,6 +834,10 @@ public class LongSessionLiveRunner {
             node.put("modelCallsMedian", median(selected.stream().map(o -> o.data().path("modelCalls").asLong()).toList()));
             node.put("totalTokensMedian", median(selected.stream().map(o -> o.data().path("totalTokens").asLong()).toList()));
             node.put("wallMsMedian", median(selected.stream().map(o -> o.data().path("wallMs").asLong()).toList()));
+            node.put("compactionCountMedian", median(selected.stream()
+                    .map(o -> o.data().path("compactionCount").asLong()).toList()));
+            node.put("contextLengthErrorsTotal", selected.stream()
+                    .mapToLong(o -> o.data().path("contextLengthErrors").asLong()).sum());
             node.set("successRateLowerBound95", statsByLevel.path(level).path("successRateLowerBound95"));
             node.set("memoryProbeRate", statsByLevel.path(level).path("memoryProbeRate"));
             node.set("statisticsPass", statsByLevel.path(level).path("pass"));
@@ -1090,6 +1114,10 @@ public class LongSessionLiveRunner {
         long promptTokens;
         long completionTokens;
         long maxPromptTokens;
+        /** A2-P2：本 run 的上下文压缩次数（取回调上报的最大 count） */
+        int compactionCount;
+        /** A2-P2：provider 报上下文超长的次数（每次强制压缩记一次） */
+        int contextLengthErrors;
         int executeTurns;
         int toolCalls;
         int toolFailures;
@@ -1251,6 +1279,8 @@ public class LongSessionLiveRunner {
             node.put("completionTokens", completionTokens);
             node.put("totalTokens", promptTokens + completionTokens);
             node.put("contextPeakPromptTokens", maxPromptTokens);
+            node.put("compactionCount", compactionCount);
+            node.put("contextLengthErrors", contextLengthErrors);
             node.put("executeTurns", executeTurns);
             node.put("toolCalls", toolCalls);
             node.put("toolFailures", toolFailures);
@@ -1391,6 +1421,11 @@ public class LongSessionLiveRunner {
             metrics.maxPromptTokens = Math.max(metrics.maxPromptTokens, prompt);
             turnPromptTokens += prompt;
             turnCompletionTokens += completionTokens;
+        }
+        /** A2-P2：压缩事件只做计数；强制压缩等价于 provider 报了一次上下文超长 */
+        @Override public void onContextCompacted(ReActAgentService.ContextCompaction compaction) {
+            metrics.compactionCount = Math.max(metrics.compactionCount, compaction.count());
+            if (compaction.forced()) metrics.contextLengthErrors++;
         }
         @Override public void onApprovalRequired(String approvalId, String tool,
                                                  com.capsule.agentkey.dto.ApprovalPreview preview,

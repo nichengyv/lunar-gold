@@ -1,0 +1,1 @@
+ALTER TABLE agent_run ADD COLUMN cache_read_tokens BIGINT NOT NULL DEFAULT 0;

@@ -71,7 +71,8 @@ public class ProbeToolchainTool implements BaseTool {
     @Override
     public String getDescription() {
         return "探测本机开发环境：JDK/Maven/Gradle/Node/Python/Git 的可执行路径与版本、"
-                + "命令查找目录，以及命令执行的沙箱防护级别（进程级 Job Object，不做文件隔离）。"
+                + "命令查找目录、项目环境探测结果（Python 虚拟环境解释器/uv/poetry、"
+                + "Node 包管理器 npm/pnpm/yarn、构建包装器），以及命令执行的沙箱防护级别（进程级 Job Object，不做文件隔离）。"
                 + "凡是『有没有装 X』『X 是什么版本』『命令为什么找不到』『沙箱为什么不生效』这类问题，"
                 + "优先调用本工具，不要用 run_command 去试where / --version。";
     }
@@ -118,6 +119,9 @@ public class ProbeToolchainTool implements BaseTool {
 
             StringBuilder sb = new StringBuilder();
             sb.append("工作区: ").append(workspace).append('\n');
+            sb.append("项目环境: ")
+                    .append(com.capsule.agentkey.verify.ProjectEnvironment.describe(workspace))
+                    .append('\n');
             sb.append("系统: ").append(System.getProperty("os.name", ""))
                     .append(' ').append(System.getProperty("os.version", ""))
                     .append(" / ").append(System.getProperty("os.arch", "")).append('\n');

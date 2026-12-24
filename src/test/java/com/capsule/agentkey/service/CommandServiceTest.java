@@ -63,6 +63,24 @@ class CommandServiceTest {
                 () -> "拒绝信息应指明是上跳路径，实际：" + ex.getMessage());
     }
 
+    @Test
+    void 命令工作目录不能越界也不能通过软链接逃逸() throws Exception {
+        assertThrows(BusinessException.class,
+                () -> svc.validate(tempDir.toString(), "npm test", "../outside"),
+                "cwd 通过 .. 跳出工作区必须拒绝");
+
+        Path outside = Files.createTempDirectory("cmd-outside-dir-");
+        Path link = tempDir.resolve("outside-link");
+        try {
+            Files.createSymbolicLink(link, outside);
+        } catch (java.io.IOException | UnsupportedOperationException e) {
+            org.junit.jupiter.api.Assumptions.assumeTrue(false, "当前系统不允许创建软链接");
+        }
+        assertThrows(BusinessException.class,
+                () -> svc.validate(tempDir.toString(), "npm test", "outside-link"),
+                "cwd 通过符号链接指向工作区外必须拒绝");
+    }
+
     // ======== 校验 0：元字符只在引号外生效 ========
 
     @Test

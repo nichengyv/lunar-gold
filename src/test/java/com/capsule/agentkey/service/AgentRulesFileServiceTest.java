@@ -24,8 +24,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * Agent 规则文件服务：全局规则多文件读写、注入拼接、项目来源发现、DB 规则迁移
- * （docs/agent-rules-files.md）。
+ * Agent 规则文件服务：全局规则多文件读写、注入拼接、项目来源发现、DB 规则迁移。
  */
 class AgentRulesFileServiceTest {
 

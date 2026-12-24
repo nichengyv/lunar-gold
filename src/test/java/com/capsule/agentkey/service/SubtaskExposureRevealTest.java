@@ -106,7 +106,7 @@ class SubtaskExposureRevealTest {
                 new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                 messages, List.of(), "", null, USER_ID, PROJECT_ID, SESSION_ID,
                 new AtomicBoolean(false), new Capture(), null, null, null, null, null,
-                null, null, null, 0, null, null,
+                null, null, null, 0, null, null, null,
                 new AgentOrchestrator.SubtaskExposure(
                         new DelegateSubtasksTool().toToolCallback(), ADMISSION_NOTE, gate));
 

@@ -1,6 +1,10 @@
 spring:
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
+  # 禁用 DevTools 自动重启：agent 跑 mvn 命令会编译出 .class，触发重启会中断正在运行的 agent run。
+  devtools:
+    restart:
+      enabled: false
   datasource:
     # 【统一 PostgreSQL】业务表 + 向量表（pgvector）同库；容器端口 5433（避开本机原有 PG 的 5432）
     url: ${DB_URL:jdbc:postgresql://localhost:5433/agentkey_vector}
@@ -133,6 +137,15 @@ agent:
     circuit:
       failure-threshold: ${AGENT_MODEL_CIRCUIT_THRESHOLD:5}
       open-millis: ${AGENT_MODEL_CIRCUIT_OPEN_MILLIS:30000}
+  # 【M3 blob 化】旧内容快照存储：默认放应用数据目录（Windows: %APPDATA%/lunargold/blobs），
+  # 按 workspace 路径 hash 分子目录、SHA-256 前两位分桶；不落工作区
+  blob:
+    # 留空使用默认应用数据目录；测试/自定义部署可覆盖
+    dir: ${AGENT_BLOB_DIR:}
+    # 变更记录超过该天数视为过期，启动与会话结束时 GC 无条件清理其无引用快照
+    gc-max-age-days: ${AGENT_BLOB_GC_MAX_AGE_DAYS:30}
+    # 新建无引用 blob 宽限期（秒）：覆盖 blob 已落盘但 WAL/变更记录尚未写入的窗口，避免并发 GC 误删
+    gc-orphan-grace-seconds: ${AGENT_BLOB_GC_ORPHAN_GRACE_SECONDS:600}
   # 【P5-10-3】单次运行预算；0 表示不限制，接近上限时前端提示，达到上限后停止并说明原因
   budget:
     max-tokens-per-run: ${AGENT_BUDGET_MAX_TOKENS_PER_RUN:0}
@@ -146,31 +159,48 @@ agent:
       max-repeats: ${AGENT_LOOP_NO_PROGRESS_MAX_REPEATS:3}
       max-stagnant-rounds: ${AGENT_LOOP_NO_PROGRESS_MAX_STAGNANT_ROUNDS:4}
     # 【11-30】计划未完成拦截：模型本轮没有工具调用、计划里却有 pending/in_progress 步骤时，
-    # 注入「请继续执行」并继续循环（对齐 OpenHands no-action 注入 / Claude Code Stop hook）。
-    # 只拦「声明了下一步却没执行就结束」，不强制做完所有计划。0=关闭；默认关闭，评测显式打开。
+    # 注入「收口计划/继续执行」提示并继续循环（对齐 OpenHands no-action 注入 / Claude Code Stop hook）。
+    # 已完成的步骤要求模型先 update_plan 标 completed 再交付，避免完整回答被误判 PLAN_INCOMPLETE；
+    # 真正未完成的步骤仍由模型继续执行或如实说明，不替模型伪造完成。0=关闭，默认 1 次。
     plan-unfinished-nudge:
-      max-attempts: ${AGENT_LOOP_PLAN_UNFINISHED_NUDGE_MAX_ATTEMPTS:0}
+      max-attempts: ${AGENT_LOOP_PLAN_UNFINISHED_NUDGE_MAX_ATTEMPTS:1}
   # 【P5-08】单轮内连续只读工具的并发上限；写/命令仍串行并逐条审批。
   # 上限由 Runtime 用例的实际批规模（2～3）与 fixture 基准的 p95 收益确定，不按经验随意放大。
   parallel:
     readonly-max-concurrency: ${AGENT_PARALLEL_READONLY_MAX_CONCURRENCY:3}
-  # 【R5 / P7-07 + P7-09】上下文接缝：计划软注入与三层压缩。
-  # 默认关闭：尚未完成 L2/L3 真实模型 A/B，先保持既有行为；开启后先用 `AGENT_CONTEXT_*` 灰度验证。
+  # 【R5 / P7-07 + P7-09 + A2】上下文接缝：计划软注入与三层压缩。
+  # 压缩默认开启：语义折叠 → 摘要 → 滑窗；用 provider 上报的真实 promptTokens 判断接近窗口
+  # （可用预算 = 窗口 − 输出预留 − 安全余量，默认到模型窗口的 80% 触发且不超过硬预算），最近 6 条消息与工具调用组始终保留。
+  # 字符阈值保留给旧配置与测试，token 模式优先。
   context:
     # 【R8c】统一上下文管线：默认只统计不改变裁剪量；开启后按估算 token 收紧历史
     pipeline:
       enforce-token-budget: ${AGENT_CONTEXT_PIPELINE_ENFORCE_TOKEN_BUDGET:false}
-    # 【R8d】模型上下文窗口：开启 token 强制时，历史超 80% 窗口按 16% 整组保留
-    model-window-tokens: ${AGENT_CONTEXT_MODEL_WINDOW_TOKENS:128000}
+    # 【A2-P3】模型上下文窗口：0 = 自动（按本地模型目录解析窗口，未知模型回落 128k）；
+    # >0 为显式覆盖（验收压窗、人工指定），优先于目录
+    model-window-tokens: ${AGENT_CONTEXT_MODEL_WINDOW_TOKENS:0}
     plan-injection:
       # 每轮从 agent_run.plan_json 重读最新计划，作为 user 消息软注入（不做控制流）
       enabled: ${AGENT_CONTEXT_PLAN_INJECTION_ENABLED:false}
     condense:
       # 三层压缩总开关：语义折叠 → 摘要 → 滑窗；关闭时消息原样发送
-      enabled: ${AGENT_CONTEXT_CONDENSE_ENABLED:false}
-      # 滑窗硬上限（字符，约 30k tokens）；超出后从最早消息 FIFO 淘汰，保留首条 system
+      enabled: ${AGENT_CONTEXT_CONDENSE_ENABLED:true}
+      # 【A2-P4】输出预留：0 = 自动（max(模型输出上限, 16k 下限)，按模型目录解析）；>0 显式覆盖
+      output-reserve-tokens: ${AGENT_CONTEXT_CONDENSE_OUTPUT_RESERVE_TOKENS:0}
+      safety-margin-tokens: ${AGENT_CONTEXT_CONDENSE_SAFETY_MARGIN_TOKENS:2000}
+      # 主动压缩触发线占模型上下文窗口的比例（M3 对齐 80%，上限钳到可用硬预算）
+      trigger-ratio: ${AGENT_CONTEXT_CONDENSE_TRIGGER_RATIO:0.8}
+      # 一次压缩要压到的目标水位，避免「压到阈值以下」导致下一轮立刻再压
+      target-ratio: ${AGENT_CONTEXT_CONDENSE_TARGET_RATIO:0.55}
+      # 单次主动压缩至少要回收的比例；回收不足时放弃本次压缩（clear_at_least）
+      clear-at-least-ratio: ${AGENT_CONTEXT_CONDENSE_CLEAR_AT_LEAST_RATIO:0.2}
+      # 【A2-P1】provider 报上下文超长后，同一轮最多压缩重试几次（只重试模型调用，不重跑工具）；0 关闭
+      max-retries: ${AGENT_CONTEXT_CONDENSE_MAX_RETRIES:2}
+      # 【A2-P2】单个 run 累计压缩达到该次数时提示「建议新开会话/拆子任务」（只提示不中断）；0 关闭
+      thrash-guard-count: ${AGENT_CONTEXT_CONDENSE_THRASH_GUARD_COUNT:3}
+      # 字符模式硬上限（仅未提供模型窗口或旧配置时使用）
       window-chars: ${AGENT_CONTEXT_CONDENSE_WINDOW_CHARS:120000}
-      # 摘要触发阈值占 window-chars 的比例；默认 70%
+      # 字符模式摘要触发阈值占 window-chars 的比例；默认 70%
       summarize-ratio: ${AGENT_CONTEXT_CONDENSE_SUMMARIZE_RATIO:0.7}
       # 末尾保留的消息条数；工具调用组会向前扩展，避免切开 tool_calls 与 tool 响应
       keep-recent-messages: ${AGENT_CONTEXT_CONDENSE_KEEP_RECENT_MESSAGES:6}
@@ -210,15 +240,32 @@ agent:
   # 未配置 lsp.command 或启动失败会自动降级，不阻塞工具调用
   diagnostics:
     enabled: ${AGENT_DIAGNOSTICS_ENABLED:true}
-    provider: ${AGENT_DIAGNOSTICS_PROVIDER:javac}   # javac / lsp / none
+    # auto = 优先 LSP（有可用语言服务器时），否则 Java 回退 javac；也可显式 javac / lsp / none
+    provider: ${AGENT_DIAGNOSTICS_PROVIDER:auto}
     max-items: ${AGENT_DIAGNOSTICS_MAX_ITEMS:20}
     max-chars: ${AGENT_DIAGNOSTICS_MAX_CHARS:8192}
     timeout-ms: ${AGENT_DIAGNOSTICS_TIMEOUT_MS:20000}
     max-files: ${AGENT_DIAGNOSTICS_MAX_FILES:5}
+    # 旧手动单服务器 LSP 模式（P5-05 兜底）；M1 起优先使用下方 agent.lsp 受控目录
     lsp:
       command: ${AGENT_DIAGNOSTICS_LSP_COMMAND:}
       args: ${AGENT_DIAGNOSTICS_LSP_ARGS:}
       language-id: ${AGENT_DIAGNOSTICS_LSP_LANGUAGE_ID:java}
+  # 【M1】本地 LSP 核心：内置受控目录 + 自动探测 + 按需安装（npm 类优先）
+  # 不读取仓库内命令配置，不默认让模型自由联网安装；语言服务器缺失时静默降级
+  lsp:
+    enabled: ${AGENT_LSP_ENABLED:true}
+    request-timeout-ms: ${AGENT_LSP_REQUEST_TIMEOUT_MS:10000}
+    initialize-timeout-ms: ${AGENT_LSP_INITIALIZE_TIMEOUT_MS:30000}
+    max-connections: ${AGENT_LSP_MAX_CONNECTIONS:4}
+    data-dir: ${AGENT_LSP_DATA_DIR:}          # 留空 = ${user.home}/.lunargold/lsp
+    reference-candidate-limit: ${AGENT_LSP_REFERENCE_CANDIDATE_LIMIT:12}
+    reference-timeout-ms: ${AGENT_LSP_REFERENCE_TIMEOUT_MS:30000}
+    repo-map-max-files: ${AGENT_LSP_REPO_MAP_MAX_FILES:40}
+    repo-map-timeout-ms: ${AGENT_LSP_REPO_MAP_TIMEOUT_MS:15000}
+    node-executable: ${AGENT_LSP_NODE_EXECUTABLE:}
+    install-timeout-ms: ${AGENT_LSP_INSTALL_TIMEOUT_MS:300000}
+    npm-registry: ${AGENT_LSP_NPM_REGISTRY:https://registry.npmjs.org}
   # 【P5-06】项目验证回路：命令来自工作区 .lunargold/verify.json，
   # 这里只控制全局开关、配置路径、重试上限与输出/超时兜底
   verify:
@@ -232,6 +279,9 @@ agent:
     source-scan-max-depth: ${AGENT_VERIFY_SOURCE_SCAN_MAX_DEPTH:12}
     source-scan-max-files: ${AGENT_VERIFY_SOURCE_SCAN_MAX_FILES:2000}
     source-scan-max-bytes: ${AGENT_VERIFY_SOURCE_SCAN_MAX_BYTES:10485760}
+    # M2：无 verify.json 时按构建文件/项目环境自动探测（Python venv、npm/pnpm/yarn、多步验证）
+    auto-detect: ${AGENT_VERIFY_AUTO_DETECT:true}
+    auto-detect-timeout-seconds: ${AGENT_VERIFY_AUTO_DETECT_TIMEOUT_SECONDS:300}
   # 【P5-04】repo map：工作区目录 + 关键符号摘要，替代原来的单层目录树；
   # 字符预算耗尽时截断并提示模型改用 list_dir / search_files
   repo-map:
@@ -280,7 +330,7 @@ agent:
 
 deepseek:
   # 主对话模型（ReAct 循环、工具调用）；也是未传 model 时的默认值
-  model: ${DEEPSEEK_MODEL:deepseek-chat}
+  model: ${DEEPSEEK_MODEL:}
   # 允许用户在对话框里切换的模型白名单，逗号分隔；留空 = 不限制（推荐）。
   # 多厂商接入后各账号可用模型名无法预知，硬编码白名单会把用户自己 Key 下的模型全部回落掉。
   allowed-models: ${DEEPSEEK_ALLOWED_MODELS:}
@@ -352,7 +402,7 @@ workspace:
     # 返回给模型的输出上限（字符），超出只保留头部并标记截断
     max-output-bytes: ${WORKSPACE_COMMAND_MAX_OUTPUT_BYTES:8192}
     # 可执行程序白名单，逗号分隔；不配置则用代码里的默认开发工具列表
-    allowed: ${WORKSPACE_COMMAND_ALLOWED:npm,npx,node,pnpm,yarn,git,mvn,mvnw,java,javac,gradle,gradlew,python,python3,pip,pip3,pytest,go,dotnet,cargo,make,cmake,tsc,vite}
+    allowed: ${WORKSPACE_COMMAND_ALLOWED:npm,npx,node,pnpm,yarn,poetry,uv,git,mvn,mvnw,java,javac,gradle,gradlew,python,python3,pip,pip3,pytest,go,dotnet,cargo,make,cmake,tsc,vite}
     # 执行模式：restricted=token 化 + 程序白名单（默认，Web/多租户/测试）；
     # shell=整条命令交给系统 shell，管道/串联/内联脚本可用（桌面端在 application-desktop.yml 覆盖）
     mode: ${WORKSPACE_COMMAND_MODE:restricted}
@@ -377,6 +427,14 @@ workspace:
       memory-limit-mb: ${WORKSPACE_COMMAND_SANDBOX_MEMORY_MB:4096}
       # Job 内并发进程数上限，0 = 不限；npm/mvn 会派生子进程，别设太小
       max-processes: ${WORKSPACE_COMMAND_SANDBOX_MAX_PROCESSES:64}
+    # M2：后台命令管理（开发服务器/watch/交互式命令）
+    background:
+      max-per-workspace: ${WORKSPACE_BACKGROUND_MAX_PER_WORKSPACE:8}
+      max-total: ${WORKSPACE_BACKGROUND_MAX_TOTAL:16}
+      max-buffer-chars: ${WORKSPACE_BACKGROUND_MAX_BUFFER_CHARS:65536}
+      max-lifetime-seconds: ${WORKSPACE_BACKGROUND_MAX_LIFETIME_SECONDS:1800}
+      stop-timeout-ms: ${WORKSPACE_BACKGROUND_STOP_TIMEOUT_MS:3000}
+      max-log-chars: ${WORKSPACE_BACKGROUND_MAX_LOG_CHARS:8000}
 
 app:
   version: ${APP_VERSION:0.1.4}

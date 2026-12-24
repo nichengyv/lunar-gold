@@ -76,7 +76,7 @@
 
 <script setup lang="ts">
 /**
- * Agent 指令面板（设置页 tab 内容，docs/agent-rules-files.md）：
+ * Agent 指令面板（设置页 tab 内容）：
  * 全局规则在 <数据目录>/rules/，项目规则在工作区 .lunargold/rules/，两边都是
  * 「多份 md 文件按文件名排序拼接注入」，面板只做列出 / 选中编辑 / 新建 / 删除。
  *

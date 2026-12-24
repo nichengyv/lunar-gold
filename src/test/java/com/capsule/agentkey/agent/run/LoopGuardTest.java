@@ -2,6 +2,8 @@ package com.capsule.agentkey.agent.run;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Set;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
@@ -142,6 +144,85 @@ class LoopGuardTest {
     }
 
     @Test
+    void 压缩后同一文件重读重新计数不再误判为翻页试探() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        for (int i = 0; i < 3; i++) {
+            guard.onToolCall("read_file", "{\"path\":\"/a.java\",\"offset\":" + i + "}");
+        }
+        guard.onCompactedReadPaths(Set.of("/a.java"));
+
+        for (int i = 3; i < 10; i++) {
+            LoopGuard.Signal signal = guard.onToolCall(
+                    "read_file", "{\"path\":\"/a.java\",\"offset\":" + i + "}");
+            assertFalse(signal.isStop(),
+                    "压缩把该文件原文移出窗口后，第 " + (i - 2) + " 次重读不应触发停止");
+        }
+    }
+
+    @Test
+    void 未发生压缩时同一文件累计八次仍会停止() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        LoopGuard.Signal stop = null;
+        for (int i = 0; i < 8; i++) {
+            stop = guard.onToolCall("read_file", "{\"path\":\"/a.java\",\"offset\":" + i + "}");
+        }
+        assertNotNull(stop);
+        assertTrue(stop.isStop());
+        assertEquals("REPEATED_FILE_READ", stop.reason());
+        assertEquals(8, stop.count());
+    }
+
+    @Test
+    void 反复被压缩丢失时每次重读都宽恕不累计到八次() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        int offset = 0;
+        for (int round = 0; round < 6; round++) {
+            for (int i = 0; i < 3; i++) {
+                LoopGuard.Signal signal = guard.onToolCall(
+                        "read_file", "{\"path\":\"/a.java\",\"offset\":" + (offset++) + "}");
+                assertFalse(signal.isStop(), "第 " + round + " 轮压缩丢失后的重读不应触发停止");
+            }
+            guard.onCompactedReadPaths(Set.of("/a.java"));
+        }
+    }
+
+    @Test
+    void 压缩宽恕只对下一次重读生效() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        for (int i = 0; i < 3; i++) {
+            guard.onToolCall("read_file", "{\"path\":\"/a.java\",\"offset\":" + i + "}");
+        }
+        guard.onCompactedReadPaths(Set.of("/a.java"));
+
+        assertFalse(guard.onToolCall("read_file", "{\"path\":\"/a.java\",\"offset\":10}").isStop(),
+                "压缩丢失后的第一次重读应被宽恕");
+
+        LoopGuard.Signal stop = null;
+        for (int i = 0; i < 8; i++) {
+            LoopGuard.Signal signal = guard.onToolCall(
+                    "read_file", "{\"path\":\"/a.java\",\"offset\":" + (20 + i) + "}");
+            if (signal.isStop()) {
+                stop = signal;
+                break;
+            }
+        }
+        assertNotNull(stop, "中间没有新的压缩丢失时，连续重读仍应累计到阈值停止");
+        assertEquals("REPEATED_FILE_READ", stop.reason());
+    }
+
+    @Test
+    void 压缩后原样重读同参数也不按连续重复停止() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        String args = "{\"path\":\"/a.java\"}";
+        guard.onToolCall("read_file", args);
+        for (int round = 0; round < 3; round++) {
+            guard.onCompactedReadPaths(Set.of("/a.java"));
+            LoopGuard.Signal signal = guard.onToolCall("read_file", args);
+            assertFalse(signal.isStop(), "压缩丢失后原样重读属于重新取证，不应按连续重复停止");
+        }
+    }
+
+    @Test
     void 阈值为零时关闭检测() {
         LoopGuard guard = new LoopGuard(0, 0);
 
@@ -150,5 +231,135 @@ class LoopGuardTest {
             assertFalse(guard.onFailure("read_file", "boom").isStop());
         }
         assertFalse(guard.onRoundEnd(false).isStop());
+    }
+
+    @Test
+    void 全局搜索预算第十二次软提示且只提示一次() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        for (int i = 1; i <= 11; i++) {
+            LoopGuard.Signal signal = guard.onToolCall("search_files", "{\"pattern\":\"p" + i + "\"}");
+            assertEquals(LoopGuard.Kind.NONE, signal.kind(), "第 " + i + " 次搜索不应提示");
+        }
+        LoopGuard.Signal nudge = guard.onToolCall("find_references", "{\"symbol\":\"CommandService\"}");
+        assertTrue(nudge.isNudge(), "find_references 也应计入全局搜索预算");
+        assertEquals("SEARCH_BUDGET", nudge.reason());
+        assertEquals(12, nudge.count());
+        assertTrue(nudge.message().contains("累计搜索 12 次"));
+        assertEquals(LoopGuard.Kind.NONE,
+                guard.onToolCall("search_files", "{\"pattern\":\"p12\"}").kind(),
+                "软提示只发一次");
+    }
+
+    @Test
+    void 全局搜索预算第二十五次强提示且只提示一次() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        LoopGuard.Signal signal = null;
+        for (int i = 1; i <= 25; i++) {
+            signal = guard.onToolCall("search_files", "{\"pattern\":\"p" + i + "\"}");
+            if (i > 12 && i < 25) {
+                assertEquals(LoopGuard.Kind.NONE, signal.kind(), "第 " + i + " 次不应重复提示");
+            }
+        }
+        assertNotNull(signal);
+        assertTrue(signal.isNudge());
+        assertEquals("SEARCH_BUDGET", signal.reason());
+        assertEquals(25, signal.count());
+        assertTrue(signal.message().contains("【重要】"));
+        assertEquals(LoopGuard.Kind.NONE,
+                guard.onToolCall("search_files", "{\"pattern\":\"p26\"}").kind(),
+                "强提示只发一次");
+    }
+
+    @Test
+    void 搜索四十次且连续八轮无生产性动作时停止() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        for (int i = 0; i < 40; i++) {
+            guard.onToolCall("search_files", "{\"pattern\":\"p" + i + "\"}");
+        }
+        for (int round = 0; round < 7; round++) {
+            assertFalse(guard.onRoundEnd(true).isStop(),
+                    "第 " + (round + 1) + " 轮未到 8 轮不应停止");
+        }
+        LoopGuard.Signal stop = guard.onRoundEnd(true);
+        assertTrue(stop.isStop());
+        assertEquals("SEARCH_BUDGET_EXCEEDED", stop.reason());
+        assertEquals(40, stop.count());
+    }
+
+    @Test
+    void 搜索四十次但有生产性动作时不停止() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        for (int i = 0; i < 40; i++) {
+            guard.onToolCall("search_files", "{\"pattern\":\"p" + i + "\"}");
+        }
+        for (int round = 0; round < 12; round++) {
+            guard.onProductiveAction();
+            assertFalse(guard.onRoundEnd(true).isStop(),
+                    "第 " + (round + 1) + " 轮有产出不应停止");
+        }
+    }
+
+    @Test
+    void 生产性动作会清零连续无产出轮数() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        for (int i = 0; i < 40; i++) {
+            guard.onToolCall("search_files", "{\"pattern\":\"p" + i + "\"}");
+        }
+        for (int round = 0; round < 7; round++) {
+            assertFalse(guard.onRoundEnd(true).isStop());
+        }
+        guard.onProductiveAction();
+        assertFalse(guard.onRoundEnd(true).isStop(), "有产出的轮次清零计数");
+        for (int round = 0; round < 7; round++) {
+            assertFalse(guard.onRoundEnd(true).isStop(), "清零后重新累计 7 轮仍未到 8 轮");
+        }
+        LoopGuard.Signal stop = guard.onRoundEnd(true);
+        assertTrue(stop.isStop());
+        assertEquals("SEARCH_BUDGET_EXCEEDED", stop.reason());
+    }
+
+    @Test
+    void 首次成功读取新文件算进展_纯阅读任务不会被误停() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        for (int i = 0; i < 40; i++) {
+            guard.onToolCall("search_files", "{\"pattern\":\"p" + i + "\"}");
+        }
+        for (int round = 0; round < 7; round++) {
+            assertFalse(guard.onRoundEnd(true).isStop());
+        }
+        guard.onReadFileSuccess("{\"path\":\"/new.java\"}");
+        assertFalse(guard.onRoundEnd(true).isStop(), "首次读取新文件算进展，计数清零");
+        for (int round = 0; round < 7; round++) {
+            assertFalse(guard.onRoundEnd(true).isStop(), "清零后重新累计 7 轮仍未到 8 轮");
+        }
+        LoopGuard.Signal stop = guard.onRoundEnd(true);
+        assertTrue(stop.isStop());
+        assertEquals("SEARCH_BUDGET_EXCEEDED", stop.reason());
+    }
+
+    @Test
+    void 重复读取已读文件不算进展() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        for (int i = 0; i < 40; i++) {
+            guard.onToolCall("search_files", "{\"pattern\":\"p" + i + "\"}");
+        }
+        guard.onReadFileSuccess("{\"path\":\"/a.java\"}");
+        assertFalse(guard.onRoundEnd(true).isStop());
+        for (int round = 0; round < 7; round++) {
+            guard.onReadFileSuccess("{\"path\":\"/a.java\"}");
+            assertFalse(guard.onRoundEnd(true).isStop(), "重复读同一文件不应清零计数");
+        }
+        LoopGuard.Signal stop = guard.onRoundEnd(true);
+        assertTrue(stop.isStop());
+        assertEquals("SEARCH_BUDGET_EXCEEDED", stop.reason());
+    }
+
+    @Test
+    void 非搜索工具不计入全局搜索预算() {
+        LoopGuard guard = new LoopGuard(3, 4);
+        for (int i = 0; i < 15; i++) {
+            LoopGuard.Signal signal = guard.onToolCall("read_file", "{\"path\":\"/dir/f" + i + ".txt\"}");
+            assertEquals(LoopGuard.Kind.NONE, signal.kind());
+        }
     }
 }

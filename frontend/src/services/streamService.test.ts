@@ -145,6 +145,32 @@ describe('streamChat', () => {
     ]);
   });
 
+  it('A2-P2：解析上下文压缩事件（水位、次数与拆分建议）', async () => {
+    const payloads = [
+      'event: context_compacted\ndata: {"count":2,"beforeTokens":186000,"afterTokens":72000,"levels":"L0+L2+L3","forced":false,"hint":false}\n\n',
+      'event: context_compacted\ndata: {"count":3,"beforeTokens":76000,"afterTokens":51000,"levels":"L1+L3","forced":false,"hint":true,"hintMessage":"建议新开会话或拆分子任务"}\n\n',
+      'event: done\ndata: {}\n\n'
+    ];
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(realBody(payloads), { status: 200 })));
+
+    const compactions: Array<Record<string, unknown>> = [];
+    await streamChat(
+      { message: 'hi' } as never,
+      {
+        onContextCompacted: (compaction) =>
+          compactions.push(compaction as unknown as Record<string, unknown>)
+      }
+    );
+
+    expect(compactions).toHaveLength(2);
+    expect(compactions[0]).toEqual(
+      expect.objectContaining({ count: 2, beforeTokens: 186000, afterTokens: 72000, hint: false })
+    );
+    expect(compactions[1]).toEqual(
+      expect.objectContaining({ count: 3, hint: true, hintMessage: '建议新开会话或拆分子任务' })
+    );
+  });
+
   it('R7c：子任务审批事件保留 childRunId 归属', async () => {
     const payloads = [
       'event: approval_required\ndata: {"approvalId":"ap-c","tool":"write_file","risk":"WRITE","runId":31,"subtaskId":"s1"}\n\n',

@@ -17,10 +17,14 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -56,6 +60,10 @@ public class ChangeSetService {
     private final WorkspaceFileService workspaceFileService;
     private final ObjectMapper mapper;
 
+    /** M3 blob 化：旧内容快照读取；Spring 自动注入，纯单测手工 new 时需 setBlobStore */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FileBlobStore blobStore;
+
     public ChangeSetService(PendingFileChangeRepository changeRepo,
                             AgentRunRepository runRepo,
                             AgentRunEventRepository eventRepo,
@@ -70,6 +78,10 @@ public class ChangeSetService {
         this.projectRepo = projectRepo;
         this.workspaceFileService = workspaceFileService;
         this.mapper = mapper;
+    }
+
+    public void setBlobStore(FileBlobStore blobStore) {
+        this.blobStore = blobStore;
     }
 
     // ---------------------------------------------------------------------
@@ -120,7 +132,7 @@ public class ChangeSetService {
             changeViews.add(new ChangeView(
                     change.getId(), runId, change.getTurnId(), change.getFilePath(), change.getAction(),
                     change.getSource(), change.getAdditions(), change.getDeletions(), change.getDiffText(),
-                    change.getStatus(), change.getCreateTime()));
+                    change.getStatus(), change.getCreateTime(), change.getRevertUnsupportedReason()));
             if (owner != null) {
                 owner.files++;
                 owner.additions += nullSafe(change.getAdditions());
@@ -578,64 +590,475 @@ public class ChangeSetService {
         return applyReverts(pending, accepted);
     }
 
-    private RevertResult applyReverts(List<PendingFileChange> pending, long skippedAccepted) {
-        int count = 0;
-        int failed = 0;
-        List<Conflict> conflicts = new ArrayList<>();
-        for (PendingFileChange change : pending) {
-            RevertOutcome outcome = revertOne(change);
-            if (outcome == null) {
-                change.setStatus("REVERTED");
-                changeRepo.save(change);
-                count++;
-            } else if (outcome.conflict) {
-                conflicts.add(new Conflict(change.getId(), change.getFilePath(), outcome.reason));
-            } else {
-                failed++;
-                conflicts.add(new Conflict(change.getId(), change.getFilePath(), outcome.reason));
-            }
-        }
-        return new RevertResult(failed == 0, count, failed, (int) skippedAccepted, conflicts);
+    /** 撤回模拟中的虚拟文件状态；content 仅旧全文记录需要时加载，blob/patch 链只维护 hash */
+    private static final class VirtualFile {
+        boolean exists;
+        String content;
+        String hash;
     }
 
-    private RevertOutcome revertOne(PendingFileChange change) {
-        try {
-            Project project = projectRepo.findById(change.getProjectId()).orElse(null);
+    /** 撤回计划中的一步：write / delete / noop / patch / blob */
+    private static final class RevertPlan {
+        final PendingFileChange change;
+        final Path target;
+        final String key;
+        final String content;
+        final boolean delete;
+        final boolean noop;
+        final List<FileInversePatch.Step> patchSteps;
+        final String blobHash;
+
+        private RevertPlan(PendingFileChange change, Path target, String key, String content,
+                           boolean delete, boolean noop, List<FileInversePatch.Step> patchSteps,
+                           String blobHash) {
+            this.change = change;
+            this.target = target;
+            this.key = key;
+            this.content = content;
+            this.delete = delete;
+            this.noop = noop;
+            this.patchSteps = patchSteps;
+            this.blobHash = blobHash;
+        }
+
+        static RevertPlan write(PendingFileChange change, Path target, String key, String content) {
+            return new RevertPlan(change, target, key, content, false, false, null, null);
+        }
+
+        static RevertPlan delete(PendingFileChange change, Path target, String key) {
+            return new RevertPlan(change, target, key, null, true, false, null, null);
+        }
+
+        static RevertPlan noop(PendingFileChange change, Path target, String key) {
+            return new RevertPlan(change, target, key, null, false, true, null, null);
+        }
+
+        static RevertPlan patch(PendingFileChange change, Path target, String key,
+                                List<FileInversePatch.Step> steps) {
+            return new RevertPlan(change, target, key, null, false, false, steps, null);
+        }
+
+        static RevertPlan blob(PendingFileChange change, Path target, String key, String blobHash) {
+            return new RevertPlan(change, target, key, null, false, false, null, blobHash);
+        }
+
+        boolean isPatch() {
+            return patchSteps != null;
+        }
+
+        boolean isBlob() {
+            return blobHash != null;
+        }
+    }
+
+    /** 新路径：旧内容快照 blob 记录 */
+    private static boolean isBlobChange(PendingFileChange change) {
+        return change != null && change.getOldBlobHash() != null
+                && !change.getOldBlobHash().isBlank();
+    }
+
+    /** 新路径：新建文件记录（不存 newContent，仅存 newHash） */
+    private static boolean isBlobCreate(PendingFileChange change) {
+        return change != null && "create".equalsIgnoreCase(change.getAction())
+                && change.getOldBlobHash() == null && change.getOldContent() == null
+                && change.getNewContent() == null
+                && (change.getInversePatch() == null || change.getInversePatch().isBlank())
+                && change.getNewHash() != null && !change.getNewHash().isBlank();
+    }
+
+    /** 旧路径（只读兼容）：大文件逆补丁记录 */
+    private static boolean isPatchChange(PendingFileChange change) {
+        return change != null && change.getOldBlobHash() == null
+                && "modify".equalsIgnoreCase(change.getAction())
+                && change.getOldContent() == null && change.getNewContent() == null
+                && change.getInversePatch() != null && !change.getInversePatch().isBlank();
+    }
+
+    /**
+     * 撤回一批变更（一个 turn / run / session / project 范围）。
+     *
+     * <p>先按“从新到旧”在虚拟文件状态上模拟完整撤回链并收集冲突；任一变更冲突或校验失败时
+     * 整批不写入、状态不变。全部通过后先把写操作落到临时文件，再逐个原子提交；
+     * 提交中途失败时按初始快照恢复已改文件并清理临时文件，避免出现部分撤回。</p>
+     */
+    private RevertResult applyReverts(List<PendingFileChange> pending, long skippedAccepted) {
+        if (pending.isEmpty()) {
+            return new RevertResult(true, 0, 0, (int) skippedAccepted, List.of());
+        }
+        List<Conflict> conflicts = new ArrayList<>();
+        List<RevertPlan> plans = new ArrayList<>();
+        Map<String, VirtualFile> virtualStates = new LinkedHashMap<>();
+        Map<String, Boolean> initiallyExists = new LinkedHashMap<>();
+        Map<String, Path> targets = new LinkedHashMap<>();
+        Map<String, Path> roots = new LinkedHashMap<>();
+        Map<String, String> relativePaths = new LinkedHashMap<>();
+        Map<Long, Project> projectCache = new LinkedHashMap<>();
+
+        for (PendingFileChange change : pending) {
+            Project project = projectCache.get(change.getProjectId());
+            if (!projectCache.containsKey(change.getProjectId())) {
+                project = projectRepo.findById(change.getProjectId()).orElse(null);
+                projectCache.put(change.getProjectId(), project);
+            }
             if (project == null || project.getWorkspacePath() == null
                     || project.getWorkspacePath().isBlank()) {
-                return new RevertOutcome(false, "项目或工作区路径不存在");
+                conflicts.add(new Conflict(change.getId(), change.getFilePath(), "项目或工作区路径不存在"));
+                continue;
             }
             Path root = Paths.get(project.getWorkspacePath());
-            Path file = workspaceFileService.resolveInWorkspace(root, change.getFilePath());
-            boolean exists = Files.isRegularFile(file);
-            String current = exists ? Files.readString(file, StandardCharsets.UTF_8) : null;
+            Path file;
+            try {
+                file = workspaceFileService.resolveInWorkspace(root, change.getFilePath());
+            } catch (Exception e) {
+                conflicts.add(new Conflict(change.getId(), change.getFilePath(), "撤回失败：" + e.getMessage()));
+                continue;
+            }
+            String relative = root.toAbsolutePath().normalize()
+                    .relativize(file.toAbsolutePath().normalize()).toString().replace('\\', '/');
+            String key = root.toAbsolutePath().normalize() + "|" + relative;
+            targets.putIfAbsent(key, file);
+            roots.putIfAbsent(key, root);
+            relativePaths.putIfAbsent(key, relative);
 
+            if (change.getRevertUnsupportedReason() != null
+                    && !change.getRevertUnsupportedReason().isBlank()) {
+                conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                        change.getRevertUnsupportedReason()));
+                continue;
+            }
+
+            VirtualFile state = virtualStates.get(key);
+            if (state == null) {
+                state = new VirtualFile();
+                boolean exists = Files.isRegularFile(file);
+                state.exists = exists;
+                if (exists) {
+                    try {
+                        state.hash = WorkspaceFileService.computeFileState(file).sha256();
+                    } catch (Exception e) {
+                        conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                                "读取文件失败：" + e.getMessage()));
+                        continue;
+                    }
+                }
+                virtualStates.put(key, state);
+                initiallyExists.putIfAbsent(key, exists);
+            }
+
+            if (isBlobChange(change)) {
+                String blobHash = change.getOldBlobHash();
+                String oldHash = change.getOldHash();
+                if (blobStore == null) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "旧内容快照服务不可用，无法撤回"));
+                    continue;
+                }
+                if (oldHash != null && !oldHash.isBlank()
+                        && !oldHash.equalsIgnoreCase(blobHash)) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "旧内容快照与编辑前 hash 不一致，无法撤回"));
+                    continue;
+                }
+                if (!blobStore.exists(root, blobHash)) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "旧内容快照不存在，无法撤回"));
+                    continue;
+                }
+                if ("delete".equalsIgnoreCase(change.getAction())) {
+                    if (state.exists) {
+                        if (state.hash != null && state.hash.equalsIgnoreCase(blobHash)) {
+                            plans.add(RevertPlan.noop(change, file, key));
+                        } else {
+                            conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                                    "文件在 Agent 删除后被外部重建"));
+                        }
+                        continue;
+                    }
+                    plans.add(RevertPlan.blob(change, file, key, blobHash));
+                    state.exists = true;
+                    state.content = null;
+                    state.hash = blobHash;
+                    continue;
+                }
+                if (!state.exists) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "文件在 Agent 修改后被外部删除"));
+                    continue;
+                }
+                if (change.getNewHash() == null || change.getNewHash().isBlank()
+                        || state.hash == null || !state.hash.equalsIgnoreCase(change.getNewHash())) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "文件在 Agent 修改后被外部改动"));
+                    continue;
+                }
+                plans.add(RevertPlan.blob(change, file, key, blobHash));
+                state.exists = true;
+                state.content = null;
+                state.hash = blobHash;
+                continue;
+            }
+
+            if (isBlobCreate(change)) {
+                if (!state.exists) {
+                    plans.add(RevertPlan.noop(change, file, key));
+                    continue;
+                }
+                if (state.hash == null || !state.hash.equalsIgnoreCase(change.getNewHash())) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "文件在 Agent 新建后被外部修改"));
+                    continue;
+                }
+                plans.add(RevertPlan.delete(change, file, key));
+                state.exists = false;
+                state.content = null;
+                state.hash = null;
+                continue;
+            }
+
+            if (isPatchChange(change)) {
+                // 旧逆补丁记录只读兼容：仍然按 hash 链式校验，与新 blob 记录可以混合撤回
+                if (!state.exists) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "文件在 Agent 修改后被外部删除"));
+                    continue;
+                }
+                if (change.getNewHash() == null || change.getNewHash().isBlank()
+                        || state.hash == null || !change.getNewHash().equalsIgnoreCase(state.hash)) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "文件在 Agent 修改后被外部改动"));
+                    continue;
+                }
+                if (change.getOldHash() == null || change.getOldHash().isBlank()) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "逆补丁缺少编辑前 hash，无法校验撤回结果"));
+                    continue;
+                }
+                FileInversePatch patch;
+                try {
+                    patch = FileInversePatch.parse(change.getInversePatch());
+                } catch (Exception e) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "逆补丁记录损坏：" + e.getMessage()));
+                    continue;
+                }
+                if (patch.steps().isEmpty()) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "逆补丁记录为空，无法撤回"));
+                    continue;
+                }
+                plans.add(RevertPlan.patch(change, file, key, patch.revertSteps()));
+                state.exists = true;
+                state.content = null;
+                state.hash = change.getOldHash();
+                continue;
+            }
+
+            // 旧全文记录只读兼容（新建/修改/删除）
             if (change.getOldContent() == null) {
-                if (!exists) {
-                    return null;
+                if (!state.exists) {
+                    plans.add(RevertPlan.noop(change, file, key));
+                    continue;
                 }
-                if (!sameContent(current, change.getNewContent())) {
-                    return new RevertOutcome(true, "文件在 Agent 新建后被外部修改");
+                if (!matchesContent(state, change.getNewContent())) {
+                    conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                            "文件在 Agent 新建后被外部修改"));
+                    continue;
                 }
-                Files.deleteIfExists(file);
-                return null;
+                plans.add(RevertPlan.delete(change, file, key));
+                state.exists = false;
+                state.content = null;
+                state.hash = null;
+                continue;
             }
 
             boolean deleteAction = "delete".equalsIgnoreCase(change.getAction());
-            if (!exists && !deleteAction) {
-                return new RevertOutcome(true, "文件在 Agent 修改后被外部删除");
+            if (!state.exists && !deleteAction) {
+                conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                        "文件在 Agent 修改后被外部删除"));
+                continue;
             }
-            if (exists && !sameContent(current, change.getNewContent())) {
-                return new RevertOutcome(true, deleteAction
-                        ? "文件在 Agent 删除后被外部重建"
-                        : "文件在 Agent 修改后被外部改动");
+            if (state.exists && !matchesContent(state, change.getNewContent())) {
+                conflicts.add(new Conflict(change.getId(), change.getFilePath(),
+                        deleteAction ? "文件在 Agent 删除后被外部重建" : "文件在 Agent 修改后被外部改动"));
+                continue;
             }
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, change.getOldContent(), StandardCharsets.UTF_8);
-            return null;
+            plans.add(RevertPlan.write(change, file, key, change.getOldContent()));
+            state.exists = true;
+            state.content = change.getOldContent();
+            state.hash = WorkspaceFileService.sha256Hex(
+                    change.getOldContent() == null ? "" : change.getOldContent());
+        }
+
+        if (!conflicts.isEmpty()) {
+            // 任一处外部改动/校验失败：整批不写，状态保持 PENDING
+            return new RevertResult(false, 0, conflicts.size(), (int) skippedAccepted, conflicts);
+        }
+
+        Map<RevertPlan, Path> stagedTemps = new java.util.IdentityHashMap<>();
+        List<Path> allTemps = new ArrayList<>();
+        List<RevertPlan> executed = new ArrayList<>();
+        Map<String, Path> backups = new LinkedHashMap<>();
+        RevertPlan currentPlan = null;
+        try {
+            // 对所有会改动/删除的初始文件做备份（含大文件 blob/patch 路径），提交中途失败时恢复
+            for (String key : targets.keySet()) {
+                if (!Boolean.TRUE.equals(initiallyExists.get(key))) {
+                    continue;
+                }
+                Path target = targets.get(key);
+                if (!Files.isRegularFile(target)) {
+                    continue;
+                }
+                Path backup = Files.createTempFile(target.getParent(), ".agentkey-revert-bak-", ".tmp");
+                Files.copy(target, backup, StandardCopyOption.REPLACE_EXISTING);
+                backups.put(key, backup);
+                allTemps.add(backup);
+            }
+            // 先把所有写操作落到同目录临时文件，失败时磁盘尚未被改动
+            Map<String, Path> lastTempByKey = new LinkedHashMap<>();
+            for (RevertPlan plan : plans) {
+                if (plan.noop || plan.delete) {
+                    continue;
+                }
+                Path temp;
+                if (plan.isBlob()) {
+                    temp = blobStore.stageRestore(roots.get(plan.key), plan.blobHash, plan.target);
+                } else if (plan.isPatch()) {
+                    Path source = lastTempByKey.getOrDefault(plan.key, plan.target);
+                    temp = workspaceFileService.stageInversePatch(source, plan.target, plan.patchSteps);
+                } else {
+                    temp = stageRevertTemp(plan.target, plan.content);
+                }
+                lastTempByKey.put(plan.key, temp);
+                stagedTemps.put(plan, temp);
+                allTemps.add(temp);
+            }
+            // 再逐个提交：写操作原子替换，删除操作直接删
+            for (RevertPlan plan : plans) {
+                currentPlan = plan;
+                if (plan.noop) {
+                    executed.add(plan);
+                } else if (plan.delete) {
+                    Files.deleteIfExists(plan.target);
+                    executed.add(plan);
+                } else {
+                    commitRevert(stagedTemps.get(plan), plan.target);
+                    executed.add(plan);
+                }
+            }
         } catch (Exception e) {
-            log.warn("撤回文件失败 id={}, path={}: {}", change.getId(), change.getFilePath(), e.getMessage());
-            return new RevertOutcome(false, "撤回失败：" + e.getMessage());
+            Set<String> restoreKeys = new LinkedHashSet<>();
+            for (RevertPlan done : executed) {
+                restoreKeys.add(done.key);
+            }
+            if (currentPlan != null) {
+                restoreKeys.add(currentPlan.key);
+            }
+            for (String key : restoreKeys) {
+                Path backup = backups.get(key);
+                if (backup != null && Files.exists(backup)) {
+                    restoreFromBackup(targets.get(key), backup);
+                } else if (Boolean.FALSE.equals(initiallyExists.get(key))) {
+                    try {
+                        Files.deleteIfExists(targets.get(key));
+                    } catch (IOException ignored) {
+                        // 忽略清理失败
+                    }
+                } else {
+                    log.error("撤回失败后的回滚缺少备份，请人工检查 {}", targets.get(key));
+                }
+                workspaceFileService.rememberFileState(roots.get(key).toString(), relativePaths.get(key));
+            }
+            cleanupTemps(allTemps);
+            Long failedId = currentPlan != null ? currentPlan.change.getId()
+                    : plans.isEmpty() ? null : plans.get(0).change.getId();
+            String failedPath = currentPlan != null ? currentPlan.change.getFilePath()
+                    : plans.isEmpty() ? null : plans.get(0).change.getFilePath();
+            log.warn("撤回失败并回滚 id={}, path={}: {}", failedId, failedPath, e.getMessage());
+            List<Conflict> resultConflicts = new ArrayList<>(conflicts);
+            resultConflicts.add(new Conflict(failedId, failedPath, "撤回失败，已回滚已修改文件：" + e.getMessage()));
+            return new RevertResult(false, 0, 1, (int) skippedAccepted, resultConflicts);
+        }
+        cleanupTemps(allTemps);
+
+        int count = 0;
+        for (RevertPlan plan : plans) {
+            plan.change.setStatus("REVERTED");
+            changeRepo.save(plan.change);
+            count++;
+        }
+        for (String key : relativePaths.keySet()) {
+            workspaceFileService.rememberFileState(roots.get(key).toString(), relativePaths.get(key));
+        }
+        return new RevertResult(true, count, 0, (int) skippedAccepted, conflicts);
+    }
+
+    private boolean matchesContent(VirtualFile state, String expected) {
+        if (!state.exists || expected == null) {
+            return false;
+        }
+        if (state.content != null) {
+            return sameContent(state.content, expected);
+        }
+        return state.hash != null
+                && state.hash.equalsIgnoreCase(WorkspaceFileService.sha256Hex(expected));
+    }
+
+    /** 撤回写操作的临时文件；包可见便于测试故障注入 */
+    void commitRevert(Path temp, Path target) throws IOException {
+        moveReplacing(temp, target);
+    }
+
+    private static void moveReplacing(Path temp, Path target) throws IOException {
+        try {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private Path stageRevertTemp(Path target, String content) throws IOException {
+        Path parent = target.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Path temp = Files.createTempFile(parent, ".agentkey-revert-", ".tmp");
+        try {
+            Files.writeString(temp, content == null ? "" : content, StandardCharsets.UTF_8,
+                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+            return temp;
+        } catch (IOException | RuntimeException e) {
+            try {
+                Files.deleteIfExists(temp);
+            } catch (IOException ignored) {
+                // 忽略临时文件清理失败
+            }
+            throw e;
+        }
+    }
+
+    private void restoreFromBackup(Path target, Path backup) {
+        if (target == null || backup == null) {
+            return;
+        }
+        try {
+            Path parent = target.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            Files.copy(backup, target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (Exception e) {
+            log.error("大文件撤回失败后的备份恢复失败 {}: {}", target, e.getMessage());
+        }
+    }
+
+    private void cleanupTemps(List<Path> temps) {
+        for (Path temp : temps) {
+            try {
+                Files.deleteIfExists(temp);
+            } catch (IOException cleanupError) {
+                log.warn("临时文件清理失败 {}: {}", temp, cleanupError.getMessage());
+            }
         }
     }
 
@@ -802,7 +1225,7 @@ public class ChangeSetService {
 
     public record ChangeView(Long id, Long runId, String turnId, String filePath, String action,
                              String source, Integer additions, Integer deletions, String diffText,
-                             String status, LocalDateTime createTime) {
+                             String status, LocalDateTime createTime, String revertUnsupportedReason) {
     }
 
     public record Totals(int files, int additions, int deletions, int pending, int accepted, int reverted) {
@@ -819,9 +1242,6 @@ public class ChangeSetService {
 
     public record RevertResult(boolean ok, int count, int failed, int skippedAccepted,
                                List<Conflict> conflicts) {
-    }
-
-    private record RevertOutcome(boolean conflict, String reason) {
     }
 
     private static final class RunAggregate {

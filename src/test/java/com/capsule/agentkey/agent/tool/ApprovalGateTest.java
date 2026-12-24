@@ -68,6 +68,24 @@ class ApprovalGateTest {
     }
 
     @Test
+    void 自动档下串联危险命令仍需审批而普通测试命令放行() {
+        String normal = "{\"command\":\"mvn test\"}";
+        assertFalse(gate.assess("run_command", normal, AgentPolicy.Permission.AUTO, 1L)
+                .requiresApproval(), "普通测试命令不能增加审批打扰");
+        String chained = "{\"command\":\"echo ok && rm -rf build\"}";
+        assertTrue(gate.assess("run_command", chained, AgentPolicy.Permission.AUTO, 1L)
+                .requiresApproval(), "串联的递归删除必须审批");
+        String db = "{\"command\":\"psql -c 'drop table users'\"}";
+        assertTrue(gate.assess("run_command", db, AgentPolicy.Permission.AUTO, 1L)
+                .requiresApproval(), "数据库破坏操作必须审批");
+        String forcePush = "{\"command\":\"git -C repo push -f origin main\"}";
+        assertTrue(gate.assess("run_command", forcePush, AgentPolicy.Permission.AUTO, 1L)
+                .requiresApproval(), "强推必须审批");
+        assertFalse(gate.assess("run_command", "{\"command\":\"git status\"}",
+                AgentPolicy.Permission.AUTO, 1L).requiresApproval());
+    }
+
+    @Test
     void 普通删除在自动档不需要审批() {
         ApprovalGate.Risk risk = gate.assess("delete_file",
                 "{\"path\":\"a.txt\"}", AgentPolicy.Permission.AUTO, 1L);

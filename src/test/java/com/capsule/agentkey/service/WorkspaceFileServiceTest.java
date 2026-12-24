@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -35,6 +36,8 @@ class WorkspaceFileServiceTest {
         ReflectionTestUtils.setField(service, "maxSearchResults", 50);
         ReflectionTestUtils.setField(service, "maxScanFiles", 20000);
         ReflectionTestUtils.setField(service, "maxListDepth", 64);
+        ReflectionTestUtils.setField(service, "maxEditBytes", 16L * 1024 * 1024);
+        ReflectionTestUtils.setField(service, "maxSearchMillis", 60000L);
     }
 
     @Test
@@ -106,10 +109,10 @@ class WorkspaceFileServiceTest {
     }
 
     @Test
-    void 超过写上限的文件拒绝编辑且保持原样() throws Exception {
+    void 超过编辑上限的文件拒绝编辑且保持原样() throws Exception {
         String original = "x".repeat(4096);
         Files.writeString(workspace.resolve("Huge.java"), original);
-        ReflectionTestUtils.setField(service, "maxWriteBytes", 1024);
+        ReflectionTestUtils.setField(service, "maxEditBytes", 1024L);
 
         assertThrows(BusinessException.class,
                 () -> service.editFile(workspace.toString(), "Huge.java", "x", "y", false));
@@ -117,11 +120,61 @@ class WorkspaceFileServiceTest {
     }
 
     @Test
+    void 超过写上限但未超编辑上限的文件仍可流式编辑() throws Exception {
+        String original = "a".repeat(2000) + "TARGET" + "b".repeat(2000);
+        Files.writeString(workspace.resolve("Big.java"), original);
+        // 旧实现用 maxWriteBytes 限制编辑导致大文件无法局部修改；现在走流式路径
+        ReflectionTestUtils.setField(service, "maxWriteBytes", 1024);
+
+        WorkspaceFileService.EditOutcome outcome =
+                service.editFile(workspace.toString(), "Big.java", "TARGET", "DONE", false);
+
+        assertEquals(1, outcome.replaced());
+        assertEquals("a".repeat(2000) + "DONE" + "b".repeat(2000),
+                Files.readString(workspace.resolve("Big.java")));
+    }
+
+    @Test
+    void 流式编辑支持跨缓冲区边界匹配与全部替换() throws Exception {
+        String marker = "CROSS_BUFFER_NEEDLE";
+        StringBuilder sb = new StringBuilder();
+        sb.append("x".repeat(8190)).append(marker).append("y".repeat(100));
+        sb.append("\n").append(marker).append("\n");
+        Files.writeString(workspace.resolve("Cross.java"), sb.toString());
+
+        WorkspaceFileService.EditOutcome outcome =
+                service.editFile(workspace.toString(), "Cross.java", marker, "REPLACED", true);
+
+        assertEquals(2, outcome.occurrences());
+        assertEquals(2, outcome.replaced());
+        String content = Files.readString(workspace.resolve("Cross.java"));
+        assertFalse(content.contains(marker));
+        assertEquals("x".repeat(8190) + "REPLACED" + "y".repeat(100) + "\nREPLACED\n", content);
+    }
+
+    @Test
     void 按行区间读取返回带行号的片段() throws Exception {
         Files.writeString(workspace.resolve("Demo.java"), "line1\nline2\nline3\nline4\n");
 
+        // 小文件（未超 100KB）也必须遵守 offset/limit，不能把整文件塞回上下文
         assertEquals("2| line2\n3| line3\n",
                 service.readFile(workspace.toString(), "Demo.java", 2, 2));
+    }
+
+    @Test
+    void 只传limit时从第一行开始截取() throws Exception {
+        Files.writeString(workspace.resolve("Demo.java"), "line1\nline2\nline3\nline4\n");
+
+        assertEquals("1| line1\n2| line2\n",
+                service.readFile(workspace.toString(), "Demo.java", null, 2));
+    }
+
+    @Test
+    void 不传offset和limit时仍返回完整内容() throws Exception {
+        Files.writeString(workspace.resolve("Demo.java"), "line1\nline2\nline3\nline4\n");
+
+        assertEquals("line1\nline2\nline3\nline4\n",
+                service.readFile(workspace.toString(), "Demo.java", null, null));
     }
 
     @Test
@@ -133,15 +186,29 @@ class WorkspaceFileServiceTest {
     }
 
     @Test
-    void 编辑默认只替换第一处并报告匹配数() throws Exception {
+    void 多处匹配默认拒绝并给出行号与replaceAll提示() throws Exception {
         Files.writeString(workspace.resolve("Demo.txt"), "a a a");
 
-        WorkspaceFileService.EditOutcome outcome =
-                service.editFile(workspace.toString(), "Demo.txt", "a", "b", false);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.editFile(workspace.toString(), "Demo.txt", "a", "b", false));
 
-        assertEquals(3, outcome.occurrences());
-        assertEquals(1, outcome.replaced());
-        assertEquals("b a a", Files.readString(workspace.resolve("Demo.txt")));
+        assertTrue(ex.getMessage().contains("3 处"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("第 1 行"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("replaceAll=true"), ex.getMessage());
+        assertEquals("a a a", Files.readString(workspace.resolve("Demo.txt")));
+        assertEquals(0, workspace.toFile().listFiles((d, name) -> name.startsWith(".agentkey-edit-")).length);
+    }
+
+    @Test
+    void 多处跨行匹配拒绝时列出不同行号() throws Exception {
+        Files.writeString(workspace.resolve("Multi.java"),
+                "int a = 1;\nvoid run() { a = 2; }\nvoid other() { a = 3; }\n");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.editFile(workspace.toString(), "Multi.java", "a = ", "b = ", false));
+
+        assertTrue(ex.getMessage().contains("3 处"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("1、2、3"), ex.getMessage());
     }
 
     @Test
@@ -175,6 +242,17 @@ class WorkspaceFileServiceTest {
     }
 
     @Test
+    void 超长搜索内容报错给出可操作提示() {
+        String longPattern = "method".repeat(100);
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.searchInFiles(workspace.toString(), longPattern, null, true));
+        assertTrue(ex.getMessage().contains("上限 500"), "报错应写明上限：" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("拆成多个"), "报错应提示拆分搜索：" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("read_file"), "报错应提示可直接读文件：" + ex.getMessage());
+        assertTrue(ex.getMessage().contains("regex=true"), "报错应说明 OR 需要 regex=true：" + ex.getMessage());
+    }
+
+    @Test
     void 深层目录中的文件仍可被检索到() throws Exception {
         Path deep = workspace.resolve("a/b/c/d/e/f/g/h/i/j/k");
         Files.createDirectories(deep);
@@ -184,6 +262,66 @@ class WorkspaceFileServiceTest {
 
         assertEquals(1, hits.size());
         assertEquals("a/b/c/d/e/f/g/h/i/j/k/Deep.java", hits.get(0).file());
+    }
+
+    @Test
+    void 搜索和查找统一跳过忽略目录与锁文件() throws Exception {
+        Files.createDirectories(workspace.resolve("src"));
+        Files.createDirectories(workspace.resolve("node_modules/pkg"));
+        Files.createDirectories(workspace.resolve(".venv/lib"));
+        Files.writeString(workspace.resolve("src/App.java"), "needle");
+        Files.writeString(workspace.resolve("node_modules/pkg/a.js"), "needle");
+        Files.writeString(workspace.resolve(".venv/lib/a.py"), "needle");
+        Files.writeString(workspace.resolve("package-lock.json"), "{\"x\":\"needle\"}");
+        Files.writeString(workspace.resolve("src/Sub.java"), "needle");
+
+        WorkspaceFileService.SearchOutcome outcome =
+                service.searchFiles(workspace.toString(), "needle", null, false);
+
+        assertEquals(2, outcome.hits().size());
+        assertEquals(List.of("src/App.java", "src/Sub.java"),
+                outcome.hits().stream().map(WorkspaceFileService.SearchHit::file).sorted().toList());
+
+        var glob = service.findFilesByGlob(workspace.toString(), "**/*", "", 50);
+        assertTrue(glob.files().stream().noneMatch(n ->
+                n.relativePath().contains("node_modules") || n.relativePath().contains(".venv")
+                        || n.relativePath().equals("package-lock.json")), glob.files().toString());
+        var byName = service.findFilesByName(workspace.toString(), "a", 50);
+        assertTrue(byName.stream().noneMatch(n -> n.relativePath().contains("node_modules")
+                || n.relativePath().contains(".venv")), byName.toString());
+    }
+
+    @Test
+    void 搜索达到时间预算时提前停止并标记原因() throws Exception {
+        for (int i = 0; i < 6; i++) {
+            Files.writeString(workspace.resolve("F" + i + ".java"), "needle");
+        }
+        ReflectionTestUtils.setField(service, "maxSearchMillis", 10L);
+        java.util.concurrent.atomic.AtomicLong ticks = new java.util.concurrent.atomic.AtomicLong(0);
+        // 每次读取时钟前进 6ms：首次取 deadline 后第二轮检查即超预算
+        service.setNanoClock(() -> ticks.addAndGet(6_000_000L));
+
+        WorkspaceFileService.SearchOutcome outcome =
+                service.searchFiles(workspace.toString(), "needle", "*.java", false);
+
+        assertTrue(outcome.truncated());
+        assertTrue(outcome.stopReason() != null && outcome.stopReason().contains("时间预算"), outcome.stopReason());
+        assertTrue(outcome.scannedFiles() < 6, "应提前停止，实际扫描 " + outcome.scannedFiles());
+    }
+
+    @Test
+    void glob查找达到时间预算时标记原因() throws Exception {
+        for (int i = 0; i < 6; i++) {
+            Files.writeString(workspace.resolve("G" + i + ".java"), "class G" + i + " {}");
+        }
+        ReflectionTestUtils.setField(service, "maxSearchMillis", 10L);
+        java.util.concurrent.atomic.AtomicLong ticks = new java.util.concurrent.atomic.AtomicLong(0);
+        service.setNanoClock(() -> ticks.addAndGet(6_000_000L));
+
+        var outcome = service.findFilesByGlob(workspace.toString(), "*.java", "", 50);
+
+        assertTrue(outcome.truncated());
+        assertTrue(outcome.stopReason() != null && outcome.stopReason().contains("时间预算"), outcome.stopReason());
     }
 
     @Test
@@ -343,8 +481,185 @@ class WorkspaceFileServiceTest {
         assertEquals("alpha", Files.readString(workspace.resolve("A.java")));
         assertEquals("beta", Files.readString(workspace.resolve("B.java")));
         try (Stream<Path> files = Files.list(workspace)) {
-            assertTrue(files.noneMatch(p -> p.getFileName().toString().startsWith(".agentkey-edit-")));
+            assertTrue(files.noneMatch(p -> p.getFileName().toString().startsWith(".agentkey-")));
         }
+    }
+
+    @Test
+    void 批量编辑提交失败时恢复并保持原文件mtime与快照一致() throws Exception {
+        Path a = workspace.resolve("A.java");
+        Files.writeString(a, "alpha");
+        Files.writeString(workspace.resolve("B.java"), "beta");
+        // 读取建立快照，后续即使回滚恢复也不应误报外部修改
+        service.readFile(workspace.toString(), "A.java");
+        long mtimeBefore = Files.getLastModifiedTime(a).toMillis();
+        WorkspaceFileService failing = new WorkspaceFileService() {
+            private int commits = 0;
+
+            @Override
+            void commit(Path temp, Path target) throws IOException {
+                if (++commits == 2) throw new IOException("模拟磁盘写入失败");
+                super.commit(temp, target);
+            }
+        };
+        ReflectionTestUtils.setField(failing, "maxEditBytes", 16L * 1024 * 1024);
+        failing.readFile(workspace.toString(), "A.java");
+
+        assertThrows(BusinessException.class, () -> failing.editFiles(workspace.toString(), List.of(
+                new WorkspaceFileService.BatchEdit("A.java", "alpha", "ALPHA", false),
+                new WorkspaceFileService.BatchEdit("B.java", "beta", "BETA", false))));
+
+        assertEquals("alpha", Files.readString(a));
+        assertEquals(mtimeBefore, Files.getLastModifiedTime(a).toMillis());
+        // 回滚后继续编辑不应把内部回滚误判成外部修改
+        var out = failing.editFiles(workspace.toString(), List.of(
+                new WorkspaceFileService.BatchEdit("A.java", "alpha", "ALPHA2", false)));
+        assertEquals(1, out.size());
+        assertEquals("ALPHA2", Files.readString(a));
+    }
+
+    @Test
+    void 批量编辑支持超过写上限的大文件与同文件多步替换() throws Exception {
+        String head = "a".repeat(600 * 1024);
+        String tail = "b".repeat(600 * 1024);
+        Files.writeString(workspace.resolve("Big.java"), head + "TOKEN_ONE" + tail);
+        ReflectionTestUtils.setField(service, "maxWriteBytes", 1024);
+
+        var outcomes = service.editFiles(workspace.toString(), List.of(
+                new WorkspaceFileService.BatchEdit("Big.java", "TOKEN_ONE", "TOKEN_TWO", false),
+                new WorkspaceFileService.BatchEdit("Big.java", "TOKEN_TWO", "TOKEN_THREE", false)));
+
+        assertEquals(1, outcomes.size());
+        assertEquals(2, outcomes.get(0).replaced());
+        assertEquals(head + "TOKEN_THREE" + tail, Files.readString(workspace.resolve("Big.java")));
+        try (Stream<Path> files = Files.list(workspace)) {
+            assertTrue(files.noneMatch(p -> p.getFileName().toString().startsWith(".agentkey-")));
+        }
+    }
+
+    @Test
+    void 批量编辑检测外部修改并整批拒绝() throws Exception {
+        Files.writeString(workspace.resolve("A.java"), "alpha");
+        Files.writeString(workspace.resolve("B.java"), "beta");
+        service.readFile(workspace.toString(), "A.java");
+        service.readFile(workspace.toString(), "B.java");
+        // 模拟外部改动 B.java
+        Files.writeString(workspace.resolve("B.java"), "beta external");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.editFiles(workspace.toString(), List.of(
+                        new WorkspaceFileService.BatchEdit("A.java", "alpha", "ALPHA", false),
+                        new WorkspaceFileService.BatchEdit("B.java", "beta", "BETA", false))));
+
+        assertTrue(ex.getMessage().contains("外部修改"), ex.getMessage());
+        assertEquals("alpha", Files.readString(workspace.resolve("A.java")));
+        assertEquals("beta external", Files.readString(workspace.resolve("B.java")));
+    }
+
+    @Test
+    void 读取后外部修改再编辑被拒绝且原文件不变() throws Exception {
+        Path file = workspace.resolve("P.java");
+        Files.writeString(file, "alpha beta");
+        service.readFile(workspace.toString(), "P.java");
+        Files.writeString(file, "alpha beta external");
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.editFile(workspace.toString(), "P.java", "alpha", "gamma", false));
+
+        assertTrue(ex.getMessage().contains("外部修改"), ex.getMessage());
+        assertTrue(ex.getMessage().contains("read_file"), ex.getMessage());
+        assertEquals("alpha beta external", Files.readString(file));
+    }
+
+    @Test
+    void expectedHash与expectedMtime匹配才允许写入() throws Exception {
+        Path file = workspace.resolve("H.java");
+        String content = "hello target";
+        Files.writeString(file, content);
+        String hash = WorkspaceFileService.sha256Hex(content);
+        long mtime = Files.getLastModifiedTime(file).toMillis();
+
+        // 错误 hash 拒绝
+        BusinessException hashMismatch = assertThrows(BusinessException.class,
+                () -> service.editFile(workspace.toString(), "H.java", "target", "done",
+                        false, "deadbeef", null));
+        assertTrue(hashMismatch.getMessage().contains("外部修改"), hashMismatch.getMessage());
+        assertEquals(content, Files.readString(file));
+
+        // 错误 mtime 拒绝
+        BusinessException mtimeMismatch = assertThrows(BusinessException.class,
+                () -> service.editFile(workspace.toString(), "H.java", "target", "done",
+                        false, hash, mtime + 12345));
+        assertTrue(mtimeMismatch.getMessage().contains("外部修改"), mtimeMismatch.getMessage());
+        assertEquals(content, Files.readString(file));
+
+        // 正确 hash + mtime 允许写入
+        var outcome = service.editFile(workspace.toString(), "H.java", "target", "done",
+                false, hash, mtime);
+        assertEquals(1, outcome.replaced());
+        assertEquals("hello done", Files.readString(file));
+    }
+
+    @Test
+    void 写入窗口被外部修改时中止并清理临时文件() throws Exception {
+        Path file = workspace.resolve("Window.java");
+        String marker = "UNIQUE_WINDOW_TARGET";
+        StringBuilder sb = new StringBuilder();
+        String line = "    public int value() { return 123456789; } // padding padding padding padding padding\n";
+        for (int i = 0; i < 60_000; i++) {
+            if (i == 30_000) {
+                sb.append("    // ").append(marker).append('\n');
+            }
+            sb.append(line);
+        }
+        Files.writeString(file, sb.toString());
+
+        java.util.concurrent.atomic.AtomicBoolean modified = new java.util.concurrent.atomic.AtomicBoolean(false);
+        Thread mutator = new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (!modified.get() && System.currentTimeMillis() < deadline) {
+                try (Stream<Path> files = Files.list(workspace)) {
+                    if (files.anyMatch(p -> p.getFileName().toString().startsWith(".agentkey-edit-"))) {
+                        try {
+                            Files.writeString(file, "EXTERNAL CHANGE", StandardCharsets.UTF_8);
+                            modified.set(true);
+                        } catch (IOException ignored) {
+                            // 重试
+                        }
+                        return;
+                    }
+                } catch (IOException ignored) {
+                    // 继续轮询
+                }
+                Thread.onSpinWait();
+            }
+        });
+        mutator.start();
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.editFile(workspace.toString(), "Window.java", marker, "REPLACED", false));
+        mutator.join(2000);
+
+        assertTrue(modified.get(), "测试未能在写入窗口触发外部修改");
+        assertTrue(ex.getMessage().contains("外部修改"), ex.getMessage());
+        assertEquals("EXTERNAL CHANGE", Files.readString(file));
+        try (Stream<Path> files = Files.list(workspace)) {
+            assertTrue(files.noneMatch(p -> p.getFileName().toString().startsWith(".agentkey-")));
+        }
+    }
+
+    @Test
+    void 编辑失败不破坏原文件且不影响后续正确编辑() throws Exception {
+        Files.writeString(workspace.resolve("Retry.java"), "dup dup");
+        service.readFile(workspace.toString(), "Retry.java");
+
+        assertThrows(BusinessException.class,
+                () -> service.editFile(workspace.toString(), "Retry.java", "dup", "x", false));
+        assertEquals("dup dup", Files.readString(workspace.resolve("Retry.java")));
+
+        // 失败不应污染快照，随后唯一匹配的编辑仍可通过外部修改校验
+        var outcome = service.editFile(workspace.toString(), "Retry.java", "dup dup", "ok", false);
+        assertEquals(1, outcome.replaced());
+        assertEquals("ok", Files.readString(workspace.resolve("Retry.java")));
     }
 
     @Test

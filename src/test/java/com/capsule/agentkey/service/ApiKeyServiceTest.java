@@ -105,6 +105,24 @@ class ApiKeyServiceTest {
     }
 
     @Test
+    void 从模型条目解析上下文窗口的常见字段别名() throws Exception {
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+
+        assertEquals(128_000, ApiKeyService.extractContextWindow(
+                mapper.readTree("{\"id\":\"m1\",\"context_length\":128000}")));
+        assertEquals(200_000, ApiKeyService.extractContextWindow(
+                mapper.readTree("{\"id\":\"m2\",\"context_window\":\"200000\"}")));
+        assertEquals(64_000, ApiKeyService.extractContextWindow(
+                mapper.readTree("{\"id\":\"m3\",\"max_model_len\":64000}")));
+        assertEquals(1_000_000, ApiKeyService.extractContextWindow(
+                mapper.readTree("{\"id\":\"m4\",\"top_provider\":{\"context_length\":1000000}}")));
+        // 非法或缺失返回 null，交给目录/默认窗口兜底
+        assertNull(ApiKeyService.extractContextWindow(
+                mapper.readTree("{\"id\":\"m5\",\"context_length\":0}")));
+        assertNull(ApiKeyService.extractContextWindow(mapper.readTree("{\"id\":\"m6\"}")));
+    }
+
+    @Test
     void 模型列表缓存命中时不再重复拉取远端() throws Exception {
         ApiKeyService spyService = spy(service);
         doReturn(List.of("deepseek-chat", "deepseek-reasoner"))

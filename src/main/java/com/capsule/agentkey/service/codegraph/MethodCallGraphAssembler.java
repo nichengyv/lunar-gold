@@ -24,7 +24,7 @@ import java.util.TreeMap;
 /**
  * 方法级调用图的第二段：把各文件的 {@link FileFacts} 解析成工程内的方法调用边。
  *
- * <p>目标解析顺序按设计文档 {@code docs/architecture/11-method-call-graph.md} §4.3：
+ * <p>目标解析顺序：
  * 同类/外层类（含无接收者、{@code this}）→ 作用域内变量与字段 → 工程内类型（静态调用）→
  * 同包 → 显式 import → 单命中通配 import → 父类/接口（confidence 0.8）。</p>
  *

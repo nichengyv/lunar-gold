@@ -25,6 +25,7 @@ type ReviewChange = {
   deletions?: number | null;
   turnId?: string | null;
   runId?: number | null;
+  revertUnsupportedReason?: string | null;
 };
 
 const changeSet = computed(() => chat.changeSet);
@@ -37,6 +38,13 @@ const pendingChanges = computed<ReviewChange[]>(() => {
 const count = computed(() => pendingChanges.value.length);
 const totalAdditions = computed(() => pendingChanges.value.reduce((sum, c) => sum + (c.additions ?? 0), 0));
 const totalDeletions = computed(() => pendingChanges.value.reduce((sum, c) => sum + (c.deletions ?? 0), 0));
+/** 存在不支持撤销的变更（如单文件超过 256MB 熔断）时，整批撤回会冲突，按钮置灰并给出原因 */
+const unsupportedChanges = computed(() => pendingChanges.value.filter((c) => !!c.revertUnsupportedReason));
+const hasUnsupported = computed(() => unsupportedChanges.value.length > 0);
+const revertDisabledTitle = computed(() => {
+  const first = unsupportedChanges.value[0]?.revertUnsupportedReason;
+  return first ? `包含不支持撤销的变更：${first}` : '';
+});
 
 /** 没有待审查文件就不再渲染卡片，避免留一个只剩审计信息的空壳 */
 const visible = computed(() => count.value > 0);
@@ -71,6 +79,7 @@ async function onAcceptAll() {
 }
 
 async function onRevertAll() {
+  if (hasUnsupported.value) return;
   try {
     await ElMessageBox.confirm(
       '撤销本任务中所有待审查的文件改动？文件会恢复为执行前的状态；执行后被外部修改过的文件不会被覆盖。',
@@ -106,7 +115,12 @@ async function onContinueFix() {
 
       <div class="pfc-head-actions">
         <button v-if="changeSet?.continuePrompt" class="pfc-head-btn" @click="onContinueFix">继续修复</button>
-        <button class="pfc-head-btn danger" @click="onRevertAll">全部撤销</button>
+        <button
+          class="pfc-head-btn danger"
+          :disabled="hasUnsupported"
+          :title="hasUnsupported ? revertDisabledTitle : '撤销本任务中所有待审查的文件改动'"
+          @click="onRevertAll"
+        >全部撤销</button>
         <button class="pfc-head-btn primary" @click="onAcceptAll">全部保留</button>
       </div>
     </div>
@@ -134,6 +148,11 @@ async function onContinueFix() {
           <span class="pfc-item-icon"><Icon :name="actionIcon(c.action)" :size="14" /></span>
           <span class="pfc-name">{{ baseName(c.filePath) }}</span>
           <span class="pfc-path">{{ dirName(c.filePath) }}</span>
+          <span
+            v-if="c.revertUnsupportedReason"
+            class="pfc-unsupported"
+            :title="c.revertUnsupportedReason"
+          >不支持撤销</span>
           <span class="pfc-stat">
             <span class="pfc-add">+{{ c.additions ?? 0 }}</span>
             <span class="pfc-del">-{{ c.deletions ?? 0 }}</span>
@@ -215,6 +234,8 @@ async function onContinueFix() {
 .pfc-head-btn:hover { background: var(--surface-hover); color: var(--text); }
 .pfc-head-btn.danger { color: var(--danger); }
 .pfc-head-btn.danger:hover { border-color: var(--danger); }
+.pfc-head-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.pfc-head-btn.danger:disabled:hover { border-color: var(--border); }
 .pfc-head-btn.primary { border-color: var(--primary); color: var(--primary); }
 .pfc-head-btn.primary:hover { background: var(--primary); color: var(--on-primary); }
 
@@ -262,7 +283,7 @@ async function onContinueFix() {
 .pfc-list { flex: 0 1 auto; min-height: 0; overflow-y: auto; border-top: 1px solid var(--border); }
 .pfc-item {
   display: grid;
-  grid-template-columns: 18px minmax(80px, max-content) minmax(0, 1fr) auto;
+  grid-template-columns: 18px minmax(80px, max-content) minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 8px;
   width: 100%;
@@ -281,6 +302,15 @@ async function onContinueFix() {
 .pfc-item-icon { display: inline-flex; color: var(--text-secondary); }
 .pfc-name { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .pfc-path { min-width: 0; overflow: hidden; color: var(--text-tertiary); text-overflow: ellipsis; white-space: nowrap; }
+.pfc-unsupported {
+  padding: 1px 6px;
+  border: 1px solid var(--danger);
+  border-radius: 999px;
+  color: var(--danger);
+  font-size: 10px;
+  white-space: nowrap;
+  cursor: help;
+}
 .pfc-stat { display: inline-flex; gap: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pfc-add { color: var(--success); }
 .pfc-del { color: var(--danger); }

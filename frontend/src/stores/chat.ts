@@ -491,7 +491,9 @@ export const useChatStore = defineStore('chat', {
       // 恢复该会话已存的运行参数；老会话没存过则回落到默认值
       const info = this.findSession(sessionId) || this.sessions.find((s) => s.id === sessionId);
       if (info) {
-        this.model = info.model || 'deepseek-chat';
+        // 老会话没存模型就留空：由 ChatView 的模型校正按可用列表挑选，
+        // 不允许硬编码占位模型名（否则没有该模型的 provider 每次切会话都提示失效）
+        this.model = info.model || '';
         this.provider = info.provider || '';
         this.reasoningEffort = normalizeReasoningEffort(info.reasoningEffort ?? this.defaultReasoningEffort);
         this.permission = normalizePermission(info.permission);

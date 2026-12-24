@@ -88,6 +88,8 @@ public class StdioMcpClientFactory implements McpClientFactory {
         return McpClient.sync(transport)
                 .requestTimeout(requestTimeout)
                 .initializationTimeout(initializationTimeout)
+                // 声明 roots 能力，用户自助 MCP 才能接收 McpToolBridge 注入的当前工作区 Root
+                .capabilities(McpSchema.ClientCapabilities.builder().roots(true).build())
                 .clientInfo(new McpSchema.Implementation(clientName + "-mcp", "lunar-gold"))
                 .build();
     }

@@ -237,6 +237,8 @@ export interface RunUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** A1-09：缓存命中的输入 token；provider 不返回时缺省 */
+  cacheReadTokens?: number;
   /** 已完成的模型轮次，恢复后可能缺省 */
   round?: number;
   /** 当前推理档位的轮次上限 */

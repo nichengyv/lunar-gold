@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "maxRetries": 1,
+  "commands": [
+    {
+      "name": "unittest",
+      "command": "python -m unittest discover -v",
+      "cwd": "",
+      "timeoutSeconds": 60,
+      "required": true
+    },
+    {
+      "name": "app-smoke",
+      "command": "python app.py",
+      "cwd": "",
+      "timeoutSeconds": 30,
+      "required": true
+    }
+  ]
+}

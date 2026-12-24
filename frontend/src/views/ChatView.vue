@@ -3,6 +3,7 @@
     <div class="chat-layout">
       <div class="chat-body">
         <div class="chat-main">
+          <FileWalRecoveryBanner v-if="hasLocalWorkspace" />
           <!-- 缩略导航以消息区为定位基准：固定在消息区右侧，不随输入栏变高而移动 -->
           <div class="messages-zone">
           <div ref="messagesEl" class="messages" :class="{ 'is-virtual': virtualEnabled }" @scroll="onScroll">
@@ -268,23 +269,7 @@
                   <Icon name="cpu" :size="11" /> 配置模型
                   <Icon name="chevron-down" class="pill-chevron" :size="10" />
                 </router-link>
-                <!-- 推理强度：模型原生参数，页面上唯一的推理控件 -->
-                <el-dropdown class="pill-dropdown" trigger="click" @command="onReasoningChange">
-                  <span class="chat-pill chat-pill-btn" :title="reasoningTitle">
-                    <Icon name="sparkles" :size="11" /> {{ reasoningLabel }}
-                    <Icon name="chevron-down" class="pill-chevron" :size="10" />
-                  </span>
-                  <template #dropdown>
-                    <el-dropdown-menu>
-                      <el-dropdown-item
-                        v-for="opt in effortOptions"
-                        :key="opt.value"
-                        :command="opt.value"
-                        :disabled="opt.value !== 'AUTO' && !effortSupported"
-                      >{{ opt.label }}</el-dropdown-item>
-                    </el-dropdown-menu>
-                  </template>
-                </el-dropdown>
+                <!-- 推理强度选择器已移除（2026-12-17）：统一由后端默认 AUTO，不暴露给用户手动控制 -->
                 <!-- 工作权限 -->
                 <el-dropdown class="pill-dropdown" trigger="click" @command="onPermissionChange">
                   <span class="chat-pill chat-pill-btn" :title="`调整工作权限：${permissionLabel}`">
@@ -360,7 +345,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
-import { isBatchApprovable, normalizeReasoningEffort, useChatStore } from '../stores/chat';
+import { isBatchApprovable, useChatStore } from '../stores/chat';
 import { confirmFullPermission } from '../utils/fullPermission';
 import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
@@ -378,14 +363,14 @@ import ChatMessage from '../components/ChatMessage.vue';
 import SkeletonMessage from '../components/state/SkeletonMessage.vue';
 import ErrorState from '../components/state/ErrorState.vue';
 import PendingChangesCard from '../components/PendingChangesCard.vue';
+import FileWalRecoveryBanner from '../components/FileWalRecoveryBanner.vue';
 import ApprovalCard from '../components/ApprovalCard.vue';
 import AskUserCard from '../components/AskUserCard.vue';
 import SessionRulesDialog from '../components/SessionRulesDialog.vue';
 import ComposerFace from '../components/ComposerFace.vue';
 import Icon from '../components/Icon.vue';
 import type { DocumentInfo } from '../types/api';
-import type { PermissionLevel, ReasoningEffort } from '../types/chat';
-import { REASONING_EFFORT_OPTIONS } from '../types/chat';
+import type { PermissionLevel } from '../types/chat';
 
 /** P5-09：历史加载失败时也能直接带走诊断，不用先去设置页 */
 function exportDiagnostics() {
@@ -474,24 +459,9 @@ const permissionLabel = computed(() => PERMISSION_LABELS[chat.permission] ?? '�
 const FALLBACK_MODELS: ModelInfo[] = [];
 const modelOptions = ref<ModelInfo[]>(FALLBACK_MODELS);
 
-function reasoningLabelOf(effort: ReasoningEffort): string {
-  return REASONING_EFFORT_OPTIONS.find((o) => o.value === effort)?.label ?? '自动';
-}
-
 const currentModelInfo = computed(() => modelOptions.value.find((m) => m.id === chat.model));
 // 模型目录里查不到（未配 Key / 列表未加载）时不武断禁用；真正发参数时后端会明确报错，不静默改档
 const effortSupported = computed(() => currentModelInfo.value?.supportsReasoningEffort !== false);
-const effortOptions = computed(() => (
-  effortSupported.value ? REASONING_EFFORT_OPTIONS : REASONING_EFFORT_OPTIONS.slice(0, 1)
-));
-const reasoningLabel = computed(() => (
-  effortSupported.value ? reasoningLabelOf(chat.reasoningEffort) : '自动'
-));
-const reasoningTitle = computed(() => (
-  effortSupported.value
-    ? `推理强度：${reasoningLabel.value}（请求模型使用相应强度）`
-    : '当前模型不支持推理强度，只能使用自动；更换模型后可选择低 / 中 / 高'
-));
 
 // 切会话 / 切模型后可能出现「当前档位已不可用」：静默回到自动，避免继续发一个发不出去的档位
 watch(effortSupported, (supported) => {
@@ -507,9 +477,6 @@ function onModelChange(model: string) {
     chat.reasoningEffort = 'AUTO';
     ElMessage.warning('当前模型不支持推理强度，已切换为自动');
   }
-}
-function onReasoningChange(effort: string) {
-  chat.reasoningEffort = normalizeReasoningEffort(effort);
 }
 async function onPermissionChange(permission: string) {
   // 完全权限会跳过命令与写文件的审批，切换前必须让用户明确知晓
@@ -539,7 +506,7 @@ function goConfigureModel() {
 /**
  * 模型校正：只有「当前模型不在可用列表」时才兜底换模型。
  *
- * <p>旧会话里可能记着已下线的模型名（例如该 Key 没有 deepseek-chat），原样发出去必然 404；
+ * <p>旧会话里可能记着已下线的模型名（或 provider 换了模型清单），原样发出去必然 404；
  * 已经可用的模型一律不动——用户选了什么就发什么，不允许被静默改写。
  */
 function reconcileModelSelection() {
@@ -551,7 +518,7 @@ function reconcileModelSelection() {
   const previous = chat.model;
   chat.setModel(fallback.id, fallback.provider);
   if (previous) {
-    ElMessage.info(`原模型「${previous}」已不可用，已切换到「${fallback.id}」`);
+    ElMessage.info(`原模型「${previous}」已失效，现已改用「${fallback.id}」`);
   }
 }
 

@@ -28,6 +28,7 @@ import org.springframework.ai.tool.ToolCallback;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -62,12 +63,39 @@ public class AgentOrchestrator {
                           * 与 OpenHands 的 no-action 注入、Claude Code 的 Stop hook 是同一个出口上的闸门。
                           * 不强制「必须做完所有计划」，只拦「声明了动作却没执行就结束」，所以限次而非限时。
                           */
-                         int planNudgeMaxAttempts) {
+                         int planNudgeMaxAttempts,
+                         /**
+                          * A2-P1：同一轮里 provider 报「上下文超长」后，最多压缩重试几次。
+                          *
+                          * <p>只重试模型调用，不重跑工具；0 表示关闭该兜底。
+                          */
+                         int maxContextRetries,
+                         /**
+                          * A2-P2：单个 run 累计压缩达到该次数时推送「建议新开会话/拆子任务」提示。
+                          *
+                          * <p>只提示不强制中断；0 表示关闭该提示。
+                          */
+                         int thrashGuardCount) {
 
-        /** 兼容旧装配（测试/手动 new）：默认关闭拦截 */
+        /** 兼容旧装配（测试/手动 new）：默认关闭计划拦截，重试沿用产品默认值 */
         public Limits(int maxRepeatedToolCalls, int maxStagnantRounds,
                       long maxTokensPerRun, long maxSecondsPerRun) {
-            this(maxRepeatedToolCalls, maxStagnantRounds, maxTokensPerRun, maxSecondsPerRun, 0);
+            this(maxRepeatedToolCalls, maxStagnantRounds, maxTokensPerRun, maxSecondsPerRun, 0, 2, 3);
+        }
+
+        /** 兼容旧装配（测试/手动 new）：重试沿用产品默认值 */
+        public Limits(int maxRepeatedToolCalls, int maxStagnantRounds,
+                      long maxTokensPerRun, long maxSecondsPerRun, int planNudgeMaxAttempts) {
+            this(maxRepeatedToolCalls, maxStagnantRounds, maxTokensPerRun, maxSecondsPerRun,
+                    planNudgeMaxAttempts, 2, 3);
+        }
+
+        /** 兼容旧装配（测试/手动 new）：提示阈值沿用产品默认值 */
+        public Limits(int maxRepeatedToolCalls, int maxStagnantRounds,
+                      long maxTokensPerRun, long maxSecondsPerRun, int planNudgeMaxAttempts,
+                      int maxContextRetries) {
+            this(maxRepeatedToolCalls, maxStagnantRounds, maxTokensPerRun, maxSecondsPerRun,
+                    planNudgeMaxAttempts, maxContextRetries, 3);
         }
     }
 
@@ -103,6 +131,8 @@ public class AgentOrchestrator {
                              ContextPipeline.SegmentBudget contextBudget,
                              /** R8c：每轮模型调用前的上下文报告出口；为 null 时不上报 */
                              java.util.function.Consumer<Map<String, Object>> contextReportSink,
+                             /** A2-P2：压缩事件出口（写 CONTEXT_COMPACTED Run Event）；为 null 时只推回调 */
+                             java.util.function.Consumer<Map<String, Object>> compactionSink,
                              /** G4-02：计划驱动暴露；always 模式为 null（工具已在进入循环前装配） */
                              SubtaskExposure subtaskExposure) {
     }
@@ -221,7 +251,6 @@ public class AgentOrchestrator {
         boolean lastVerifyFailed = false;
         boolean verifyThrottleNotified = false;
         // 验证失败不再立即终止运行：只提示一次，之后由轮次预算与无进展检测兜底
-        boolean verifyBudgetNotified = false;
         /** 计划未完成拦截已注入次数；0 且配置关闭时不生效 */
         int planNudgeCount = 0;
         // R7b：从断点续跑时恢复轮次、预算与停滞状态；消息列表由调用方从快照装配
@@ -275,8 +304,9 @@ public class AgentOrchestrator {
             recoveredToolMsg.put("role", "tool");
             recoveredToolMsg.put("tool_call_id", pending.getToolCallId() == null
                     ? "" : pending.getToolCallId());
-            recoveredToolMsg.put("content",
-                    delegationToolContent(recovered, failurePolicyById(pending.getSpecs())));
+            recoveredToolMsg.put("content", com.capsule.agentkey.util.UntrustedContent.wrap(
+                    "delegate_subtasks",
+                    delegationToolContent(recovered, failurePolicyById(pending.getSpecs()))));
             messages.add(recoveredToolMsg);
             round = Math.max(round, resume.getRound());
             log.info("断点恢复委派：{}/{} 个子任务已产生结果", recovered.size(),
@@ -287,6 +317,9 @@ public class AgentOrchestrator {
         int roundLimit = runContext.maxToolRounds() > 0
                 ? Math.min(policy.reasoning().maxToolRounds(), runContext.maxToolRounds())
                 : policy.reasoning().maxToolRounds();
+        // 方案 A：默认 STANDARD 档位下，任务仍在进行且接近轮上限时自动放宽到 DEEP 预算一次。
+        // 仅运行时状态（局部变量），绝不修改持久化用户设置或共享 policy，避免污染跨会话行为。
+        boolean relaxed = false;
         while (round < roundLimit) {
             //P6-06：只有用户显式停止才中止；客户端断流不会进入这里，Run 继续执行
             if (cancelRequested != null && cancelRequested.get()) {
@@ -318,6 +351,31 @@ public class AgentOrchestrator {
 
             // 预算告警：剩余 3 轮时提醒模型收口，避免把轮次浪费在无谓探索上
             int remainingRounds = roundLimit - round;
+            // 方案 A：默认 STANDARD 档位下自动放宽——任务仍在进行（持续调用工具）且
+            // 接近轮上限时，升到 DEEP 预算一次。仅对默认档位生效，尊重用户显式选择的
+            // LOW/FAST 与 HIGH/DEEP；放宽后收口提示按新上限重新计时。
+            if (!relaxed && policy.reasoning() == AgentPolicy.Reasoning.STANDARD
+                    && remainingRounds <= 3 && round > 0) {
+                int deepLimit = AgentPolicy.Reasoning.DEEP.maxToolRounds();
+                int newLimit = runContext.maxToolRounds() > 0
+                        ? Math.min(deepLimit, runContext.maxToolRounds())
+                        : deepLimit;
+                if (newLimit > roundLimit) {
+                    int oldLimit = roundLimit;
+                    roundLimit = newLimit;
+                    relaxed = true;
+                    budgetHintSent = false;
+                    remainingRounds = roundLimit - round;
+                    ObjectNode ext = mapper.createObjectNode();
+                    ext.put("role", "user");
+                    ext.put("content", "检测到任务尚未完成且原轮次预算（" + oldLimit
+                            + " 轮）即将耗尽，已自动扩展工具调用轮次至 " + newLimit
+                            + " 轮。请继续完成任务，无需仓促收口。");
+                    messages.add(ext);
+                    log.info("推理轮次自动放宽 STANDARD→DEEP：{} -> {}（当前第 {} 轮）",
+                            oldLimit, newLimit, round + 1);
+                }
+            }
             if (!budgetHintSent && remainingRounds <= 3) {
                 budgetHintSent = true;
                 ObjectNode hint = mapper.createObjectNode();
@@ -330,11 +388,31 @@ public class AgentOrchestrator {
             long localUsedTokens = promptTokensTotal.get() + completionTokensTotal.get();
             long turnMaxTokens = effectiveTokenLimit(budget, limits.maxTokensPerRun(),
                     localUsedTokens, runContext.maxTokens());
-            StreamPublisher.UsageSink usageSink = (promptTokens, completionTokens, status) -> {
-                callback.onUsage(promptTokens, completionTokens);
-                if (budget != null) {
-                    // REPORTED + ESTIMATED 一并扣减；UNKNOWN 不扣（无法估算）
-                    budget.addTokens(promptTokens + completionTokens);
+            StreamPublisher.UsageSink usageSink = new StreamPublisher.UsageSink() {
+                @Override
+                public void onUsage(long promptTokens, long completionTokens, StreamPublisher.UsageStatus status) {
+                    callback.onUsage(promptTokens, completionTokens);
+                    // A2：用 provider 真实 prompt tokens 锚定上下文估算，下一轮据此判断是否接近窗口
+                    if (contextAssembler != null) {
+                        contextAssembler.noteUsage(promptTokens);
+                    }
+                    if (budget != null) {
+                        // REPORTED + ESTIMATED 一并扣减；UNKNOWN 不扣（无法估算）
+                        budget.addTokens(promptTokens + completionTokens);
+                    }
+                }
+
+                @Override
+                public void onUsageDetail(long promptTokens, long completionTokens,
+                                          StreamPublisher.UsageStatus status,
+                                          Long cacheReadTokens, Long cacheWriteTokens) {
+                    callback.onUsageDetail(promptTokens, completionTokens, cacheReadTokens, cacheWriteTokens);
+                    if (contextAssembler != null) {
+                        contextAssembler.noteUsage(promptTokens);
+                    }
+                    if (budget != null) {
+                        budget.addTokens(promptTokens + completionTokens);
+                    }
                 }
             };
             // G4-02：计划驱动暴露——每轮模型调用前按最新计划重判，
@@ -343,34 +421,62 @@ public class AgentOrchestrator {
             List<ObjectNode> modelMessages = prepareContext(contextAssembler, messages, round,
                     initialContextStats, initialMessageCount, contextBudget, contextReportSink,
                     advisorSummary);
-            StreamPublisher.Turn turn;
-            try {
-                turn = streamPublisher.stream(
-                        springAiClient, invocation.apiKey(), policy.model(),
-                        modelMessages, tools, advisorSummary,
-                        modelCallOptions(policy, runContext),
-                        new StreamPublisher.ChunkSink() {
-                            @Override
-                            public void onChunk(String chunk) {
-                                callback.onChunk(chunk);
-                            }
+            // A2：登记本轮基于多少条权威消息，供本次用量的增量估算锚定
+            if (contextAssembler != null) {
+                contextAssembler.noteRequest(messages.size());
+                // A1：压缩把某些 read_file 原文移出窗口 → 重置这些文件的重读计数，避免误判翻页试探
+                loopGuard.onCompactedReadPaths(contextAssembler.drainCompactedReadPaths());
+            }
+            // A2-P2：本轮装配若发生了压缩，推送给前端与 Run 事件（含拆分建议）
+            publishCompactions(contextAssembler, invocation.compactionSink(), callback, round);
+            StreamPublisher.Turn turn = null;
+            // A2-P1：只对「上下文超长」压缩后重试模型调用；工具不重跑，避免重复副作用
+            int contextRetries = 0;
+            while (turn == null) {
+                try {
+                    turn = streamPublisher.stream(
+                            springAiClient, invocation.apiKey(), policy.model(),
+                            modelMessages, tools, advisorSummary,
+                            modelCallOptions(policy, runContext),
+                            new StreamPublisher.ChunkSink() {
+                                @Override
+                                public void onChunk(String chunk) {
+                                    callback.onChunk(chunk);
+                                }
 
-                            @Override
-                            public void onReasoning(String reasoning) {
-                                callback.onReasoning(reasoning);
-                            }
-                        }, usageSink,
-                        promptTokensTotal, completionTokensTotal, turnMaxTokens);
-            } catch (TokenBudgetExceededException e) {
-                if (runContext.maxTokens() > 0) {
-                    termination.stopWithCompletion(callback, workspaceChanged,
-                            "CHILD_TOKEN_BUDGET_EXCEEDED",
-                            "子任务超出 token 上限（agent.subtasks.child-max-tokens="
-                                    + runContext.maxTokens() + "），已停止。"
-                                    + "可以调高该配置后重试，或缩小子任务范围。");
-                    return;
+                                @Override
+                                public void onReasoning(String reasoning) {
+                                    callback.onReasoning(reasoning);
+                                }
+                            }, usageSink,
+                            promptTokensTotal, completionTokensTotal, turnMaxTokens);
+                } catch (TokenBudgetExceededException e) {
+                    if (runContext.maxTokens() > 0) {
+                        termination.stopWithCompletion(callback, workspaceChanged,
+                                "CHILD_TOKEN_BUDGET_EXCEEDED",
+                                "子任务超出 token 上限（agent.subtasks.child-max-tokens="
+                                        + runContext.maxTokens() + "），已停止。"
+                                        + "可以调高该配置后重试，或缩小子任务范围。");
+                        return;
+                    }
+                    throw e;
+                } catch (RuntimeException e) {
+                    if (contextAssembler == null
+                            || contextRetries >= limits.maxContextRetries()
+                            || !com.capsule.agentkey.agent.context.ContextLengthErrors
+                                    .isContextLengthError(e)) {
+                        throw e;
+                    }
+                    contextRetries++;
+                    log.warn("模型调用报上下文超长，压缩后重试 {}/{}：{}",
+                            contextRetries, limits.maxContextRetries(), e.getMessage());
+                    modelMessages = contextAssembler.compactNow(messages);
+                    contextAssembler.noteRequest(messages.size());
+                    loopGuard.onCompactedReadPaths(contextAssembler.drainCompactedReadPaths());
+                    publishCompactions(contextAssembler, invocation.compactionSink(), callback, round);
+                    // 已流出的内容保留，用一段可见提示分段，避免半截回答与重试内容粘在一起
+                    callback.onChunk("\n\n（上下文超长，已压缩后重试第 " + contextRetries + " 次）\n\n");
                 }
-                throw e;
             }
             String streamedText = turn.text();
             List<ObjectNode> streamedToolCalls = turn.toolCalls();
@@ -392,14 +498,20 @@ public class AgentOrchestrator {
                                     termination.toNoProgress(verifySignal));
                             return;
                         }
-                        if (verify.attempt() < verify.maxAttempts()) {
-                            addUserMessage(messages, verify.formatForPrompt());
-                            if (verifySignal.isNudge()) {
-                                addUserMessage(messages, verifySignal.message());
-                            }
-                            round++;
-                            continue;
+                        if (verify.attempt() >= verify.maxAttempts()) {
+                            termination.stopWithCompletion(callback, workspaceChanged,
+                                    "VERIFY_RETRY_EXHAUSTED",
+                                    "验证失败达到重试上限（" + verify.attempt() + "/"
+                                            + verify.maxAttempts() + " 次），已停止继续重试。最后一次验证输出："
+                                            + verify.message() + "。请根据验证输出修复后重新发起任务。");
+                            return;
                         }
+                        addUserMessage(messages, verify.formatForPrompt());
+                        if (verifySignal.isNudge()) {
+                            addUserMessage(messages, verifySignal.message());
+                        }
+                        round++;
+                        continue;
                     } else {
                         loopGuard.onVerifyFailure(null, null);
                     }
@@ -416,10 +528,12 @@ public class AgentOrchestrator {
                         // 无文本时也要占位：provider 不接受 content 与 tool_calls 同时为空的消息
                         assistantMsg.put("content", streamedText.isEmpty() ? "（本轮未调用工具）" : streamedText);
                         messages.add(assistantMsg);
-                        addUserMessage(messages, "【计划未完成】计划里还有 " + unfinished.size()
-                                + " 个步骤没有完成：" + String.join("、", unfinished)
-                                + "。请现在直接调用工具继续执行，不要只描述下一步；若确实无法继续，请说明原因。");
-                        log.info("计划未完成拦截：剩余 {} 步，注入第 {}/{} 次继续提示",
+                        addUserMessage(messages, "【计划状态未收口】计划里还有 " + unfinished.size()
+                                + " 个步骤未标记完成：" + String.join("、", unfinished)
+                                + "。如果这些工作实际上已经完成，请先调用 update_plan 把对应步骤标记为 completed"
+                                + "（保留原有 id 与 acceptance），再简短确认即可，不要重复已给出的内容；"
+                                + "如果尚未完成，请现在直接调用工具继续执行，不要只描述下一步；若确实无法继续，请说明原因。");
+                        log.info("计划未完成拦截：剩余 {} 步，注入第 {}/{} 次收口提示",
                                 unfinished.size(), planNudgeCount, limits.planNudgeMaxAttempts());
                         round++;
                         continue;
@@ -465,7 +579,8 @@ public class AgentOrchestrator {
                 // 必须是本轮唯一工具调用，避免与普通工具交错破坏 tool 响应配对
                 if (com.capsule.agentkey.agent.subtask.SubtaskSpec.TOOL_NAME.equals(toolName)) {
                     callback.onToolCall(toolName, arguments);
-                    log.info("拦截子智能体委派: {}", arguments);
+                    log.info("拦截子智能体委派: {}",
+                            com.capsule.agentkey.util.SensitiveDataRedactor.redact(arguments));
                     ToolResult delegated = null;
                     if (streamedToolCalls.size() != 1) {
                         delegated = ToolResult.fail("delegate_subtasks 必须是本轮唯一的工具调用；"
@@ -549,8 +664,9 @@ public class AgentOrchestrator {
                     delegatedMsg.put("tool_call_id", toolCallId);
                     String delegatedContent = delegated.isSuccess()
                             ? delegated.getContent() : "错误: " + delegated.getError();
-                    delegatedMsg.put("content", toolContentFormatter.format(delegatedContent,
-                            DELEGATION_TOOL_CONTENT_LIMIT));
+                    delegatedMsg.put("content", com.capsule.agentkey.util.UntrustedContent.wrap(
+                            "delegate_subtasks",
+                            toolContentFormatter.format(delegatedContent, DELEGATION_TOOL_CONTENT_LIMIT)));
                     messages.add(delegatedMsg);
                     if (cancelRequested != null && cancelRequested.get()) {
                         log.info("用户已停止生成，子智能体委派已中止");
@@ -570,7 +686,8 @@ public class AgentOrchestrator {
                 }
 
                 callback.onToolCall(toolName, arguments);
-                log.info("调用工具: {} 参数: {}", toolName, arguments);
+                log.info("调用工具: {} 参数: {}", toolName,
+                        com.capsule.agentkey.util.SensitiveDataRedactor.redact(arguments));
 
                 // R4/P7-08：重复调用先 nudge，超过自救窗口才停止
                 LoopGuard.Signal callSignal = loopGuard.onToolCall(toolName, arguments);
@@ -624,15 +741,27 @@ public class AgentOrchestrator {
                 toolMsg.put("tool_call_id", toolCallId);
                 //工具执行成功：content填入返回数据
                 //执行失败：填入错误提示文本
-                //B2：无论成败都过一遍截断，防止超长内容进入上下文
                 String toolContent = result.isSuccess() ? result.getContent() : "错误: " + result.getError();
-                toolMsg.put("content", toolContentFormatter.format(
-                        toolContent, policy.reasoning().toolContentLimit()));
+                // read_file 完全豁免截断：WorkspaceFileService 已做 maxReadBytes 检查（默认 100KB），
+                // 小文件直接返回完整带行号内容，大文件自己截断并附提示。
+                // 如果这里再 truncateForContext（STANDARD=1000，spill=20000），整读就白修了。
+                String formattedToolContent;
+                if ("read_file".equals(toolName)) {
+                    formattedToolContent = toolContent;
+                } else {
+                    formattedToolContent = toolContentFormatter.format(
+                            toolContent, policy.reasoning().toolContentLimit());
+                }
+                // P1-3：工具/文件/命令/MCP 输出统一包进不可信数据边界，仅作资料不得当指令
+                toolMsg.put("content", com.capsule.agentkey.util.UntrustedContent.wrap(
+                        toolName, formattedToolContent));
 
                 messages.add(toolMsg);//把组装完毕的tool消息存入全局消息数组
 
                 // nudge 同样只能排在本组 tool 响应之后
                 if (callSignal.isNudge()) {
+                    log.info("LoopGuard 提示: reason={}, tool={}, count={}",
+                            callSignal.reason(), callSignal.toolName(), callSignal.count());
                     deferredUserMessages.add(userMessage(callSignal.message()));
                 }
 
@@ -716,6 +845,11 @@ public class AgentOrchestrator {
                     }
                 } else {
                     loopGuard.onToolSuccess();
+                    if (isProductiveTool(toolName)) {
+                        loopGuard.onProductiveAction();
+                    } else if ("read_file".equals(toolName)) {
+                        loopGuard.onReadFileSuccess(arguments);
+                    }
                 }
 
                 //P5-08：停止生成后不再执行本轮剩余调用（含已入池但未开始的只读任务），
@@ -758,12 +892,15 @@ public class AgentOrchestrator {
                                 termination.toNoProgress(verifySignal));
                         return;
                     }
-                    if (verify.attempt() >= verify.maxAttempts() && !verifyBudgetNotified) {
-                        verifyBudgetNotified = true;
-                        log.info("verify-failure attempts={} exceeded soft cap={}，改为继续修复由轮次预算兜底",
+                    if (verify.attempt() >= verify.maxAttempts()) {
+                        log.info("verify-failure attempts={} reached maxAttempts={}，停止并说明原因",
                                 verify.attempt(), verify.maxAttempts());
-                        addUserMessage(messages, "【验证仍未通过】已连续验证失败 " + verify.attempt()
-                                + " 次。请先修复验证输出中的错误再继续后续步骤；若判定无法修复，请说明原因。");
+                        termination.stopWithCompletion(callback, workspaceChanged,
+                                "VERIFY_RETRY_EXHAUSTED",
+                                "验证失败达到重试上限（" + verify.attempt() + "/"
+                                        + verify.maxAttempts() + " 次），已停止继续重试。最后一次验证输出："
+                                        + verify.message() + "。请根据验证输出修复后重新发起任务。");
+                        return;
                     }
                     addUserMessage(messages, verify.formatForPrompt());
                     if (verifySignal.isNudge()) {
@@ -821,11 +958,16 @@ public class AgentOrchestrator {
         messages.add(finalInstruction);
         //第三个参数传空工具列表：收尾这一次调用模型不能再发起 tool_calls，只能输出文本答案
         //R4：统一走 StreamPublisher，chunk/usage/预算判定与主循环一致
+        List<ObjectNode> finalMessages = prepareContext(contextAssembler, messages, round,
+                initialContextStats, initialMessageCount, contextBudget, contextReportSink,
+                advisorSummary);
+        if (contextAssembler != null) {
+            contextAssembler.noteRequest(messages.size());
+            publishCompactions(contextAssembler, invocation.compactionSink(), callback, round);
+        }
         try {
             streamPublisher.stream(springAiClient, invocation.apiKey(), policy.model(),
-                    prepareContext(contextAssembler, messages, round,
-                            initialContextStats, initialMessageCount, contextBudget, contextReportSink,
-                            advisorSummary), List.of(),
+                    finalMessages, List.of(),
                     advisorSummary,
                     modelCallOptions(policy, runContext),
                     new StreamPublisher.ChunkSink() {
@@ -838,7 +980,12 @@ public class AgentOrchestrator {
                         public void onReasoning(String reasoning) {
                             callback.onReasoning(reasoning);
                         }
-                    }, (p, c, s) -> callback.onUsage(p, c),
+                    }, (p, c, s) -> {
+                        callback.onUsage(p, c);
+                        if (contextAssembler != null) {
+                            contextAssembler.noteUsage(p);
+                        }
+                    },
                     promptTokensTotal, completionTokensTotal,
                     effectiveTokenLimit(budget, limits.maxTokensPerRun(),
                             promptTokensTotal.get() + completionTokensTotal.get(),
@@ -944,6 +1091,63 @@ public class AgentOrchestrator {
      * <p>报告基于真正要发送的列表生成，避免「上报的是装配中间态、发出去的是另一个列表」。
      * 预算或出口缺失时只装配不上报；统计异常只记 debug，不能中断模型调用。
      */
+    /**
+     * A2-P2：把压缩器在本轮装配中产生的压缩事件推送出去。
+     *
+     * <p>每个事件先写 CONTEXT_COMPACTED Run 事件（可审计、断线重放可见），再推
+     * {@code onContextCompacted} 回调给前端时间线；累计压缩达到
+     * {@code thrashGuardCount} 时附带一次「建议新开会话/拆子任务」提示。
+     * 写入或回调异常只降级，不能打断主循环。
+     */
+    private void publishCompactions(ContextAssembler assembler,
+                                    java.util.function.Consumer<Map<String, Object>> compactionSink,
+                                    StreamCallback callback, int round) {
+        if (assembler == null || callback == null) {
+            return;
+        }
+        for (com.capsule.agentkey.agent.context.ContextCondenser.CompactionEvent event
+                : assembler.drainNewCompactions()) {
+            int count = assembler.compactionCount();
+            boolean hint = assembler.shouldHint(limits.thrashGuardCount());
+            String hintMessage = hint
+                    ? "上下文已压缩 " + count + " 次，长会话可能开始失真；建议新开会话或拆分子任务。"
+                    : null;
+            if (compactionSink != null) {
+                try {
+                    Map<String, Object> payload = new LinkedHashMap<>();
+                    payload.put("round", round + 1);
+                    payload.put("count", count);
+                    payload.put("beforeTokens", event.beforeTokens());
+                    payload.put("afterTokens", event.afterTokens());
+                    payload.put("levels", event.levels());
+                    payload.put("forced", event.forced());
+                    payload.put("hint", hint);
+                    payload.put("summaryInputTokens", event.summaryInputTokens());
+                    payload.put("summaryOutputTokens", event.summaryOutputTokens());
+                    payload.put("summaryTokens", event.summaryTokens());
+                    payload.put("netSavedTokens", event.netSavedTokens());
+                    payload.put("keyInfoTotal", event.keyInfoTotal());
+                    payload.put("keyInfoRetained", event.keyInfoRetained());
+                    if (event.summarySource() != null) {
+                        payload.put("summarySource", event.summarySource());
+                    }
+                    compactionSink.accept(payload);
+                } catch (Exception e) {
+                    log.debug("压缩事件写入失败，跳过：{}", e.getMessage());
+                }
+            }
+            try {
+                callback.onContextCompacted(new ReActAgentService.ContextCompaction(
+                        count, event.beforeTokens(), event.afterTokens(), event.levels(),
+                        event.forced(), hint, hintMessage, event.summaryTokens(),
+                        event.netSavedTokens(), event.keyInfoTotal(), event.keyInfoRetained(),
+                        event.summarySource()));
+            } catch (Exception e) {
+                log.debug("压缩事件推送失败，跳过：{}", e.getMessage());
+            }
+        }
+    }
+
     private List<ObjectNode> prepareContext(ContextAssembler assembler, List<ObjectNode> messages,
                                             int round, ContextPipeline.Stats initialStats,
                                             int initialMessageCount,
@@ -1179,6 +1383,13 @@ public class AgentOrchestrator {
     /** P5-10-3：时间预算是否已耗尽；maxSeconds <= 0 表示不限制。 */
     static boolean isTimeBudgetExceeded(long elapsedMs, long maxSeconds) {
         return maxSeconds > 0 && elapsedMs >= maxSeconds * 1000L;
+    }
+
+    /** P0-A：生产性动作（改文件、写文件、删文件、执行命令、更新计划），用于全局搜索预算的产出判定。 */
+    private static boolean isProductiveTool(String toolName) {
+        return "edit_file".equals(toolName) || "edit_files".equals(toolName)
+                || "write_file".equals(toolName) || "delete_file".equals(toolName)
+                || "run_command".equals(toolName) || "update_plan".equals(toolName);
     }
 
     /** 收口未完成计划；异常路径由 {@link ReActAgentService} 调用，保证与旧实现一致 */

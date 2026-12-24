@@ -101,9 +101,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-compliance.ps1
 
 ## Documentation
 
-- [Docs index & writing conventions](docs/README.md)
-- [Update plan & roadmap](docs/UPDATE_PLAN.md)
-- [Completed work archive](docs/COMPLETED_WORK.md)
+- [Testing overview](docs/TESTING.md)
 - [Windows packaging troubleshooting](docs/troubleshooting/windows-nsis.md)
 
 ## License

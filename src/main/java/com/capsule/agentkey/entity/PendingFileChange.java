@@ -67,6 +67,31 @@ public class PendingFileChange {
     @Column(columnDefinition = "TEXT")
     private String diffText;
 
+    /** M3 第三阶段：大文件编辑前后的 SHA-256（用于撤回冲突检测与逆补丁校验） */
+    @Column(length = 64)
+    private String oldHash;
+
+    @Column(length = 64)
+    private String newHash;
+
+    /**
+     * M3 第三阶段：大文件逆补丁（JSON）。与 oldHash/newHash 一起记录偏移量逆向替换步骤，
+     * 撤回时无需把超大全文放进数据库；此时 oldContent/newContent 为空。
+     */
+    @Column(columnDefinition = "TEXT")
+    private String inversePatch;
+
+    /**
+     * M3 blob 化：旧内容快照在 {@code FileBlobStore} 中的内容寻址 hash。
+     * 新写入 100% 走 blob；非空时撤回走 blob 路径，旧的全文/逆补丁记录保持只读兼容。
+     */
+    @Column(length = 64)
+    private String oldBlobHash;
+
+    /** 非空表示该变更不支持撤回（如单文件超过 256MB 熔断），UI 需提示原因并禁用撤回 */
+    @Column(length = 255)
+    private String revertUnsupportedReason;
+
     private Integer additions;
     private Integer deletions;
 

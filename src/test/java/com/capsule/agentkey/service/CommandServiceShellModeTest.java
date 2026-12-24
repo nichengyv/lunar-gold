@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** P1-2：shell 执行分支（docs/COMMAND_SHELL_MODE_PLAN.md） */
+/** P1-2：shell 执行分支 */
 class CommandServiceShellModeTest {
 
     private CommandService svc;
@@ -56,6 +56,31 @@ class CommandServiceShellModeTest {
         assertTrue(result.output().contains("hello"), result.output());
         assertTrue(result.output().contains("world"), result.output());
         assertFalse(result.timedOut());
+    }
+
+    @Test
+    void 子进程环境保留完整系统PATH() throws Exception {
+        set("javaHomeRaw", tempDir.toString());
+        String originalPath = System.getenv("PATH");
+        CommandService.CommandResult result = svc.run(tempDir.toString(),
+                windows() ? "echo %PATH%" : "echo $PATH", null, 10, null);
+        assertEquals(0, result.exitCode(), result.output());
+        assertTrue(result.output().contains(tempDir.resolve("bin").toString()),
+                "JDK bin 应前置进 PATH：" + result.output());
+        assertTrue(result.output().contains(originalPath),
+                "不能覆盖丢失原系统 PATH（否则 python/node/git 等命令找不到）");
+    }
+
+    @Test
+    void 子进程注入PythonUTF8环境() {
+        String command = windows()
+                ? "echo %PYTHONUTF8% %PYTHONIOENCODING%"
+                : "echo $PYTHONUTF8 $PYTHONIOENCODING";
+        CommandService.CommandResult result = svc.run(tempDir.toString(), command, null, 10, null);
+        assertEquals(0, result.exitCode(), result.output());
+        assertTrue(result.output().contains("1"), "应注入 PYTHONUTF8=1：" + result.output());
+        assertTrue(result.output().toLowerCase(Locale.ROOT).contains("utf-8"),
+                "应注入 PYTHONIOENCODING=utf-8：" + result.output());
     }
 
     @Test

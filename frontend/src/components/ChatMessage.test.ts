@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import type { UiMessage } from '../types/api';
 import { useChatStore } from '../stores/chat';
+import { useApprovalStore } from '../stores/approvals';
 import ChatMessage from './ChatMessage.vue';
 
 const routerPush = vi.hoisted(() => vi.fn());
@@ -152,6 +153,69 @@ describe('ChatMessage 本轮用量', () => {
   });
 });
 
+describe('ChatMessage 运行中当前动作提示', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+  });
+
+  it('三点动画后显示当前正在执行的工具动作', () => {
+    const wrapper = mountMessage(message({
+      streaming: true,
+      tools: [{
+        name: 'read_file',
+        args: '{"path":"src/App.java"}',
+        status: 'running',
+        startedAt: Date.now()
+      } as never]
+    }));
+
+    expect(wrapper.find('.typing-action').text()).toBe('正在读取 src/App.java…');
+  });
+
+  it('已有部分正文时正文末尾也显示当前动作', () => {
+    const wrapper = mountMessage(message({
+      streaming: true,
+      content: '先搜索一下',
+      tools: [{
+        name: 'search_files',
+        args: '{"pattern":"condense"}',
+        status: 'running',
+        startedAt: Date.now()
+      } as never]
+    }));
+
+    expect(wrapper.find('.typing-inline .typing-action').text()).toBe('正在搜索 condense…');
+  });
+
+  it('等待审批时显示等待确认，审批通过后到工具结果返回前继续显示执行动作', async () => {
+    const chat = useChatStore();
+    chat.currentSessionId = 21;
+    const approvals = useApprovalStore();
+    approvals.request({
+      approvalId: 'ap-1',
+      tool: 'run_command',
+      risk: 'EXECUTE',
+      preview: { kind: 'command', command: 'npm test' },
+      expiresAt: 0
+    }, 21);
+    const wrapper = mountMessage(message({
+      streaming: true,
+      tools: [{
+        name: 'run_command',
+        args: '{"command":"npm test"}',
+        status: 'running',
+        startedAt: Date.now()
+      } as never]
+    }));
+
+    expect(wrapper.find('.typing-action').text()).toBe('等待你确认命令…');
+
+    approvals.resolve('ap-1', 'APPROVE');
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('.typing-action').text()).toBe('正在执行命令…');
+  });
+});
+
 describe('ChatMessage P5-09 工具运行耗时', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
@@ -163,7 +227,7 @@ describe('ChatMessage P5-09 工具运行耗时', () => {
     vi.useRealTimers();
   });
 
-  it('运行中按秒刷新已耗时，结束后切回已完成', async () => {
+  it('运行中在三点打字动画后按秒刷新已用时，时间线不实时跳秒，结束后切回已完成', async () => {
     const running = message({
       streaming: true,
       tools: [
@@ -177,26 +241,31 @@ describe('ChatMessage P5-09 工具运行耗时', () => {
     });
     const wrapper = mountMessage(running);
 
-    // 运行中时间线默认展开，不需要再点一次
-    expect(wrapper.find('.progress-text').text()).toContain('执行中 · 4秒');
-    expect(wrapper.find('.step-state').text()).toBe('进行中 · 4秒');
+    // 运行中时间线默认展开，不需要再点一次；实时计时在三点打字动画后
+    expect(wrapper.find('.progress-text').text()).toContain('执行中');
+    expect(wrapper.find('.progress-text').text()).not.toContain('4秒');
+    expect(wrapper.find('.step-state').text()).toBe('进行中');
+    expect(wrapper.find('.typing-elapsed').text()).toBe('已用时 4秒');
 
     vi.advanceTimersByTime(3000);
     await wrapper.vm.$nextTick();
-    expect(wrapper.find('.progress-text').text()).toContain('执行中 · 7秒');
-    expect(wrapper.find('.step-state').text()).toBe('进行中 · 7秒');
+    expect(wrapper.find('.progress-text').text()).toContain('执行中');
+    expect(wrapper.find('.step-state').text()).toBe('进行中');
+    expect(wrapper.find('.typing-elapsed').text()).toBe('已用时 7秒');
 
     await wrapper.setProps({
       msg: message({
-        streaming: true,
+        streaming: false,
+        durationMs: 7500,
         tools: [
           { name: 'read_file', args: '{"path":"a.ts"}', status: 'success', costMs: 2500 } as never
         ]
       })
     });
     await wrapper.vm.$nextTick();
-    // 成功步骤不再显示「已完成」，只保留进行中/失败
+    // 成功步骤不再显示「已完成」，只保留进行中/失败；总耗时回到思考链按钮
     expect(wrapper.find('.step-state').exists()).toBe(false);
-    expect(wrapper.find('.progress-text').text()).not.toContain('已用');
+    expect(wrapper.find('.progress-text').text()).toBe('已完成 · 8秒');
+    expect(wrapper.find('.typing-elapsed').exists()).toBe(false);
   });
 });

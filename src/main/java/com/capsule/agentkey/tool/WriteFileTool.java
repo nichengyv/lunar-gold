@@ -80,19 +80,23 @@ public class WriteFileTool implements BaseTool {
             Path file = workspaceFileService.resolveInWorkspace(root, path);
             String relative = root.relativize(file).toString().replace('\\', '/');
             boolean existed = Files.isRegularFile(file);
+            long oldSize = existed ? Files.size(file) : 0L;
             String oldContent = existed ? readOldQuietly(file) : "";
+            boolean blobMode = workspaceFileService.isBlobStoreEnabled();
 
-            workspaceFileService.writeFile(p.getWorkspacePath(), path, content);
+            WorkspaceFileService.WriteOutcome writeOutcome =
+                    workspaceFileService.writeFileTracked(p.getWorkspacePath(), path, content);
+            String oldBlobHash = writeOutcome.oldBlobHash();
 
             SimpleDiff.Result diff = SimpleDiff.compute(oldContent == null ? "" : oldContent, content, 400);
             String diffText = oldContent == null ? "（原文件过大或不可读，未生成逐行对比）" : diff.text();
+            boolean pfcSaveFailed = false;
             //覆盖写入但内容没变时不产生变更记录，避免抽屉里出现空变更
             if (!existed || !diffText.isEmpty()) {
                 WorkspaceContext.recordFileChange(new FileChange(
                         relative, existed ? "modify" : "create", "write_file",
                         diff.additions(), diff.deletions(), diffText));
 
-                // 审查流落库：同时存 oldContent/newContent 支持撤销
                 try {
                     WorkspaceContext ctxAfter = WorkspaceContext.get();
                     if (ctxAfter != null) {
@@ -104,17 +108,36 @@ public class WriteFileTool implements BaseTool {
                         pfc.setFilePath(relative);
                         pfc.setAction(existed ? "modify" : "create");
                         pfc.setSource("write_file");
-                        pfc.setOldContent(existed ? oldContent : null);
-                        pfc.setNewContent(content);
                         pfc.setDiffText(diffText);
                         pfc.setAdditions(diff.additions());
                         pfc.setDeletions(diff.deletions());
+                        if (blobMode) {
+                            // 新写入 100% 走 blob：修改记录旧内容 blob hash，新建记录新内容 hash
+                            pfc.setNewHash(WorkspaceFileService.sha256Hex(content));
+                            if (existed) {
+                                pfc.setOldBlobHash(oldBlobHash);
+                                pfc.setOldHash(oldBlobHash);
+                                if (oldBlobHash == null) {
+                                    pfc.setRevertUnsupportedReason(oldSize > com.capsule.agentkey.service.FileBlobStore.MAX_BLOB_BYTES
+                                            ? "文件超过 256MB，不支持撤销" : "旧内容快照不可用，不支持撤销");
+                                }
+                            }
+                        } else {
+                            // 旧装配兼容路径：保留全文记录
+                            pfc.setOldContent(existed ? oldContent : null);
+                            pfc.setNewContent(content);
+                        }
                         pfcRepo.save(pfc);
                     }
                 } catch (Exception ex) {
-                    // 审查流落库失败不影响写文件主流程
-                    log.warn("PendingFileChange 落库失败: {}", ex.getMessage());
+                    // 审查记录落库失败：保留 WAL 为 PENDING，启动可恢复且 GC 不删 blob
+                    pfcSaveFailed = true;
+                    log.warn("PendingFileChange 落库失败，WAL 保持 PENDING 待恢复 id={}: {}",
+                            writeOutcome.walEntryId(), ex.getMessage());
                 }
+            }
+            if (!pfcSaveFailed) {
+                workspaceFileService.completeWal(p.getWorkspacePath(), writeOutcome.walEntryId());
             }
             return ToolResult.ok("已写入文件：" + path);
         } catch (Exception e) {

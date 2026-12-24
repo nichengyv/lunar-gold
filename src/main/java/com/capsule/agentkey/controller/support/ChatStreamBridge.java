@@ -75,6 +75,8 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     // P4-07：本轮 token 累计；用量只落库一次，避免多处收尾重复累加
     private final AtomicLong turnPromptTokens = new AtomicLong(0);
     private final AtomicLong turnCompletionTokens = new AtomicLong(0);
+    // A1-09：本轮缓存命中的 prompt token；provider 不返回时保持 0，前端仅在大于 0 时展示
+    private final AtomicLong turnCacheReadTokens = new AtomicLong(0);
     // P5-10-3：本轮已完成的模型轮次，用于向前端展示轮次预算
     private final AtomicInteger turnRounds = new AtomicInteger(0);
     private final AtomicBoolean usagePersisted = new AtomicBoolean(false);
@@ -96,6 +98,8 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     // 让运行结束、刷新页面后仍能回看子任务时间线；SA-03 并行后可能被多个子任务线程写入
     private final Map<String, Map<String, Object>> traceSubtasks =
             java.util.Collections.synchronizedMap(new LinkedHashMap<>());
+    // A2-P2：本轮上下文压缩事件（顺序保留），随助手消息 trace 落库供历史回看
+    private final List<Map<String, Object>> traceCompactions = new ArrayList<>();
     // 子任务首次出现时绑定的计划步骤 id，后续状态更新沿用，避免 in_progress 切换后漂移
     private final Map<String, String> subtaskStepIds =
             java.util.Collections.synchronizedMap(new HashMap<>());
@@ -233,21 +237,23 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             // 第五十六批：记录工具阶段起始时间
             if (firstToolCallAt.get() == 0) firstToolCallAt.set(System.currentTimeMillis());
             String stepId = currentPlanStepId();
+            // P1-3：工具参数可能含 token/key/私有路径，展示、SSE 与事件摘要统一脱敏
+            String safeArgs = com.capsule.agentkey.util.SensitiveDataRedactor.redact(arguments);
             Map<String, Object> item = new HashMap<>();
             item.put("name", toolName);
-            item.put("args", arguments == null ? "{}" : arguments);
+            item.put("args", safeArgs == null ? "{}" : safeArgs);
             item.put("status", "running");
             if (stepId != null) item.put("stepId", stepId);
             traceTools.add(item);
             Map<String, Object> data = new HashMap<>();
             data.put("tool", toolName);
-            data.put("args", arguments);
+            data.put("args", safeArgs);
             data.put("status", "calling");
             if (stepId != null) data.put("stepId", stepId);
             // P4-04：先落事件表，再尝试推送；P6-06 断流后推送是 no-op，但事件必须完整
             Map<String, Object> persisted = new LinkedHashMap<>();
             persisted.put("tool", toolName);
-            persisted.put("args", truncateForTrace(arguments, 1000));
+            persisted.put("args", truncateForTrace(safeArgs, 1000));
             if (stepId != null) persisted.put("stepId", stepId);
             appendRunEvent(AgentRunEvent.EventType.TOOL_CALL, persisted);
             channel.send("tool_call", mapper.writeValueAsString(data));
@@ -263,13 +269,16 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             // 第五十六批：记录工具阶段结束时间 + 累加 costMs
             lastToolResultAt.set(System.currentTimeMillis());
             if (result.getCostMs() > 0) toolCostMsSum.addAndGet(result.getCostMs());
+            // P1-3：展示/SSE/事件摘要统一脱敏，避免 token/key/私有路径外泄
+            String safeContent = com.capsule.agentkey.util.SensitiveDataRedactor.redact(result.getContent());
+            String safeError = com.capsule.agentkey.util.SensitiveDataRedactor.redact(result.getError());
             // 与前端一致：回填最近一条同名且仍在运行的调用
             for (int i = traceTools.size() - 1; i >= 0; i--) {
                 Map<String, Object> item = traceTools.get(i);
                 if (equalsIgnoreCase(item.get("name"), toolName) && "running".equals(item.get("status"))) {
                     item.put("status", result.isSuccess() ? "success" : "error");
-                    item.put("result", truncateForTrace(result.getContent(), 2000));
-                    item.put("error", truncateForTrace(result.getError(), 1000));
+                    item.put("result", truncateForTrace(safeContent, 2000));
+                    item.put("error", truncateForTrace(safeError, 1000));
                     item.put("costMs", result.getCostMs());
                     item.put("sideEffectNotice", result.getSideEffectNotice());
                     break;
@@ -278,8 +287,8 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             Map<String, Object> data = new HashMap<>();
             data.put("tool", toolName);
             data.put("success", result.isSuccess());
-            data.put("content", result.getContent());
-            data.put("error", result.getError());
+            data.put("content", safeContent);
+            data.put("error", safeError);
             data.put("costMs", result.getCostMs());
             data.put("sideEffectNotice", result.getSideEffectNotice());
             data.put("status", "done");
@@ -287,8 +296,8 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             Map<String, Object> persisted = new LinkedHashMap<>();
             persisted.put("tool", toolName);
             persisted.put("success", result.isSuccess());
-            persisted.put("content", truncateForTrace(result.getContent(), 1000));
-            persisted.put("error", truncateForTrace(result.getError(), 500));
+            persisted.put("content", truncateForTrace(safeContent, 1000));
+            persisted.put("error", truncateForTrace(safeError, 500));
             persisted.put("sideEffectNotice", result.getSideEffectNotice());
             appendRunEvent(AgentRunEvent.EventType.TOOL_RESULT, persisted);
             channel.send("tool_result", mapper.writeValueAsString(data));
@@ -308,7 +317,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             data.put("source", change.source());
             data.put("additions", change.additions());
             data.put("deletions", change.deletions());
-            data.put("diff", change.diff());
+            data.put("diff", com.capsule.agentkey.util.SensitiveDataRedactor.redact(change.diff()));
             // 同一文件多次改动只留最新一条，与前端展示规则一致
             traceChanges.removeIf(c -> change.path().equals(c.get("path")));
             traceChanges.add(data);
@@ -348,10 +357,16 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         agentRunService.pauseForApproval(runId, approvalId, tool);
         try {
             // 审批卡片只收到可读摘要（路径/命令/改了多少行），不下发裸参数 JSON
+            ApprovalPreview safePreview = preview == null ? null : new ApprovalPreview(
+                    preview.kind(), preview.path(),
+                    com.capsule.agentkey.util.SensitiveDataRedactor.redact(preview.command()),
+                    com.capsule.agentkey.util.SensitiveDataRedactor.redact(preview.diff()),
+                    preview.additions(), preview.deletions(), preview.newFile(),
+                    com.capsule.agentkey.util.SensitiveDataRedactor.redact(preview.note()));
             Map<String, Object> data = new HashMap<>();
             data.put("approvalId", approvalId);
             data.put("tool", tool);
-            data.put("preview", preview);
+            data.put("preview", safePreview);
             data.put("risk", risk);
             data.put("expiresAt", expiresAt);
             channel.send("approval_required", mapper.writeValueAsString(data));
@@ -478,6 +493,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         }
     }
 
+    /** SA-02：子 Run 有新事件时的引用式通知（childRunId + child seq + 类型），不复制载荷 */
     @Override
     public void onSubtaskEvent(com.capsule.agentkey.agent.subtask.SubtaskEventRef ref) {
         if (ref == null || ref.childRunId() == null) {
@@ -499,6 +515,37 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         }
     }
 
+    /** A2-P2：上下文压缩事件——SSE 实时下发 + 随消息 trace 落库，运行详情可回看 */
+    @Override
+    public void onContextCompacted(ReActAgentService.ContextCompaction compaction) {
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("count", compaction.count());
+            data.put("beforeTokens", compaction.beforeTokens());
+            data.put("afterTokens", compaction.afterTokens());
+            if (compaction.levels() != null) {
+                data.put("levels", compaction.levels());
+            }
+            data.put("forced", compaction.forced());
+            data.put("hint", compaction.hint());
+            if (compaction.hintMessage() != null) {
+                data.put("hintMessage", compaction.hintMessage());
+            }
+            data.put("summaryTokens", compaction.summaryTokens());
+            data.put("netSavedTokens", compaction.netSavedTokens());
+            data.put("keyInfoTotal", compaction.keyInfoTotal());
+            data.put("keyInfoRetained", compaction.keyInfoRetained());
+            if (compaction.summarySource() != null) {
+                data.put("summarySource", compaction.summarySource());
+            }
+            traceCompactions.add(data);
+            channel.send("context_compacted", mapper.writeValueAsString(data));
+        } catch (IOException e) {
+            channel.detached().set(true);
+            log.error("发送 context_compacted 事件失败（客户端可能已断开）", e);
+        }
+    }
+
     @Override
     public void onUsage(long promptTokens, long completionTokens) {
         // P4-07：模型多次调用会分多次上报，这里只累加，终态时统一落库
@@ -507,6 +554,15 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         // P5-10-3：每轮实时下发预算进度，前端不需要等到结束才知道用了多少
         turnRounds.incrementAndGet();
         sendUsageEvent(turnRounds.get());
+    }
+
+    @Override
+    public void onUsageDetail(long promptTokens, long completionTokens,
+                              Long cacheReadTokens, Long cacheWriteTokens) {
+        if (cacheReadTokens != null && cacheReadTokens > 0) {
+            turnCacheReadTokens.addAndGet(cacheReadTokens);
+        }
+        onUsage(promptTokens, completionTokens);
     }
 
     @Override
@@ -681,6 +737,10 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                         trace.put("subtasks", new ArrayList<>(traceSubtasks.values()));
                     }
                 }
+                // A2-P2：压缩事件随轨迹落库，刷新/切回历史会话仍能看到压缩水位与次数
+                if (!traceCompactions.isEmpty()) {
+                    trace.put("compactions", new ArrayList<>(traceCompactions));
+                }
                 // 第六十八批 A3：本轮 id 随轨迹落库，切回历史消息也能撤回该轮
                 trace.put("turnId", turnId);
                 // 耗时随轨迹落库，切回历史会话也能显示「已完成，用时…」
@@ -694,6 +754,10 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                     usageTrace.put("promptTokens", turnPrompt);
                     usageTrace.put("completionTokens", turnCompletion);
                     usageTrace.put("totalTokens", turnPrompt + turnCompletion);
+                    long turnCacheRead = turnCacheReadTokens.get();
+                    if (turnCacheRead > 0) {
+                        usageTrace.put("cacheReadTokens", turnCacheRead);
+                    }
                     trace.put("usage", usageTrace);
                 }
 
@@ -856,7 +920,8 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             return;
         }
         try {
-            agentRunService.recordUsage(runId, turnPromptTokens.get(), turnCompletionTokens.get());
+            agentRunService.recordUsage(runId, turnPromptTokens.get(), turnCompletionTokens.get(),
+                    turnCacheReadTokens.get());
         } catch (Exception e) {
             log.warn("记录 token 用量失败 [runId={}]: {}", runId, e.getMessage());
         }
@@ -878,6 +943,10 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             data.put("promptTokens", p);
             data.put("completionTokens", c);
             data.put("totalTokens", p + c);
+            long cacheRead = turnCacheReadTokens.get();
+            if (cacheRead > 0) {
+                data.put("cacheReadTokens", cacheRead);
+            }
             data.put("round", round);
             data.put("maxRounds", policy.reasoning().maxToolRounds());
             data.put("maxTokens", maxTokensPerRun);

@@ -32,6 +32,7 @@ class ToolApprovalRegistryTest {
     void 风险等级只覆盖写文件与执行命令() {
         assertEquals("WRITE", ToolApprovalRegistry.riskOf("write_file"));
         assertEquals("WRITE", ToolApprovalRegistry.riskOf("edit_file"));
+        assertEquals("WRITE", ToolApprovalRegistry.riskOf("edit_files"));
         assertEquals("EXECUTE", ToolApprovalRegistry.riskOf("run_command"));
         assertEquals("WRITE", ToolApprovalRegistry.riskOf("mcp_filesystem_write_file"));
         assertEquals("WRITE", ToolApprovalRegistry.riskOf("mcp_filesystem_create_directory"));

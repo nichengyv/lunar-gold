@@ -249,9 +249,10 @@
               <div class="trace-card-label">会话耗时</div>
             </div>
             <div class="trace-card" v-if="traceStats.usage && traceStats.usage.totalTokens > 0"
-                 :title="`输入 ${traceStats.usage.promptTokens} / 输出 ${traceStats.usage.completionTokens}`">
+                 :title="usageTitle">
               <div class="trace-card-val">{{ fmtTokens(traceStats.usage.totalTokens) }}</div>
               <div class="trace-card-label">Token</div>
+              <div v-if="cacheHitPercent !== null" class="trace-card-hint">缓存命中 {{ cacheHitPercent }}%</div>
             </div>
             <div class="trace-card trace-card-wide">
               <div class="trace-card-meta">
@@ -450,6 +451,23 @@ const hasLocalWorkspace = computed(() => meta.has('LOCAL_WORKSPACE'));
 const traceLoading = ref(false);
 const traceStats = ref<SessionStats | null>(null);
 let traceLoadedSessionId: number | null = null;
+
+/** A1-09：运行详情里展示缓存命中；provider 不返回时只显示输入/输出 */
+const cacheHitPercent = computed(() => {
+  const u = traceStats.value?.usage;
+  const cached = u?.cacheReadTokens ?? 0;
+  if (!u || cached <= 0 || u.promptTokens <= 0) return null;
+  return Math.round((cached * 100) / u.promptTokens);
+});
+
+const usageTitle = computed(() => {
+  const u = traceStats.value?.usage;
+  if (!u) return '';
+  const base = `输入 ${u.promptTokens} / 输出 ${u.completionTokens}`;
+  const cached = u.cacheReadTokens ?? 0;
+  if (cached <= 0 || u.promptTokens <= 0) return base;
+  return `${base}\n缓存命中 ${fmtTokens(cached)}（${cacheHitPercent.value}%）`;
+});
 
 // 路线①收尾：文件变更行展开 diff 预览
 const expandedFile = ref<string | null>(null);
@@ -1263,6 +1281,12 @@ async function closeTab(path: string) {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.trace-card-hint {
+  font-size: 9px;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+  white-space: nowrap;
 }
 
 /* ——— 第五十六批：耗时口径拆分 ——— */

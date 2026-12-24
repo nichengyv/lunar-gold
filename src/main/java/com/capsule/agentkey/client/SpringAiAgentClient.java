@@ -216,6 +216,10 @@ public class SpringAiAgentClient implements AgentClient {
                 @Override public void onUsage(long promptTokens, long completionTokens) {
                     callback.onUsage(promptTokens, completionTokens);
                 }
+                @Override public void onUsageDetail(long promptTokens, long completionTokens,
+                                                    Long cacheRead, Long cacheWrite) {
+                    callback.onUsageDetail(promptTokens, completionTokens, cacheRead, cacheWrite);
+                }
                 @Override public void onComplete() { callback.onComplete(); }
                 @Override public void onError(Throwable t) { callback.onError(t); }
             };
@@ -368,8 +372,19 @@ public class SpringAiAgentClient implements AgentClient {
             Number completion = usage.getCompletionTokens();
             long p = prompt == null ? 0L : prompt.longValue();
             long c = completion == null ? 0L : completion.longValue();
+            // A1-09：缓存命中/写入由 provider 侧自动完成，这里只观测、不改变行为。
+            // DeepSeek 返回 prompt_cache_hit_tokens，OpenAI 返回 prompt_tokens_details.cached_tokens；
+            // Spring AI 2.x 统一暴露为 cacheRead/cacheWrite，未映射时为 null（用 debug 看 native 原文）。
+            Long cacheRead = usage.getCacheReadInputTokens();
+            Long cacheWrite = usage.getCacheWriteInputTokens();
+            if (cacheRead != null || cacheWrite != null) {
+                log.info("model usage cache: prompt={} completion={} cacheRead={} cacheWrite={}",
+                        p, c, cacheRead, cacheWrite);
+            } else if (log.isDebugEnabled()) {
+                log.debug("model usage raw: prompt={} completion={} native={}", p, c, usage.getNativeUsage());
+            }
             if (p > 0 || c > 0) {
-                callback.onUsage(p, c);
+                callback.onUsageDetail(p, c, cacheRead, cacheWrite);
             }
         }
         for (Generation generation : response.getResults()) {

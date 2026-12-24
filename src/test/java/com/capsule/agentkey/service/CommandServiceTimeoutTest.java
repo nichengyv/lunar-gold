@@ -71,6 +71,59 @@ class CommandServiceTimeoutTest {
         assertTrue(waitUntilDead(childPid), "超时终止必须覆盖子进程，不能留下孤儿 pid=" + childPid);
     }
 
+    @Test
+    void 取消标记后整棵进程树被终止且不留孤儿() throws Exception {
+        Files.writeString(workDir.resolve("SleeperCancel.java"), """
+                import java.nio.file.Files;
+                import java.nio.file.Path;
+
+                public class SleeperCancel {
+                    public static void main(String[] args) throws Exception {
+                        if (args.length == 0) {
+                            String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+                            Process child = new ProcessBuilder(java, "-cp", ".", "SleeperCancel", "child")
+                                    .redirectErrorStream(true)
+                                    .start();
+                            Files.writeString(Path.of("cancel-child.pid"), String.valueOf(child.pid()));
+                        } else {
+                            Thread.sleep(300);
+                            Files.writeString(Path.of("cancel-child.started"), "ok");
+                        }
+                        Thread.sleep(120_000);
+                    }
+                }
+                """);
+
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertNotNull(compiler, "该测试需要 JDK 运行（而不是 JRE）");
+        assertEquals(0, compiler.run(null, null, null,
+                workDir.resolve("SleeperCancel.java").toString()));
+
+        CommandService service = newService();
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicReference<CommandService.CommandResult> resultRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        Thread runner = new Thread(() -> resultRef.set(service.run(
+                workDir.toString(), "java -cp . SleeperCancel", null, 60, cancelled)));
+        runner.start();
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (!Files.exists(workDir.resolve("cancel-child.started"))
+                && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        assertTrue(Files.exists(workDir.resolve("cancel-child.started")),
+                "子进程应真实启动后再取消，否则没有验证到进程树清理");
+        cancelled.set(true);
+        runner.join(15_000);
+
+        CommandService.CommandResult result = resultRef.get();
+        assertNotNull(result, "取消后命令应及时返回");
+        assertTrue(result.cancelled(), "结果应标记为被用户取消");
+        assertTrue(!result.timedOut(), "取消不是超时");
+        long childPid = Long.parseLong(Files.readString(workDir.resolve("cancel-child.pid")).trim());
+        assertTrue(waitUntilDead(childPid), "取消必须终止子进程，不能留下孤儿 pid=" + childPid);
+    }
+
     private CommandService newService() throws Exception {
         WorkspaceFileService workspace = new WorkspaceFileService();
         CommandService service = new CommandService(workspace, ProcessSandbox.NONE);

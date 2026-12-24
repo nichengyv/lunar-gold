@@ -50,9 +50,14 @@ app:
     # 桌面壳会自己读令牌文件，打包发布时应置 false
     expose-token-endpoint: ${DESKTOP_EXPOSE_TOKEN_ENDPOINT:true}
 
+agent:
+  lsp:
+    # 语言服务器安装目录跟随桌面端数据目录；默认落在 <data-dir>/lsp
+    data-dir: ${AGENT_LSP_DATA_DIR:${DESKTOP_DATA_DIR:${user.home}/.lunargold/desktop}/lsp}
+
 workspace:
   command:
-    # 桌面端默认走系统 shell：管道、串联与内联脚本可用（docs/COMMAND_SHELL_MODE_PLAN.md）。
+    # 桌面端默认走系统 shell：管道、串联与内联脚本可用。
     # 安全边界是审批 + 允许/拒绝列表；Web/多租户保持 application.yml 的 restricted。
     mode: ${WORKSPACE_COMMAND_MODE:shell}
 

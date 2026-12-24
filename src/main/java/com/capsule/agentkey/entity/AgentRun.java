@@ -117,6 +117,12 @@ public class AgentRun {
     /** P4-07：本 run 累计总 token（输入 + 输出） */
     private long totalTokens;
 
+    /** A1-09：本 run 累计缓存命中的输入 token；provider 不返回缓存信息时保持 0。
+     *  dev 用 ddl-auto=update 给已有数据的表加非空列时，必须带 default 0，
+     *  否则旧行 null 会让启动失败（与 V38__add_agent_run_cache_tokens.sql 一致）。 */
+    @Column(nullable = false, columnDefinition = "BIGINT DEFAULT 0")
+    private long cacheReadTokens;
+
     private LocalDateTime startTime;
 
     private LocalDateTime endTime;
