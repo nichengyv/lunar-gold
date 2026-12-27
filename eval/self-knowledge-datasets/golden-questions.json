@@ -130,7 +130,7 @@
       "expectedKeyPoints": [
         "sidecar",
         "DbLifecycleManager",
-        "PostgreSQL"
+        "SQLite"
       ],
       "requiredEvidence": [
         {

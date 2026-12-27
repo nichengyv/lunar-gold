@@ -181,18 +181,9 @@ async function waitForDesktop(page, timeoutMs) {
     if (fastFail) {
       throw new Error(withLogTail(`真实侧车启动失败：${fastFail}`, sidecarLog, 30));
     }
-    let logText = '';
-    try {
-      logText = fs.readFileSync(sidecarLog, 'utf8');
-    } catch {
-      // Java 尚未创建日志时继续等待。
-    }
-    if (/initdb/i.test(logText) && /postmaster\.pid|File exists/i.test(logText)) {
-      throw new Error(withLogTail('内嵌 PostgreSQL initdb/postmaster.pid 启动失败', sidecarLog, 40));
-    }
     if (url.startsWith('data:')) {
       const body = await page.locator('body').innerText().catch(() => '');
-      if (/本地服务没有启动成功|内嵌 PostgreSQL 初始化失败|启动失败/.test(body) && !/正在启动本地服务/.test(body)) {
+      if (/本地服务没有启动成功|本地数据库初始化失败|启动失败/.test(body) && !/正在启动本地服务/.test(body)) {
         throw new Error(withLogTail('桌面主进程显示启动失败诊断卡片', sidecarLog, 40));
       }
     }
@@ -270,12 +261,6 @@ async function cleanup() {
       }
     }
   }
-  try {
-    // dataDir 是本次唯一目录；同时按其中的 postmaster.pid 清理可能脱离 Java 的 PG。
-    stopSidecar({ dataDir });
-  } catch (error) {
-    errors.push(`PostgreSQL 清理失败：${error.message}`);
-  }
   if (stubServer) {
     try {
       const closed = new Promise((resolve) => stubServer.close(resolve));
@@ -327,10 +312,6 @@ async function main() {
       process.env.LUNARGOLD_JAR || path.join(repoRoot, 'target', 'agent-gateway-1.0.0.jar'),
       '后端 jar'
     );
-    const pgRuntime = assertFile(
-      process.env.DESKTOP_PG_RUNTIME || path.join(repoRoot, 'build', 'pg-runtime', 'pg-runtime.txz'),
-      '含 pgvector 的 PostgreSQL 运行时'
-    );
     const electronPath = assertFile(require('electron'), 'Electron 可执行文件');
     const { _electron } = require('../frontend/node_modules/playwright');
     assert.ok(_electron, 'frontend 的 Playwright 未提供 Electron 支持');
@@ -343,8 +324,6 @@ async function main() {
     const env = {
       ...process.env,
       DESKTOP_DATA_DIR: dataDir,
-      DESKTOP_PG_RUNTIME: pgRuntime,
-      DESKTOP_DB_PORT: '0',
       DESKTOP_DEV_TOKEN: '',
       DESKTOP_LOG_TOKEN: 'false',
       DESKTOP_EXPOSE_TOKEN_ENDPOINT: 'true',

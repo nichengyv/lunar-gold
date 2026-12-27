@@ -118,9 +118,9 @@ public class AgentRun {
     private long totalTokens;
 
     /** A1-09：本 run 累计缓存命中的输入 token；provider 不返回缓存信息时保持 0。
-     *  dev 用 ddl-auto=update 给已有数据的表加非空列时，必须带 default 0，
-     *  否则旧行 null 会让启动失败（与 V38__add_agent_run_cache_tokens.sql 一致）。 */
-    @Column(nullable = false, columnDefinition = "BIGINT DEFAULT 0")
+     *  Flyway 基线/迁移负责 DEFAULT 0；实体不写 columnDefinition，
+     *  否则 Hibernate schema validate 会把 "BIGINT DEFAULT 0" 当成列类型名在 SQLite 上误报。 */
+    @Column(nullable = false)
     private long cacheReadTokens;
 
     private LocalDateTime startTime;

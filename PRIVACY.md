@@ -21,7 +21,7 @@ Lunar Gold 是免费的开源软件。本政策说明桌面应用与可选的 We
 
 | 路径 | 内容 |
 |---|---|
-| `db/` | 内嵌 PostgreSQL 数据：对话、消息、项目、知识库元数据与向量 |
+| `db/` | 本地 SQLite 数据库：对话、消息、项目、知识库元数据与附件记录 |
 | `aes.key` | 首次运行时生成的 AES-256-GCM 密钥，用于加密模型 API Key |
 | `local-token` | 随机令牌，桌面外壳凭它访问本地后端 |
 | `sidecar.log` | 后端日志 |
@@ -39,7 +39,7 @@ Lunar Gold 是免费的开源软件。本政策说明桌面应用与可选的 We
 
 ### 本地诊断
 
-当应用出错（Electron 主进程、渲染进程、Java 后端、内嵌 PostgreSQL 或端口绑定）时，会显示诊断卡片并写入报告。报告使用固定字段白名单（版本、操作系统、错误码、脱敏后的摘要与日志尾部）。在写入或导出之前，应用会脱敏 API Key、令牌、`Bearer` 头、JWT、URL 内嵌凭据、用户路径以及 `LocalTokenService` 的令牌日志行。
+当应用出错（Electron 主进程、渲染进程、Java 后端、本地 SQLite 数据库或端口绑定）时，会显示诊断卡片并写入报告。报告使用固定字段白名单（版本、操作系统、错误码、脱敏后的摘要与日志尾部）。在写入或导出之前，应用会脱敏 API Key、令牌、`Bearer` 头、JWT、URL 内嵌凭据、用户路径以及 `LocalTokenService` 的令牌日志行。
 
 **导出诊断包** 按钮生成的 ZIP 只含 `report.json`、`sidecar.log` 末尾（最多 400 行 / 512 KB）和 `updater.log` 末尾。ZIP 保存到你选择的位置，不包含源码、对话、知识库、数据库、模型 Key、`local-token` 或 `aes.key`；应用也没有任何上传它的代码路径。
 

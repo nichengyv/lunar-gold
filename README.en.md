@@ -8,7 +8,7 @@ Lunar Gold is a desktop AI agent for Windows. It can read and write files in you
 
 ## Highlights
 
-- **Local-first** — the app bundles its own embedded database (PostgreSQL + pgvector) and a private Java runtime. Projects, conversations, knowledge bases and model keys stay on your machine; there is no telemetry or crash upload.
+- **Local-first** — the app uses a local SQLite database and a private Java runtime. Projects, conversations, knowledge bases and model keys stay on your machine; there is no telemetry or crash upload.
 - **Controllable** — command execution is approval-gated; file deletions and rollbacks are explicit and reversible.
 - **No lock-in** — Apache-2.0 licensed, no subscription, no account required on desktop.
 
@@ -34,7 +34,7 @@ The installer is per-user by default (no administrator rights needed) and lets y
 
 ### 3. First launch
 
-The first start initializes the embedded database and may take a few seconds. No account is required. Application data is stored in `%USERPROFILE%\.lunargold\desktop` (override with the `DESKTOP_DATA_DIR` environment variable).
+The first start creates the local SQLite database automatically. No account is required. Application data is stored in `%USERPROFILE%\.lunargold\desktop` (override with the `DESKTOP_DATA_DIR` environment variable).
 
 The app checks GitHub Releases for updates about 8 seconds after startup and asks before downloading anything.
 
@@ -77,7 +77,7 @@ If the app fails to start or the window shows a diagnostic card:
 - [TERMS.md](TERMS.md) — terms of service
 - [NOTICE](NOTICE) — third-party components and licenses
 - [SBOM.json](SBOM.json) — CycloneDX software bill of materials (243 Java backend components)
-- The installed `resources/legal` directory and every Release also include `SBOM.frontend.json` (frontend production dependencies), `SBOM.desktop.json` (desktop shell production dependencies), `SBOM.runtime.json` (the Electron, trimmed JRE, PostgreSQL and pgvector runtimes actually shipped) and `THIRD-PARTY-LICENSES.txt` (full third-party license and copyright texts).
+- The installed `resources/legal` directory and every Release also include `SBOM.frontend.json` (frontend production dependencies), `SBOM.desktop.json` (desktop shell production dependencies), `SBOM.runtime.json` (the Electron and trimmed JRE runtimes actually shipped) and `THIRD-PARTY-LICENSES.txt` (full third-party license and copyright texts).
 
 Release artifacts: every GitHub Release publishes the installer, `latest.yml`, a blockmap for differential updates, `SHA256SUMS.txt` and the compliance files above.
 
@@ -89,7 +89,7 @@ Requirements: Windows x64, JDK 21, Maven, Node.js 22.
 powershell -ExecutionPolicy Bypass -File scripts/build-desktop-installer.ps1
 ```
 
-The script builds the frontend, runs the backend test suite, trims a private JRE, packs the Electron shell and produces the NSIS installer under `release/installer/`. PostgreSQL and pgvector runtime inputs are built by `scripts/build-pg-runtime.ps1` and `scripts/build-desktop-runtime.ps1`.
+The script builds the frontend, runs the backend test suite, trims a private JRE, packs the Electron shell and produces the NSIS installer under `release/installer/`. The private JRE is built by `scripts/build-desktop-runtime.ps1`; the database is a local SQLite file and needs no separate database process.
 
 To regenerate the compliance artifacts after changing dependencies (Java SBOM, frontend/desktop/runtime SBOMs and the third-party license bundle):
 

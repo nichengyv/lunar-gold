@@ -65,16 +65,6 @@
             </licenses>
         </dependency>
         <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-database-postgresql</artifactId>
-            <licenses>
-                <license>
-                    <name>Apache-2.0</name>
-                    <url>https://cdn.jsdelivr.net/gh/spdx/license-list-data@v3.27.0/text/Apache-2.0.txt</url>
-                </license>
-            </licenses>
-        </dependency>
-        <dependency>
             <groupId>org.hamcrest</groupId>
             <artifactId>hamcrest</artifactId>
             <licenses>

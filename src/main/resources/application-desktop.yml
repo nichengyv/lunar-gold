@@ -1,6 +1,6 @@
 # 桌面端（本地单机）运行配置：以 --spring.profiles.active=desktop 激活。
 # 与 cloud/dev 的差异：
-#   1. 数据库由进程内嵌 PostgreSQL（含 pgvector）提供，数据落在用户数据目录；
+#   1. 数据库为本地 SQLite 单文件库，落在用户数据目录 <data-dir>/db/lunargold.db；
 #   2. 不连接 Redis，限流 / 登录锁定 / 验证码走代码里的进程内降级；
 #   3. 邮件不投递；注册/验证码/找回密码入口在 desktop 模式下直接关闭（P2-05）。
 spring:
@@ -12,8 +12,8 @@ spring:
       - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
       - org.springframework.boot.data.redis.autoconfigure.DataRedisReactiveAutoConfiguration
       - org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration
-  # 连接由 DesktopDataSourceConfig 依据 DbLifecycleManager 分配的端口创建，
-  # 这里不写 url：端口在启动时才确定，写死 localhost:5433 会连到云端库或直接连接失败。
+  # 连接由 DesktopDataSourceConfig 依据 DbLifecycleManager 提供的本地 SQLite 文件创建，
+  # 这里不写 url：路径取自 app.desktop.data-dir。
   jpa:
     hibernate:
       # 与 prod 一致：用实体校验 schema，避免桌面端静默改表结构
@@ -31,14 +31,8 @@ app:
     # 桌面端不存在邮箱账号流程（注册/找回密码已关闭），无需把验证码写入日志
     log-codes: false
   desktop:
-    # 本地数据根目录：数据库在 <data-dir>/db，删除该目录等于重置桌面端数据
+    # 本地数据根目录：SQLite 数据库在 <data-dir>/db/lunargold.db，删除该目录等于重置桌面端数据
     data-dir: ${DESKTOP_DATA_DIR:${user.home}/.lunargold/desktop}
-    # 含 pgvector 的 PostgreSQL 运行时压缩包（P2-08 按平台产出）；
-    # 留空时优先使用 jar 内置的 classpath:desktop/pg-runtime.txz（-Pwith-pg-runtime 打包），
-    # 两者都没有才退回依赖内置二进制，此时 pgvector 不可用、V3 迁移会报错
-    pg-runtime: ${DESKTOP_PG_RUNTIME:}
-    # 0 = 每次启动自动挑选空闲端口；固定端口便于反复调试时接外部工具
-    db-port: ${DESKTOP_DB_PORT:0}
     # 【P2-05】本地单用户：首次启动自动创建，桌面端不开放注册
     local-username: ${DESKTOP_LOCAL_USERNAME:local}
     # 【P2-03】本地令牌：首次启动生成到 <data-dir>/local-token，之后长期复用

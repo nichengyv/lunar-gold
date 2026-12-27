@@ -95,8 +95,7 @@ const FAST_FAIL_PATTERNS = [
   /Web server failed to start/i,
   /already in use/i,
   /Port \d+ was already in use/i,
-  /Unable to access jarfile/i,
-  /DESKTOP_PG_RUNTIME 指向的文件不存在/
+  /Unable to access jarfile/i
 ];
 
 function scanLogForFastFail(logPath) {
@@ -124,19 +123,11 @@ function withLogTail(message, logPath, maxLines = 6) {
   }
 }
 
-/**
- * 终止整棵进程树。注意：内嵌 PostgreSQL 的 postmaster 是 pg_ctl 分离拉起的，
- * 不在 java 的进程树里，必须按数据目录里的 postmaster.pid 单独终止，
- * 否则下次启动会被判定「数据库已被其他进程占用」。
- */
+/** 终止 Java 侧车进程树；数据库为本地 SQLite 文件库，无独立数据库进程需要清理 */
 function stopSidecar(handle) {
   if (!handle) return;
   if (handle.child && handle.child.exitCode === null) {
     killTree(handle.child.pid);
-  }
-  const pid = readPostmasterPid(handle.dataDir);
-  if (pid && isAlive(pid)) {
-    killTree(pid);
   }
 }
 
@@ -152,27 +143,6 @@ function killTree(pid) {
   }
 }
 
-/** postmaster.pid 第一行是 pid；读不到视为没有需要终止的数据库 */
-function readPostmasterPid(dataDir) {
-  if (!dataDir) return null;
-  try {
-    const firstLine = fs.readFileSync(path.join(dataDir, 'db', 'postmaster.pid'), 'utf8').split(/\r?\n/, 1)[0];
-    const pid = Number.parseInt(firstLine, 10);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
-function isAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * @param {object} options
  * @param {string} options.javaCmd   java 可执行文件
@@ -184,7 +154,7 @@ function isAlive(pid) {
  */
 async function startSidecar({ javaCmd, jarPath, env, logPath, timeoutMs = 120000 }) {
   const port = await findFreePort();
-  // 与后端 app.desktop.data-dir 的默认值保持一致，用于按 postmaster.pid 终止内嵌数据库
+  // 与后端 app.desktop.data-dir 的默认值保持一致；SQLite 数据库在该目录的 db/ 下
   const dataDir = (env && env.DESKTOP_DATA_DIR) || path.join(os.homedir(), '.lunargold', 'desktop');
   // 侧车的工作目录必须是可写且持久的位置：后端上传目录按 user.dir 拼接
   // （<user.dir>/uploads），继承 Electron 的启动目录时，从“运行”对话框或

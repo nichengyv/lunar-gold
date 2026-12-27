@@ -1,6 +1,5 @@
 package com.capsule.agentkey.acceptance;
 
-import com.capsule.agentkey.config.PendingFileChangePrecheckCallback;
 import com.capsule.agentkey.entity.AgentRun;
 import com.capsule.agentkey.entity.AgentRun.RunState;
 import com.capsule.agentkey.entity.AgentRunEvent;
@@ -12,12 +11,10 @@ import com.capsule.agentkey.repository.ToolApprovalRepository;
 import com.capsule.agentkey.service.AgentRunService;
 import com.capsule.agentkey.service.ToolApprovalRegistry;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import io.zonky.test.db.postgres.embedded.EmbeddedPostgres;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -41,53 +38,48 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * B + D：Phase 4 出境验收——重启恢复与双实例共用同一 PostgreSQL。
+ * B + D：Phase 4 出境验收——重启恢复与双实例共用同一 SQLite 文件库。
  *
- * <p>使用真实 PostgreSQL + 真实 Spring Data Repository + 真实实体映射（Hibernate validate），
+ * <p>使用真实 SQLite 文件 + 真实 Spring Data Repository + 真实实体映射（Hibernate validate），
  * 每个测试方法不在测试事务内执行（NOT_SUPPORTED），让写入真正提交，从而能模拟
- * 「新进程/新实例」从库里读取遗留数据。
+ * 「新进程/新实例」从库里读取遗留数据。</p>
  */
-@EnabledIfEnvironmentVariable(named = "DESKTOP_PG_RUNTIME", matches = ".+")
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class RestartRecoveryAndMultiInstanceAcceptanceTest {
 
     private static final Path DATA_DIR;
-    private static final EmbeddedPostgres POSTGRES;
     private static final String JDBC_URL;
 
     static {
         Path dir = null;
-        EmbeddedPostgres postgres = null;
         String url = null;
-        if (System.getenv("DESKTOP_PG_RUNTIME") != null) {
-            try {
-                dir = Files.createTempDirectory(Path.of(System.getProperty("java.io.tmpdir")), "p4-bd-pg-");
-                postgres = EmbeddedPgSupport.start(dir);
-                url = EmbeddedPgSupport.jdbcUrl(postgres);
-                // 先完成全量迁移，测试上下文用 ddl-auto=validate 校验实体与真实 schema 一致
-                Flyway.configure()
-                        .dataSource(url, EmbeddedPgSupport.USER, EmbeddedPgSupport.USER)
-                        .locations("classpath:db/migration")
-                        .callbacks(new PendingFileChangePrecheckCallback())
-                        .load()
-                        .migrate();
-            } catch (Exception e) {
-                throw new IllegalStateException("内嵌 PostgreSQL 启动或迁移失败", e);
-            }
+        try {
+            dir = Files.createTempDirectory(Path.of(System.getProperty("java.io.tmpdir")), "p4-bd-sqlite-");
+            url = "jdbc:sqlite:" + dir.resolve("lunargold.db")
+                    + "?journal_mode=WAL&busy_timeout=5000&foreign_keys=on";
+            // 先完成全量迁移，测试上下文用 ddl-auto=validate 校验实体与真实 schema 一致
+            Flyway.configure()
+                    .dataSource(url, "", "")
+                    .locations("classpath:db/migration")
+                    .load()
+                    .migrate();
+        } catch (Exception e) {
+            throw new IllegalStateException("SQLite 临时库初始化或迁移失败", e);
         }
         DATA_DIR = dir;
-        POSTGRES = postgres;
         JDBC_URL = url;
     }
 
     @DynamicPropertySource
     static void datasourceProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> JDBC_URL);
-        registry.add("spring.datasource.username", () -> EmbeddedPgSupport.USER);
-        registry.add("spring.datasource.password", () -> EmbeddedPgSupport.USER);
-        registry.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        registry.add("spring.datasource.driver-class-name", () -> "org.sqlite.JDBC");
+        registry.add("spring.datasource.username", () -> "");
+        registry.add("spring.datasource.password", () -> "");
+        registry.add("spring.jpa.properties.hibernate.dialect",
+                () -> "com.capsule.agentkey.config.SqliteDialect");
         registry.add("spring.flyway.enabled", () -> "false");
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
     }
@@ -101,9 +93,6 @@ class RestartRecoveryAndMultiInstanceAcceptanceTest {
 
     @AfterAll
     static void shutdown() throws Exception {
-        if (POSTGRES != null) {
-            POSTGRES.close();
-        }
         if (DATA_DIR != null) {
             deleteRecursively(DATA_DIR);
         }
@@ -193,7 +182,7 @@ class RestartRecoveryAndMultiInstanceAcceptanceTest {
     }
 
     // ------------------------------------------------------------------
-    // D：双实例共用同一 PostgreSQL
+    // D：双实例共用同一 SQLite 文件库
     // ------------------------------------------------------------------
 
     @Test

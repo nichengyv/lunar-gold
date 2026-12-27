@@ -78,12 +78,7 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-flyway</artifactId>
         </dependency>
-        <!-- Flyway 10 起数据库支持按厂商拆分到独立模块，只引 flyway-core 时
-             prod 启动会报 Unsupported Database: PostgreSQL（dev 因为关闭了 Flyway 从未暴露） -->
-        <dependency>
-            <groupId>org.flywaydb</groupId>
-            <artifactId>flyway-database-postgresql</artifactId>
-        </dependency>
+        <!-- Flyway 12 的 flyway-core 已内置 SQLite 支持，无需额外数据库模块 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
@@ -106,44 +101,15 @@
             <scope>runtime</scope>
             <optional>true</optional>
         </dependency>
-        <!-- PostgreSQL 驱动：统一数据库后业务表与向量表（pgvector）都在 PG -->
+        <!-- 全环境统一 SQLite：Hibernate 7 社区方言 + SQLite JDBC 驱动 -->
         <dependency>
-            <groupId>org.postgresql</groupId>
-            <artifactId>postgresql</artifactId>
+            <groupId>org.hibernate.orm</groupId>
+            <artifactId>hibernate-community-dialects</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.xerial</groupId>
+            <artifactId>sqlite-jdbc</artifactId>
             <scope>runtime</scope>
-        </dependency>
-        <!-- 桌面端内嵌 PostgreSQL：由 DbLifecycleManager 在 desktop profile 下拉起本地库。
-             PR-02 实测结论是内嵌 PG + pgvector，而不是 SQLite。
-             只保留当前已验证的 Windows x64 二进制，排除 zonky 默认带入的 darwin/linux/alpine
-             运行时；其他平台在 P2-08 按 OS/arch 补齐，不能直接把 Windows 结果外推。 -->
-        <dependency>
-            <groupId>io.zonky.test</groupId>
-            <artifactId>embedded-postgres</artifactId>
-            <version>2.2.2</version>
-            <exclusions>
-                <exclusion>
-                    <groupId>io.zonky.test.postgres</groupId>
-                    <artifactId>embedded-postgres-binaries-darwin-amd64</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>io.zonky.test.postgres</groupId>
-                    <artifactId>embedded-postgres-binaries-linux-amd64</artifactId>
-                </exclusion>
-                <exclusion>
-                    <groupId>io.zonky.test.postgres</groupId>
-                    <artifactId>embedded-postgres-binaries-linux-amd64-alpine</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
-        <!-- zonky 原始 Windows 二进制只用于测试与开发期兜底；发布包统一使用
-             -Pwith-pg-runtime 内置的 pg-runtime.txz（含 pgvector）。
-             用 test scope 而不是 provided：Spring Boot repackage 仍会把 provided
-             打进 BOOT-INF/lib，只有 test scope 才彻底排除这 22 MB 重复运行时。 -->
-        <dependency>
-            <groupId>io.zonky.test.postgres</groupId>
-            <artifactId>embedded-postgres-binaries-windows-amd64</artifactId>
-            <version>16.11.0</version>
-            <scope>test</scope>
         </dependency>
         <dependency>
             <groupId>io.jsonwebtoken</groupId>
@@ -195,7 +161,7 @@
             <scope>test</scope>
         </dependency>
         <!-- 验收测试：Boot 4 把 @DataJpaTest 切片拆到独立模块，starter-test 不再传递引入。
-             仅 test 作用域，用于在真实 PostgreSQL 上验证重启恢复与多实例共享。 -->
+             仅 test 作用域，用于在真实 SQLite 文件库上验证重启恢复与多实例共享。 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-data-jpa-test</artifactId>
@@ -319,43 +285,6 @@
                                     <resources>
                                         <resource>
                                             <directory>${project.basedir}/frontend/dist</directory>
-                                            <filtering>false</filtering>
-                                        </resource>
-                                    </resources>
-                                </configuration>
-                            </execution>
-                        </executions>
-                    </plugin>
-                </plugins>
-            </build>
-        </profile>
-
-        <!-- 把含 pgvector 的 PostgreSQL 运行时打进 jar（P3-00 之后的自包含打包）：
-             先执行 scripts/build-pg-runtime.ps1 产出 build/pg-runtime/pg-runtime.txz，
-             再 mvn -Pwith-frontend,with-pg-runtime package。
-             运行时按固定名读取 classpath:desktop/pg-runtime.txz，不再依赖 DESKTOP_PG_RUNTIME。 -->
-        <profile>
-            <id>with-pg-runtime</id>
-            <build>
-                <plugins>
-                    <plugin>
-                        <groupId>org.apache.maven.plugins</groupId>
-                        <artifactId>maven-resources-plugin</artifactId>
-                        <executions>
-                            <execution>
-                                <id>copy-pg-runtime</id>
-                                <phase>prepare-package</phase>
-                                <goals>
-                                    <goal>copy-resources</goal>
-                                </goals>
-                                <configuration>
-                                    <outputDirectory>${project.build.outputDirectory}/desktop</outputDirectory>
-                                    <resources>
-                                        <resource>
-                                            <directory>${project.basedir}/build/pg-runtime</directory>
-                                            <includes>
-                                                <include>pg-runtime.txz</include>
-                                            </includes>
                                             <filtering>false</filtering>
                                         </resource>
                                     </resources>

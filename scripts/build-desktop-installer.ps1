@@ -3,7 +3,7 @@
     一条命令构建 Windows x64 桌面端 NSIS 安装包。
 
 .DESCRIPTION
-    按锁文件安装前后端依赖，依次构建前端、含 UI/PG 运行时的后端 jar、
+    按锁文件安装前后端依赖，依次构建前端、含 UI 静态资源的后端 jar、
     裁剪 JRE 和 electron-builder 安装包。unpacked 默认写入工作区外
     D:\test\01\desktop-pack，避免 IDE 索引锁定 asar；最终安装包固定写入
     项目 release/installer。不清理上传文件、开发数据库或用户数据目录。
@@ -45,7 +45,6 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $buildDir = Join-Path $repo 'build'
 $jarPath = Join-Path $repo 'target\agent-gateway-1.0.0.jar'
-$pgRuntime = Join-Path $buildDir 'pg-runtime\pg-runtime.txz'
 $jreJava = Join-Path $buildDir 'desktop-runtime\jre\bin\java.exe'
 $unpacked = Join-Path $PackRoot 'win-unpacked'
 $installerDir = Join-Path $repo 'release\installer'
@@ -105,26 +104,16 @@ try {
     Assert-NativeSuccess '前端构建失败'
 } finally { Pop-Location }
 
-if (-not (Test-Path -LiteralPath $pgRuntime -PathType Leaf)) {
-    Write-Step '缺少 PostgreSQL + pgvector 运行时，开始构建'
-    Write-Step '预拉 Maven 依赖（zonky embedded-postgres Windows 二进制是 test scope，需全 scope 拉取）'
-    & $MavenCmd -B -q --no-transfer-progress dependency:resolve
-    Assert-NativeSuccess 'Maven 依赖拉取失败'
-    & (Join-Path $PSScriptRoot 'build-pg-runtime.ps1')
-    Assert-NativeSuccess 'PG 运行时构建失败'
-}
-Assert-File $pgRuntime 'PG 运行时不存在，拒绝生成不完整安装包'
-
 Write-Step '构建并验证后端 fat jar'
-$mavenArgs = @('-B', '--no-transfer-progress', '-Pwith-frontend,with-pg-runtime', 'verify')
-if ($SkipTests) { $mavenArgs = @('-B', '--no-transfer-progress', '-DskipTests', '-Pwith-frontend,with-pg-runtime', 'package') }
+$mavenArgs = @('-B', '--no-transfer-progress', '-Pwith-frontend', 'verify')
+if ($SkipTests) { $mavenArgs = @('-B', '--no-transfer-progress', '-DskipTests', '-Pwith-frontend', 'package') }
 & $MavenCmd @mavenArgs
 Assert-NativeSuccess 'Maven 构建失败'
 Assert-File $jarPath '后端 jar 未生成'
 $jarTool = Join-Path $JavaHome 'bin\jar.exe'
 $entries = & $jarTool tf $jarPath
 Assert-NativeSuccess '无法读取后端 jar'
-foreach ($required in @('BOOT-INF/classes/static/index.html', 'BOOT-INF/classes/desktop/pg-runtime.txz')) {
+foreach ($required in @('BOOT-INF/classes/static/index.html')) {
     if ($entries -notcontains $required) { throw "后端 jar 缺少必需条目 $required，停止打包" }
 }
 

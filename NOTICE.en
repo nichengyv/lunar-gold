@@ -9,7 +9,7 @@ and the licenses under which they are distributed. Four machine-readable
 inventories (CycloneDX 1.6) ship with the installer: SBOM.json (Java backend and
 all transitive dependencies), SBOM.frontend.json (frontend production
 dependencies), SBOM.desktop.json (desktop shell production dependencies) and
-SBOM.runtime.json (Electron, trimmed JRE, PostgreSQL and pgvector runtimes).
+SBOM.runtime.json (Electron and trimmed JRE runtimes).
 The complete third-party license and copyright texts are in
 THIRD-PARTY-LICENSES.txt.
 
@@ -38,8 +38,6 @@ Electron language packs (en-US, zh-CN, zh-TW) ..... MIT
 Eclipse Temurin JDK 21 runtime, trimmed with jlink
   ................................................ GPL-2.0 WITH Classpath
                                                     Exception
-PostgreSQL 16.11 (Windows x64 runtime) ........... PostgreSQL License
-pgvector 0.8.7 (vector extension for PostgreSQL) . PostgreSQL License
 
 ================================================================================
 3. Backend (Java / Spring) components
@@ -54,7 +52,7 @@ version and declared license. Grouped by declared license:
     Validator, Tomcat embed, Jackson, Netty, Reactor, Micrometer / Prometheus
     client, Log4j API, OkHttp, Okio, Apache PDFBox, Apache POI, Apache Tika
     Core, Swagger / springdoc, Byte Buddy, Kotlin standard library,
-    embedded-postgres (io.zonky.test)
+    sqlite-jdbc (org.xerial)
 
   MIT (12):
     checker-qual, jsoup, jtokkit, jul-to-slf4j, lettuce-core, lombok,
@@ -81,7 +79,6 @@ version and declared license. Grouped by declared license:
   EPL-2.0 / LGPL-2.1-only (2):
     logback-classic, logback-core
 
-  BSD-2-Clause (1): postgresql (JDBC driver)
   BSD-4-Clause (1): ST4
   BSD licence (1): antlr-runtime
   CC0-1.0 / BSD-2-Clause (1): HdrHistogram
@@ -92,9 +89,9 @@ Notes:
   - junit-jupiter and junit-platform are resolved as compile-scope through
     spring-boot-starter-test in Spring Boot 4 and are therefore present in the
     packaged jar. They are test tooling and are not used at runtime.
-  - embedded-postgres-binaries-windows-amd64 (test scope) is listed in SBOM.json
-    but is not included in the installer; the shipped PostgreSQL runtime is
-    built by scripts/build-pg-runtime.ps1.
+  - All environments use SQLite: the database is a local single file accessed
+    through sqlite-jdbc, and the installer no longer ships a separate
+    PostgreSQL / pgvector runtime.
 
 ================================================================================
 4. Frontend libraries
@@ -116,8 +113,7 @@ DOMPurify 3 ...................................... MPL-2.0 OR Apache-2.0
 - Third-party license and copyright texts: THIRD-PARTY-LICENSES.txt
 - Upstream source and license texts: the project repositories of each component
   (Maven Central for the Java components, npm for the JavaScript packages,
-  github.com/electron/electron, adoptium.net, postgresql.org,
-  github.com/pgvector/pgvector, github.com/andreiramani/pgvector_pgsql_windows).
+  github.com/electron/electron, adoptium.net, sqlite.org).
 
 If you redistribute an installer built from this repository, keep this NOTICE,
 the LICENSE file and the third-party license texts that apply to the components

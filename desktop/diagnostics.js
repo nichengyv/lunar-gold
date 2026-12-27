@@ -78,17 +78,17 @@ function classifyJavaError(message) {
     return 'PORT_UNAVAILABLE';
   }
   if (
-    /DESKTOP_PG_RUNTIME|PostgreSQL|PSQLException|Flyway|initdb|pg_ctl|postmaster|pgvector|database .*failed|data directory|Connection refused/i.test(
+    /SQLiteException|SQLite|Flyway|unable to open database|database .*failed|data directory|disk I\/O error/i.test(
       text
     )
   ) {
-    return 'PG_INIT_FAILED';
+    return 'DB_INIT_FAILED';
   }
   return 'JAVA_START_FAILED';
 }
 
 function recommendationFor(code) {
-  if (code === 'PG_INIT_FAILED') return '请检查数据目录权限和磁盘空间，然后重试；若反复失败，请导出诊断包。';
+  if (code === 'DB_INIT_FAILED') return '请检查数据目录权限和磁盘空间，然后重试；若反复失败，请导出诊断包。';
   if (code === 'PORT_UNAVAILABLE') return '本地端口被占用或暂不可达。可以重试，应用会重新选择空闲端口。';
   if (code.startsWith('ELECTRON_RENDERER')) return '可以重新加载界面；本地项目、对话和知识库不会因导出诊断而被复制。';
   if (code === 'ELECTRON_MAIN_PREVIOUS_EXIT') return '可以继续启动；如果问题反复出现，请导出上次失败后的诊断包。';

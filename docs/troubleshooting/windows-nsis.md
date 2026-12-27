@@ -346,7 +346,7 @@ EPERM: operation not permitted, mkdir 'D:\test\01\desktop-pack\win-unpacked'
 |---|---:|---|
 | 前端生产构建 | 是 | SPA 需要随后端 jar 分发 |
 | 后端 fat jar | 是 | 桌面侧车实际运行该 jar |
-| jar 内含 SPA 与 PG/pgvector 运行时 | 是 | 否则安装后无法提供完整桌面运行时 |
+| jar 内含 SPA 与后端依赖（含 SQLite JDBC 驱动） | 是 | 否则安装后无法提供完整桌面运行时 |
 | Windows x64 裁剪 JRE | 是 | 避免要求用户另装 Java |
 | Electron `main.js`、`sidecar.js` | 是 | 窗口、侧车生命周期和单实例由壳负责 |
 | 正确的 NSIS 配置 | 是 | 安装目录、卸载、进程检测都在这里处理 |
@@ -387,7 +387,7 @@ EPERM: operation not permitted, mkdir 'D:\test\01\desktop-pack\win-unpacked'
 - [ ] 从“应用和功能”运行卸载向导，确认自定义目录被正确删除。
 - [ ] 验证用户数据目录按产品约定保留，开发数据库和 uploads 不受影响。
 - [ ] 安装后首启检查 `/actuator/health`、`/api/meta` 和真实页面。
-- [ ] 验证升级、卸载和构建结束后没有无关 AgentKey/Java/PostgreSQL 残留。
+- [ ] 验证升级、卸载和构建结束后没有无关 AgentKey/Java 残留。
 - [ ] 在干净 Windows 机器复验，不能只用开发机结果代替发布验收。
 - [ ] 正式发布前验证签名、时间戳和 Release 下载后的哈希。
 

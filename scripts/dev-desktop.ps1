@@ -3,10 +3,9 @@
     P2-06：一条命令启动桌面端开发环境（后端 desktop profile + 前端 Vite）。
 
 .DESCRIPTION
-    做三件事后分别开两个独立窗口：
-    1. 确保 build\pg-runtime 下存在含 pgvector 的 PostgreSQL 运行时（没有就调用 build-pg-runtime.ps1）；
-    2. 复用/生成开发用 AES 主密钥，并固定 DESKTOP_DATA_DIR 到 build\dev-desktop-data；
-    3. 启动后端（等 /actuator/health 变 UP）再启动前端，浏览器自动打开。
+    做两件事后分别开两个独立窗口：
+    1. 复用/生成开发用 AES 主密钥，并固定 DESKTOP_DATA_DIR 到 build\dev-desktop-data；
+    2. 启动后端（本地 SQLite 数据库落在 <data-dir>\db\lunargold.db，等 /actuator/health 变 UP）再启动前端，浏览器自动打开。
 
     两个窗口独立，关掉窗口即结束对应进程；数据目录可随时整体删除以重置桌面端。
 
@@ -38,7 +37,6 @@ $ErrorActionPreference = 'Stop'
 function Write-Step($message) { Write-Host "[dev-desktop] $message" -ForegroundColor Cyan }
 
 $repo = Split-Path $PSScriptRoot -Parent
-$runtimeDir = Join-Path $repo 'build\pg-runtime'
 $dataDir = Join-Path $repo 'build\dev-desktop-data'
 
 # ---------- 1. 工具链 ----------
@@ -64,18 +62,7 @@ if (-not $MavenCmd) {
 Write-Step "JDK: $JavaHome"
 Write-Step "Maven: $MavenCmd"
 
-# ---------- 2. PostgreSQL + pgvector 运行时 ----------
-$runtime = Get-ChildItem $runtimeDir -Filter 'pg-runtime-*.txz' -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime | Select-Object -Last 1
-if (-not $runtime) {
-    Write-Step "未找到运行时，先执行 scripts\build-pg-runtime.ps1 ..."
-    & (Join-Path $PSScriptRoot 'build-pg-runtime.ps1')
-    if ($LASTEXITCODE -ne 0) { throw "运行时构建失败，退出码 $LASTEXITCODE" }
-    $runtime = Get-ChildItem $runtimeDir -Filter 'pg-runtime-*.txz' | Sort-Object LastWriteTime | Select-Object -Last 1
-}
-Write-Step "运行时: $($runtime.FullName)"
-
-# ---------- 3. 开发用密钥与数据目录 ----------
+# ---------- 2. 开发用密钥与数据目录 ----------
 New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 $keyFile = Join-Path $dataDir 'aes.key'
 $aesKey = if ($env:AES_MASTER_KEY) {
@@ -97,7 +84,6 @@ $backendLog = Join-Path $dataDir 'backend.log'
 $backendCommand = @(
     "`$env:JAVA_HOME = '$JavaHome'"
     "`$env:AES_MASTER_KEY = '$aesKey'"
-    "`$env:DESKTOP_PG_RUNTIME = '$($runtime.FullName)'"
     "`$env:DESKTOP_DATA_DIR = '$dataDir'"
     "Write-Host 'AgentKey 桌面端后端启动中（desktop profile）...' -ForegroundColor Cyan"
     "& '$MavenCmd' 'spring-boot:run' '-Dspring-boot.run.profiles=desktop' 2>&1 | Tee-Object -FilePath '$backendLog'"
@@ -136,7 +122,7 @@ if (-not $ready) {
     Get-Content $backendLog -Tail 30 -ErrorAction SilentlyContinue
     Write-Host "---------------------------" -ForegroundColor Yellow
     $reason = if ($failed) { '后端启动失败' } else { '后端 3 分钟内没有就绪' }
-    throw "$reason（完整日志：$backendLog）。常见原因：8080 端口被占用、pgvector 运行时缺失。"
+    throw "$reason（完整日志：$backendLog）。常见原因：8080 端口被占用、数据目录不可写。"
 }
 Write-Step "后端已就绪"
 
