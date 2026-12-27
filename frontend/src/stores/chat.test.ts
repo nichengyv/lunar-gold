@@ -280,7 +280,9 @@ describe('chat store', () => {
     expect(classifyFailure('401 Unauthorized: API Key 未配置').class).toBe('config');
     expect(classifyFailure('401 Unauthorized: API Key 未配置').primaryAction).toBe('settings');
     expect(classifyFailure('', { reason: 'APPROVAL_REJECTED', status: 'INCOMPLETE' } as never).class).toBe('approval');
-    expect(classifyFailure('', { reason: 'MAX_TOOL_ROUNDS', status: 'INCOMPLETE' } as never).class).toBe('retryable');
+    const maxRounds = classifyFailure('', { reason: 'MAX_TOOL_ROUNDS', status: 'INCOMPLETE' } as never);
+    expect(maxRounds.class).toBe('retryable');
+    expect(maxRounds.hint).toBe('已达到工具轮次上限，请拆分任务或缩小修改范围后重试。');
     expect(classifyFailure('文件写入失败：权限不足').class).toBe('manual');
     expect(classifyFailure(undefined, { reason: 'TIME_BUDGET_EXCEEDED', status: 'INCOMPLETE' } as never).class).toBe('manual');
   });

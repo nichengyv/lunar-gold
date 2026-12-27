@@ -2,9 +2,9 @@ import { expect, test } from '@playwright/test';
 import { mockApi } from './fixtures/api';
 
 // 说明：Playwright 的 route.fulfill 无法逐块推送 SSE，因此「阶段随事件推进」由 Vitest 覆盖；
-// 这里验证真实组件在长任务期间的进度条、预算行、停止与继续、失败分级。
+// 这里验证真实组件在长任务期间的当前动作提示、停止与继续、失败分级。
 
-test('长任务运行中显示阶段进度与预算，停止后收起', async ({ page }) => {
+test('长任务运行中显示当前动作与停止入口，停止后收起', async ({ page }) => {
   await mockApi(page, { streamDelayMs: 8000 });
   await page.goto('/chat');
 
@@ -12,20 +12,18 @@ test('长任务运行中显示阶段进度与预算，停止后收起', async ({
   await input.fill('重构这个模块');
   await input.press('Enter');
 
-  const progress = page.locator('.task-progress');
-  await expect(progress).toBeVisible({ timeout: 6000 });
-  await expect(progress).toContainText('执行进度');
-  await expect(progress).toContainText('第 1 步');
-  await expect(progress).toContainText('理解');
-  await expect(progress).toContainText('轮次 —');
+  // 等待首包期间显示三点动画与当前动作，避免看起来像卡死
+  await expect(page.locator('.typing')).toBeVisible({ timeout: 6000 });
+  await expect(page.locator('.typing-action')).toContainText('正在');
+  await expect(page.locator('.btn-stop')).toBeVisible();
 
   await page.locator('.btn-stop').click();
   await expect(page.locator('.stopped-hint')).toContainText('已停止生成');
-  await expect(page.locator('.task-progress')).toHaveCount(0);
+  await expect(page.locator('.typing')).toHaveCount(0);
   await expect(page.locator('.btn-stop')).toHaveCount(0);
 });
 
-test('配置类失败显示「需配置」并可去设置', async ({ page }) => {
+test('配置类失败在提问气泡内侧标记「去设置」并可跳转设置页', async ({ page }) => {
   await mockApi(page, {
     stream: [
       'event: session_id\ndata: 1\n\n',
@@ -39,12 +37,14 @@ test('配置类失败显示「需配置」并可去设置', async ({ page }) => 
   await input.fill('改一下 demo.ts');
   await input.press('Enter');
 
-  await expect(page.locator('.failure-tag')).toHaveText('需配置');
-  await expect(page.locator('.failed-hint')).toContainText('模型密钥或模型配置');
-  await expect(page.getByRole('button', { name: '去设置' })).toBeVisible();
+  const actionButton = page.locator('.failed-inline-btn');
+  await expect(actionButton).toBeVisible();
+  await expect(actionButton).toHaveAttribute('aria-label', '去设置');
+  await expect(page.locator('.failed-inline-mark')).toHaveAttribute('title', /401 Unauthorized: API Key 未配置/);
 
-  await page.getByRole('button', { name: '去设置' }).click();
-  await expect(page).toHaveURL(/\/settings/);
+  await actionButton.click();
+  await expect(page).toHaveURL(/\/settings\?tab=models/);
+  await expect(page.getByRole('heading', { name: '模型服务' })).toBeVisible();
 });
 
 test('停止后可以继续，并发送固定续写提示', async ({ page }) => {

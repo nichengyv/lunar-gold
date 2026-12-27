@@ -78,7 +78,7 @@ describe('ChatMessage P5-10-3', () => {
     expect(wrapper.find('.failed-inline-mark').attributes('title')).toContain('401 Unauthorized');
     expect(wrapper.find('.failed-box').exists()).toBe(false);
     await btn.trigger('click');
-    expect(routerPush).toHaveBeenCalledWith({ path: '/settings', query: { tab: 'model' } });
+    expect(routerPush).toHaveBeenCalledWith({ path: '/settings', query: { tab: 'models' } });
   });
 
   it('审批拒绝时把原因收进感叹号 tooltip', () => {

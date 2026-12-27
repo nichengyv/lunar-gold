@@ -16,10 +16,16 @@ test('圆脸切换输入气泡，保留草稿和全部控制按钮', async ({ pa
   await expect(attachButton).toBeVisible();
   await expect(sendButton).toBeVisible();
   await expect(attachButton.locator('path').first()).toHaveAttribute('d', 'M12 5v14M5 12h14');
-  await expect(footer.locator('.pill-chevron')).toHaveCount(4);
+  await expect(attachButton).toHaveAttribute('title', /支持 txt、md/);
+  await expect(page.locator('input[type="file"]')).toHaveAttribute(
+    'accept',
+    '.txt,.md,.jpg,.jpeg,.png,.gif,.bmp,.webp'
+  );
+  // 附件 / 模型 / 工作权限三个下拉（推理强度入口已移除）
+  await expect(footer.locator('.pill-chevron')).toHaveCount(3);
   await expect(attachButton).toHaveCSS('border-top-width', '0px');
   await expect(page.getByTitle(/切换对话模型|尚未配置模型/)).toBeVisible();
-  await expect(page.getByTitle(/推理强度/)).toBeVisible();
+  await expect(page.getByTitle(/推理强度/)).toHaveCount(0);
   await expect(page.getByTitle(/调整工作权限/)).toBeVisible();
 
   const mainBox = await page.locator('.chat-main').boundingBox();

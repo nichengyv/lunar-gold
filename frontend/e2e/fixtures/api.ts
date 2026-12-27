@@ -100,8 +100,6 @@ export type ApiMockOptions = {
   experienceMetrics?: unknown;
   /** A1-09：会话统计面板快照；不传时返回 null，追踪面板保持空态 */
   sessionStats?: unknown;
-  /** R8d：会话任务态；非 null 时前端显示「上一任务未完成」横幅，DELETE 后置空 */
-  taskState?: unknown;
   /** M3 第三阶段：未完成文件写入 WAL 列表；不传时为空数组 */
   fileWalPending?: unknown[];
   /** M3 第三阶段：WAL 处理响应；不传时按 action 返回成功 */
@@ -177,7 +175,6 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
 
   let changeSet = options.changeSet ?? null;
   let streamAttempt = 0;
-  let taskStateCleared = false;
   const runEventPolls: Record<number, number> = {};
   // 一旦前端按 runId 拉过运行事件，就认为后端已把完整回答落库
   let runEventsFetched = false;
@@ -249,15 +246,6 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     const approvalsPath = path.match(/^\/api\/agent\/sessions\/(\d+)\/approvals$/);
     if (approvalsPath && method === 'GET') {
       return route.fulfill({ json: ok(options.approvalHistory?.[Number(approvalsPath[1])] ?? []) });
-    }
-    // R8d：会话任务态；DELETE 后后续 GET 返回 null，模拟游标推进
-    const taskStatePath = path.match(/^\/api\/agent\/sessions\/(\d+)\/task-state$/);
-    if (taskStatePath) {
-      if (method === 'DELETE') {
-        taskStateCleared = true;
-        return route.fulfill({ json: ok(null) });
-      }
-      return route.fulfill({ json: ok(taskStateCleared ? null : (options.taskState ?? null)) });
     }
     if (/^\/api\/agent\/sessions\/\d+\/messages$/.test(path)) {
       const sessionId = Number(path.split('/')[4]);

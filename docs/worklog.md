@@ -8,8 +8,20 @@
 
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；P2 增强项未开始（不阻塞核心）。
 - 产品定位更新：全力桌面端 Coding Agent；网页端暂缓；文档知识库 + 向量板块已剥离，保留代码索引。
-- 最近验证：截断落盘/回归用例/知识库剥离受影响 20 类 **196 tests / 0 failures / 3 skipped**，前端 build 通过；2026-12-24 live smoke **3/3 PASS**。
-- 工作区锚点提交 `0758492`，截断落盘/回归用例/知识库剥离收尾已提交为 SQLite 迁移前锚点（见 `git log` 最新提交）。
+- 最近验证：截断落盘/回归用例/知识库剥离受影响 20 类 **197 tests / 0 failures / 4 skipped**，`RuntimeEvalGate` 全绿；前端 Vitest **27 文件 / 185 用例通过**、`npm run build` 通过、Playwright 全量 **45 passed / 1 skipped / 0 failed**；2026-12-24 live smoke **3/3 PASS**。
+- 工作区锚点提交 `0758492`，截断落盘/回归用例/知识库剥离收尾已提交为 SQLite 迁移前锚点 `f8cc522`；本轮过期 Playwright 修复与上传提示改动在工作区待提交。
+
+---
+
+## 2026-12-27
+
+### 过期 Playwright 用例修复 + 附件上传 accept/提示文案（完成）
+
+- **E2E 修复**：对齐 11 个过期用例到当前 UI——`composer` 改为 3 个下拉且无推理强度入口并断言上传 `accept`/title；`reasoning-effort`×2 改为断言设置页推理卡片隐藏、权限保存持久化、聊天页无推理强度/执行预算且请求 `reasoningEffort=AUTO`；`long-task-progress`×2 改为三点动画+当前动作+停止、`.failed-inline-btn[aria-label="去设置"]`；`execution-summary` 重复计数限定在 `.work-details`；`desktop-sse`×2 先展开折叠时间线再查计划步骤、失败原因改查 `.failed-inline-mark[title]` 与重试按钮；`responsive`×2 侧栏宽度 252px、工作台左边线 1px；删除已下线功能对应的 `task-state-banner.spec.ts` 及前端无用 taskState API/夹具路由。
+- **附件上传提示**：`ChatView.vue` 隐藏 file input 增加 `accept=".txt,.md,.jpg,.jpeg,.png,.gif,.bmp,.webp"`；上传按钮 title、拖拽浮层与 `WorkbenchDock.vue` 空态提示补充「支持 txt / md / 图片」，保留 `aria-label="上传文件"`；清理输入框 title / 引用面板 / 设置快捷键里残留的「资料」「推理档位」文案。
+- **追加清理**：`ChatMessage.vue` 配置失败「去设置」跳转由 `?tab=model` 修正为有效 tab `?tab=models`（更新单测并让 E2E 断言进入「模型服务」页）；`taskStages.ts` 的 `MAX_TOOL_ROUNDS` 提示改为「已达到工具轮次上限，请拆分任务或缩小修改范围后重试。」并补单测；移除 `ChatView.vue` 切模型时已无对应控件的「当前模型不支持推理强度，已切换为自动」toast。工作台追踪面板的两处「推理强度」文案用于解释内部执行预算与 wire 参数，保留；`types/chat.ts` 的 `REASONING_EFFORT_OPTIONS` 仅未使用死代码，未改动。
+- **验证**：`npm run build`（vue-tsc + vite）通过；Vitest 全量 **27 文件 / 185 用例通过**，追加修复后定向 `ChatMessage.test.ts` + `chat.test.ts` **37 用例通过**；Playwright 全量重跑 **46 tests：45 passed / 1 skipped / 0 failed**；检查真实渲染截图（输入区、工作台布局）无异常。
+- **记录**：`docs/lessons/2026-12-27-playwright-stale-tests-upload-hint.md`。
 
 ---
 

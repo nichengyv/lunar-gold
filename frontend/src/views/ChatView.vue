@@ -177,7 +177,7 @@
                 <div v-if="mentionOpen" class="pop-palette">
                   <div class="pop-head">
                     <Icon name="search" :size="13" />
-                    <span>引用文件、资料或会话</span>
+                    <span>引用文件或会话</span>
                     <span class="pop-tip">↑↓ 选择 · Enter 插入 · Esc 关闭</span>
                   </div>
                   <button
@@ -223,7 +223,7 @@
                   v-model="inputText"
                   rows="1"
                   :placeholder="chat.pendingUserQuestion ? '输入回答…' : '输入消息…'"
-                  title="输入消息；/ 查看命令；@ 引用文件、资料或会话"
+                  title="输入消息；/ 查看命令；@ 引用文件或会话"
                   @keydown="onKeydown"
                   @input="autoResize"
                   @click="onInputClick"
@@ -232,16 +232,27 @@
                 <!-- 拖拽文件到输入框：整块高亮并提示松手，pointer-events 穿透避免打断拖拽事件 -->
                 <div v-if="dragActive" class="drop-overlay" aria-hidden="true">
                   <Icon name="paperclip" :size="16" />
-                  <span>松开即可上传文件</span>
+                  <span>松开即可上传文件（支持 txt / md / 图片）</span>
                 </div>
               </div>
             </div>
 
-            <!-- 下排：附件 / 模型 / 推理档位 / 工作权限 / 发送 -->
+            <!-- 下排：附件 / 模型 / 工作权限 / 发送 -->
             <div class="input-bar-row-bottom">
               <div class="input-bar-footer">
-                <input ref="fileEl" type="file" style="display: none" @change="onFileChange">
-                <button class="btn-attach btn-mini" title="上传文件" aria-label="上传文件" @click="fileEl?.click()">
+                <input
+                  ref="fileEl"
+                  type="file"
+                  accept=".txt,.md,.jpg,.jpeg,.png,.gif,.bmp,.webp"
+                  style="display: none"
+                  @change="onFileChange"
+                >
+                <button
+                  class="btn-attach btn-mini"
+                  title="上传文件（支持 txt、md、jpg、jpeg、png、gif、bmp、webp）"
+                  aria-label="上传文件"
+                  @click="fileEl?.click()"
+                >
                   <Icon name="plus" :size="13" />
                   <Icon name="chevron-down" class="pill-chevron" :size="10" />
                 </button>
@@ -466,13 +477,12 @@ watch(effortSupported, (supported) => {
 });
 
 function onModelChange(model: string) {
-  const previous = chat.reasoningEffort;
   const info = modelOptions.value.find((m) => m.id === model);
   // provider 与模型一起切换：多厂商下同名模型可能出现在多家服务
   chat.setModel(model, info?.provider);
-  if (info?.supportsReasoningEffort === false && previous !== 'AUTO') {
+  // 界面已不提供推理强度入口；老会话遗留的非 AUTO 档位在当前模型不支持时静默回到自动
+  if (info?.supportsReasoningEffort === false && chat.reasoningEffort !== 'AUTO') {
     chat.reasoningEffort = 'AUTO';
-    ElMessage.warning('当前模型不支持推理强度，已切换为自动');
   }
 }
 async function onPermissionChange(permission: string) {

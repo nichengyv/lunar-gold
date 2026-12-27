@@ -67,7 +67,7 @@
                   <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>K</kbd></td><td>聚焦输入框</td></tr>
                   <tr><td><kbd>Esc</kbd> × 2</td><td>停止生成（500ms 内连按两次）</td></tr>
                   <tr><td><kbd>/</kbd></td><td>打开命令面板</td></tr>
-                  <tr><td><kbd>@</kbd></td><td>打开引用面板（文件/资料/会话）</td></tr>
+                  <tr><td><kbd>@</kbd></td><td>打开引用面板（文件/会话）</td></tr>
                   <tr><td><kbd>Enter</kbd></td><td>发送消息</td></tr>
                   <tr><td><kbd>Shift</kbd> + <kbd>Enter</kbd></td><td>输入换行</td></tr>
                   <tr><td><kbd>↑</kbd>/<kbd>↓</kbd></td><td>面板内选择上/下一个候选</td></tr>

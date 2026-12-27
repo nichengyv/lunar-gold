@@ -97,7 +97,8 @@ test('1280×800：侧栏展开，三栏无横向滚动', async ({ page }) => {
   const sidebar = page.locator('.sidebar');
   await expect(sidebar).not.toHaveClass(/collapsed/);
   const box = await sidebar.boundingBox();
-  expect(box?.width ?? 0).toBeGreaterThanOrEqual(279);
+  // 侧栏宽度取 tokens.css 的 --sidebar-width: 252px
+  expect(box?.width ?? 0).toBeCloseTo(252, 0);
 
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(1);
   await expect(page.getByPlaceholder(/输入消息/)).toBeInViewport();
@@ -120,13 +121,13 @@ test('1280×800：工作台整列顶开会话区，标签与顶栏同一层', as
   await expect(page.locator('.app > .workbench')).toHaveCount(1);
   await expect(page.locator('.pages .workbench')).toHaveCount(0);
 
-  // 区域之间靠 4px 背景留白分隔，工作台自身不再画贯穿整列的左边线；等入场动画结束再量
+  // 区域之间靠 4px 背景留白分隔，工作台保留 1px 左边线与正文区分；等入场动画结束再量
   await expect.poll(async () => {
     const box = await dock.boundingBox();
     const main = await page.locator('.main').boundingBox();
     return Math.round((box?.x ?? 0) - ((main?.x ?? 0) + (main?.width ?? 0)));
   }).toBe(4);
-  expect(await dock.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('0px');
+  expect(await dock.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('1px');
 
   const after = await topbarRight.boundingBox();
   const dockBox = await dock.boundingBox();

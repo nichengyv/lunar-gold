@@ -65,7 +65,7 @@
         <div v-else class="wb-empty">
           <Icon name="paperclip" :size="22" />
           <p>本会话还没有上传附件</p>
-          <p class="wb-empty-sub">在输入框点「上传文件」即可添加</p>
+          <p class="wb-empty-sub">在输入框点「上传文件」即可添加（支持 txt / md / 图片）</p>
         </div>
       </template>
 

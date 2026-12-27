@@ -61,9 +61,11 @@ test('执行摘要展示文件与搜索操作计数', async ({ page }) => {
   await expect(page.locator('.work-details')).toHaveCount(0);
   await page.locator('.work-details-toggle').click();
   await expect(page.locator('.work-details')).toBeVisible();
-  await expect(page.getByText('搜索代码 1 次')).toBeVisible();
-  await expect(page.getByText('按文件名查找 1 次')).toBeVisible();
-  await expect(page.getByText('查找引用 1 次')).toBeVisible();
+  // 摘要行与工作详情里都会出现聚合计数，这里限定在工作详情区域内断言
+  const workDetails = page.locator('.work-details');
+  await expect(workDetails.getByText('搜索代码 1 次')).toBeVisible();
+  await expect(workDetails.getByText('按文件名查找 1 次')).toBeVisible();
+  await expect(workDetails.getByText('查找引用 1 次')).toBeVisible();
   await expect(page.getByText('查看结构 src')).toBeVisible();
   await expect(page.getByText('批量修改 2 个文件')).toBeVisible();
 

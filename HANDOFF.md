@@ -4,15 +4,22 @@
 > 历史流水账见 [docs/worklog.md](docs/worklog.md)，详细方案/排障见 `docs/lessons/`，整理前的完整 HANDOFF 快照见 [docs/archive/handoff-pre-2026-12-24.md](docs/archive/handoff-pre-2026-12-24.md)。  
 > 原则：证据先于结论；一次只改一项；只做被要求的事；UI 改动必须浏览器验证；不改 Flyway 迁移文件内容（会破坏校验和）。
 
-## 0. 当前状态速览（2026-12-24）
+## 0. 当前状态速览（2026-12-27）
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- 最近验证：截断落盘 + 回归用例 + 知识库剥离受影响 20 个测试类 **197 tests / 0 failures / 4 skipped**；`RuntimeEvalGate` 全绿；前端 `npm run build` 通过；更早 live benchmark smoke **3/3 PASS**（`eval/coding-bench/reports/coding-bench-20261224-175116.json`）。
+- 最近验证：截断落盘 + 回归用例 + 知识库剥离受影响 20 个测试类 **197 tests / 0 failures / 4 skipped**，`RuntimeEvalGate` 全绿；前端 Vitest **27 文件 / 185 用例通过**、`npm run build` 通过、Playwright 全量 **45 passed / 1 skipped / 0 failed**；更早 live benchmark smoke **3/3 PASS**（`eval/coding-bench/reports/coding-bench-20261224-175116.json`）。
 - 环境：后端 8080、前端 5173 当前均已停止。
-- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；本轮截断落盘/回归用例/知识库剥离收尾已作为 **SQLite 迁移前锚点**单独提交（见 `git log` 最新提交）。
+- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；2026-12-27 过期 Playwright 修复与上传提示改动在工作区待提交。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-27：过期 Playwright 用例修复与附件上传提示
+
+- 11 个过期 E2E 对齐当前 UI：`composer`、`reasoning-effort`×2、`long-task-progress`×2、`execution-summary`、`desktop-sse`×2、`responsive`×2；删除已下线功能对应的 `task-state-banner.spec.ts`，并清理前端未使用的 taskState API 与夹具路由。
+- 附件上传：`ChatView.vue` file input 增加 `accept=".txt,.md,.jpg,.jpeg,.png,.gif,.bmp,.webp"`；上传按钮 title、拖拽浮层、工作台附件空态统一提示「支持 txt / md / 图片」；清理残留的「资料」「推理档位」文案。
+- 追加清理：配置失败「去设置」跳转修正为 `?tab=models`（`ChatMessage.vue` + 单测 + E2E 断言「模型服务」页）；`taskStages.ts` 的轮次上限提示改为拆分任务/缩小范围后重试并补单测；移除 `ChatView.vue` 已无对应控件的「推理强度」切换 toast。
+- 验证：Vitest 27 文件 / 185 用例通过（追加修复后定向 2 文件 / 37 用例通过）；`npm run build` 通过；Playwright 全量 46 tests，45 passed / 1 skipped / 0 failed。详情见 [docs/lessons/2026-12-27-playwright-stale-tests-upload-hint.md](docs/lessons/2026-12-27-playwright-stale-tests-upload-hint.md)。
 
 ### 2026-12-24：截断落盘修复、回归用例收口与文档知识库剥离
 
@@ -39,10 +46,10 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. **Playwright 11 个过期用例（下一批单独排查）**：UI 改版/移除手动推理强度后未同步：`composer`、`reasoning-effort`×2、`execution-summary`、`long-task-progress`×2、`desktop-sse`×2、`responsive`×2、`task-state-banner`；顺手补聊天附件上传 accept/提示文案（txt/md/图片）。
+1. ~~Playwright 11 个过期用例 + 附件上传 accept/提示文案~~：已于 2026-12-27 完成，Playwright 全量绿（45 passed / 1 skipped）。
 2. ~~RuntimeEvalGate 基线漂移~~：已确认「计划未完成提醒」导致 `runtime-plan-incomplete` 2→3 轮是预期行为，`runtime-baseline.json` 的 completion `avg_rounds` 已更新为 2.0，`RuntimeEvalGate` 全绿。
-3. **可选：live benchmark 全量 7 题**：默认只对比 `baseline.json`，不要随意 `-UpdateBaseline`。
-4. **SQLite 迁移（待用户定时机）**：先做小范围 spike（SQLiteDialect 与 Spring Boot 4.1.2/Hibernate 7 兼容、SQLite 建表基线、WAL/busy_timeout/连接池、附件读写），验证通过再全量切换；旧 `document*`/向量表届时随新基线移除。
+3. **SQLite 迁移（待用户定时机）**：先做小范围 spike（SQLiteDialect 与 Spring Boot 4.1.2/Hibernate 7 兼容、SQLite 建表基线、WAL/busy_timeout/连接池、附件读写），验证通过再全量切换；旧 `document*`/向量表届时随新基线移除。
+4. **可选：live benchmark 全量 7 题**：默认只对比 `baseline.json`，不要随意 `-UpdateBaseline`。
 5. **P2 增强项（未开始）**：MCP 工具生态与子智能体协作质量、联网搜索/抓取质量与配额、可选静态检查、IDE 式 hover/补全/格式化。
 
 ## 3. 当前环境、启动与常用命令

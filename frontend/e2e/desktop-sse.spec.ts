@@ -45,9 +45,11 @@ test('桌面端无登录页：自动换取本地令牌并消费完整 SSE 事件
   await input.press('Enter');
 
   await expect(page.getByText('桌面端流式回答，已收尾。')).toBeVisible();
-  // plan 事件驱动计划条，tool/thinking 进入折叠进度区
-  await expect(page.getByText('读取配置')).toBeVisible();
-  await expect(page.locator('.progress-toggle')).toBeVisible();
+  // done 后执行时间线默认折叠；先展开思考链，再展开工作详情查看 plan 步骤
+  await page.locator('.progress-toggle').click();
+  await expect(page.getByText('思考过程')).toBeVisible();
+  await page.locator('.work-details-toggle').click();
+  await expect(page.locator('.work-details .exec-group-title', { hasText: '读取配置' })).toBeVisible();
   // done 后回到可输入状态
   await expect(page.locator('.btn-stop')).toHaveCount(0);
   await expect(input).toHaveValue('');
@@ -191,7 +193,9 @@ test('桌面端断流：Run 已终态失败时展示原因而不是一直等待'
   await input.fill('继续跑');
   await input.press('Enter');
 
-  await expect(page.locator('.failed-text')).toContainText('应用重启，原执行线程已终止');
+  // 失败原因只放在气泡内失败标记的 tooltip 里，动作按钮按分级给出「重试这一轮」
+  await expect(page.locator('.failed-inline-mark')).toHaveAttribute('title', /应用重启，原执行线程已终止/);
+  await expect(page.locator('.failed-inline-btn')).toHaveAttribute('aria-label', '重试这一轮');
   await expect(page.locator('.stream-status')).toContainText('连接中断，已保留已生成的内容');
   // 已生成的内容不能因为失败被清空
   await expect(page.getByText('执行到一半')).toBeVisible();

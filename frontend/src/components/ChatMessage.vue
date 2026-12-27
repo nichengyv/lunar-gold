@@ -270,7 +270,7 @@ function retryFailed() {
     return;
   }
   if (failureInfo.value.primaryAction === 'settings') {
-    router.push({ path: '/settings', query: { tab: 'model' } });
+    router.push({ path: '/settings', query: { tab: 'models' } });
     return;
   }
   void chat.regenerate(target.id);
