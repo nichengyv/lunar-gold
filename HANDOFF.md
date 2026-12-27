@@ -10,7 +10,7 @@
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
 - 最近验证：SQLite 全量切换 + 非 desktop 自动建库目录修复后后端 `mvn test` **1323 tests / 0 failures / 0 errors / 14 skipped**；定向 SQLite 相关 15 tests 通过；打包 jar 以 desktop profile 实机启动成功（Flyway V1 + validate + 15.097s Started），以 dev profile + 不存在的嵌套 `DB_PATH` 实机启动成功（自动建目录 + Flyway V1 + 15.392s Started）；桌面 JS `node --check` 通过。此前前端 Vitest **27 文件 / 185 用例通过**、`npm run build` 通过、Playwright 全量 **45 passed / 1 skipped / 0 failed**（本轮前端未改，未重跑）；更早 live benchmark smoke **3/3 PASS**（`eval/coding-bench/reports/coding-bench-20261224-175116.json`）。
 - 环境：后端 8080、前端 5173 当前均已停止。
-- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；`master` 最新 `4c2cd15`（E2E/上传提示修复）；当前分支 `feat/sqlite-migration`，SQLite spike + 全量切换改动尚未提交。
+- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；`master` 最新 `4c2cd15`（E2E/上传提示修复）；当前分支 `feat/sqlite-migration`，SQLite spike + 全量切换已提交 `94d24cc`。
 
 ## 1. 近期完成（不要重做）
 

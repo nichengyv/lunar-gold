@@ -1,6 +1,6 @@
 # 2026-12-27 SQLite 迁移兼容性 spike
 
-分支：`feat/sqlite-migration`（基于 `master` 的 `4c2cd15`），当前改动尚未提交。
+分支：`feat/sqlite-migration`（基于 `master` 的 `4c2cd15`），spike + 全量切换已在 `94d24cc` 提交。
 
 ## 结论
 
