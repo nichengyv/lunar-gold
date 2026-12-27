@@ -15,7 +15,6 @@ import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.service.AgentRunService;
 import com.capsule.agentkey.service.CapabilityService;
 import com.capsule.agentkey.service.ChatService;
-import com.capsule.agentkey.service.DocumentService;
 import com.capsule.agentkey.service.ProjectService;
 import com.capsule.agentkey.service.PromptCatalog;
 import com.capsule.agentkey.service.ReActAgentService;
@@ -84,7 +83,7 @@ class RunDisconnectIntegrationTest {
         ReActAgentService agent = agent(new ScriptedAgentClient(
                 List.of(ScriptedTurn.ofText("断流后继续生成的回答"))));
         agent.execute("test-key", policy, "写点东西", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                "turn-1", false, "", "", "", "", channel.cancelFlag(), bridge);
+                "turn-1", "", "", "", "", channel.cancelFlag(), bridge);
 
         assertFalse(channel.isCancelRequested(), "断流不能把 Run 置为取消");
         verify(chatService).saveMessage(eq(USER_ID), eq(SESSION_ID), eq(ChatMessage.MessageRole.ASSISTANT),
@@ -117,7 +116,7 @@ class RunDisconnectIntegrationTest {
                 new com.capsule.agentkey.config.AgentDiagnosticsProperties(),
                 List.of(new JavacDiagnosticsProvider()));
 
-        ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
+        ReActAgentService agent = new ReActAgentService(client, tools,
                 projectService, fileService, mock(McpToolBridge.class), ruleRepo,
                 mock(com.capsule.agentkey.service.AgentRulesFileService.class), approvals,
                 new ScopeConstraintService(), new SessionPermissionTracker(),

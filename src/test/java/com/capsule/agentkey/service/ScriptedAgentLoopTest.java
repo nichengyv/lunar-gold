@@ -191,7 +191,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.STANDARD, AgentPolicy.Permission.AUTO),
                     "执行脚本", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                    "turn-relax", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-relax", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -230,7 +230,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "执行脚本", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                    "turn-loop", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-loop", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -347,7 +347,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "继续", List.of(), USER_ID, PROJECT_ID, 77L, SESSION_ID,
-                    "turn-resume", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-resume", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -388,7 +388,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "执行脚本", List.of(), USER_ID, PROJECT_ID, 88L, SESSION_ID,
-                    "turn-inject", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-inject", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -433,7 +433,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "修复登录", List.of(), USER_ID, PROJECT_ID, 555L, SESSION_ID,
-                    "turn-checkpoint", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-checkpoint", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -589,7 +589,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "1+1等于几", history, USER_ID, PROJECT_ID, 900L, SESSION_ID,
-                    "turn-new-topic", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-new-topic", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -640,7 +640,7 @@ class ScriptedAgentLoopTest {
         agent.execute("test-key",
                 new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                 "1+1等于几", List.of(), USER_ID, PROJECT_ID, 901L, SESSION_ID,
-                "turn-qa", false, "", "", "", "", new AtomicBoolean(false), capture);
+                "turn-qa", "", "", "", "", new AtomicBoolean(false), capture);
 
         List<com.fasterxml.jackson.databind.node.ObjectNode> sent = client.messageSnapshots().get(0);
         assertEquals("system", sent.get(0).path("role").asText());
@@ -676,7 +676,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "读取文件", List.of(), USER_ID, PROJECT_ID, 777L, SESSION_ID,
-                    "turn-report", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-report", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -713,7 +713,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "最近有什么新闻", List.of(), USER_ID, PROJECT_ID, 901L, SESSION_ID,
-                    "turn-web-off", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-web-off", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -739,7 +739,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "最近有什么新闻", List.of(), USER_ID, PROJECT_ID, 902L, SESSION_ID,
-                    "turn-web-on", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-web-on", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -910,7 +910,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "执行脚本", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                    "turn-loop", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-loop", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -932,7 +932,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "执行脚本", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                    "turn-loop", false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "turn-loop", "", "", "", "", new AtomicBoolean(false), capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -948,7 +948,7 @@ class ScriptedAgentLoopTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "执行脚本", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                    "turn-loop", false, "", "", "", "", cancelled, capture);
+                    "turn-loop", "", "", "", "", cancelled, capture);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }
@@ -970,7 +970,7 @@ class ScriptedAgentLoopTest {
                 new SimpleMeterRegistry(), capabilities);
         tools.forEach(registry::register);
 
-        return new ReActAgentService(client, registry, mock(DocumentService.class),
+        return new ReActAgentService(client, registry,
                 projectService, mock(WorkspaceFileService.class), mock(com.capsule.agentkey.mcp.McpToolBridge.class),
                 ruleRepo, mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                 new ToolApprovalRegistry(), new ScopeConstraintService(),

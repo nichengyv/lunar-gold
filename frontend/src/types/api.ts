@@ -24,7 +24,6 @@ export type DeploymentMode = 'CLOUD' | 'DESKTOP';
 /** 能力声明：与后端 Capability 一致，前端只按能力渲染，不判断模式 */
 export type Capability =
   | 'CHAT'
-  | 'KNOWLEDGE'
   | 'LOCAL_WORKSPACE'
   | 'COMMAND_EXEC'
   | 'GIT'
@@ -154,17 +153,6 @@ export interface KeyInfo {
   /** 自定义 OpenAI 兼容 base-url；为空表示使用内置厂商地址 */
   baseUrl?: string;
   createTime?: string;
-}
-
-export interface DocumentInfo {
-  id: number;
-  fileName: string;
-  fileType: string;
-  fileSize?: number;
-  status: string;
-  chunkCount?: number;
-  createTime?: string;
-  description?: string;
 }
 
 export interface UserInfo {

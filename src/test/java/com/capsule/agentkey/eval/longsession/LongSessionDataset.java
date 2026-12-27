@@ -216,7 +216,7 @@ final class LongSessionDataset {
                         errors.add("L3 摘要必须在探针前注入");
                     }
                     int historyBeforeProbe = (memory.probeTurn() - 1) * 2;
-                    if (historyBeforeProbe <= AgentPolicy.Reasoning.from(spec.reasoning()).historyCount(false)) {
+                    if (historyBeforeProbe <= AgentPolicy.Reasoning.from(spec.reasoning()).historyCount()) {
                         errors.add("L3 探针前历史不足以裁掉首轮锚点");
                     }
                 }

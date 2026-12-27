@@ -354,7 +354,7 @@ public class SubtaskDelegationLiveRunner {
             Capture capture = new Capture(runs.service(), approvals, root.getId());
             agent.execute(apiKey, policy, spec.prompt(), List.of(), USER_ID, PROJECT_ID,
                     root.getId(), SESSION_ID, "g1-" + spec.id() + "-" + arm.id,
-                    false, "", "", "", "", new java.util.concurrent.atomic.AtomicBoolean(false), capture);
+                    "", "", "", "", new java.util.concurrent.atomic.AtomicBoolean(false), capture);
             return evaluate(spec, arm, root, capture, runs.service(), client, wallStarted);
         } catch (Exception e) {
             ObjectNode failed = MAPPER.createObjectNode();

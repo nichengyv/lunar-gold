@@ -95,7 +95,7 @@ public class ContextSummaryService {
 
         //保留窗口跟随推理档位；触发阈值不能低于「保留窗口 + 最小压缩量」，否则永远压不动
         int keepRecent = policy == null ? keepRecentMessages
-                : Math.max(2, policy.reasoning().historyCount(false));
+                : Math.max(2, policy.reasoning().historyCount());
         int trigger = Math.max(triggerMessages, keepRecent + minNewMessages);
 
         if (history.size() <= trigger) {

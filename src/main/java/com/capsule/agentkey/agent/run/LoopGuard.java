@@ -249,6 +249,11 @@ public final class LoopGuard {
      * 但只在第一关没 return 的情况下才会返回 nudge/stop——避免同文件累计与连续重复两个机制互相干扰。
      */
     private Signal checkFileAccumulation(String toolName, String arguments, boolean firstOccurrence) {
+        if (maxRepeats <= 0) {
+            // 与其他无进展检测一致：maxRepeats<=0 表示关闭检测。
+            // 这里的累计计数只被本检测使用，跳过计数不影响其他路径（运行时评测用 maxRepeats=0 专测轮次上限）。
+            return Signal.none(firstOccurrence);
+        }
         if ("read_file".equals(toolName)) {
             String path = extractPath(arguments);
             if (path != null) {

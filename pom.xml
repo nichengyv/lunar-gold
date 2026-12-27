@@ -206,40 +206,12 @@
             <artifactId>jsoup</artifactId>
             <version>1.17.2</version>
         </dependency>
-        <dependency>
-            <groupId>org.apache.pdfbox</groupId>
-            <artifactId>pdfbox</artifactId>
-            <version>3.0.1</version>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.poi</groupId>
-            <artifactId>poi</artifactId>
-            <version>5.2.5</version>
-        </dependency>
-        <dependency>
-            <groupId>org.apache.poi</groupId>
-            <artifactId>poi-ooxml</artifactId>
-            <version>5.2.5</version>
-        </dependency>
-        <dependency>
-            <!-- poi-scratchpad：支持旧版 .doc(HWPF) / .xls(HSSF) 等 OLE2 格式解析 -->
-            <groupId>org.apache.poi</groupId>
-            <artifactId>poi-scratchpad</artifactId>
-            <version>5.2.5</version>
-        </dependency>
         <!-- P4-01：run_command 的 OS 级沙箱。只引 JNA core 自己声明 kernel32 的 Job Object API，
              不引 jna-platform（它没有导出 CreateJobObject 系列，多带 1.5MB 也没用） -->
         <dependency>
             <groupId>net.java.dev.jna</groupId>
             <artifactId>jna</artifactId>
             <version>5.17.0</version>
-        </dependency>
-        <!-- Tika：按文件内容嗅探真实 MIME 类型，不信任用户给的扩展名，
-             防止把 evil.exe 改名 evil.pdf 混进解析管线 -->
-        <dependency>
-            <groupId>org.apache.tika</groupId>
-            <artifactId>tika-core</artifactId>
-            <version>3.2.2</version>
         </dependency>
 
         <!-- Spring AI：用 OpenAI 兼容协议接入 DeepSeek。

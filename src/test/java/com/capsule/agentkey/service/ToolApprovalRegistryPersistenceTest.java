@@ -3,13 +3,13 @@ package com.capsule.agentkey.service;
 import com.capsule.agentkey.entity.ToolApproval;
 import com.capsule.agentkey.repository.ToolApprovalRepository;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -54,7 +54,7 @@ class ToolApprovalRegistryPersistenceTest {
     }
 
     @Test
-    void 启动时过期审批直接拒绝并记录超时来源() {
+    void 启动时历史过期审批直接拒绝并记录超时来源() {
         ToolApproval approval = saved("PENDING", System.currentTimeMillis() - 1);
         when(repository.findByState("PENDING")).thenReturn(List.of(approval));
         when(repository.findByStateAndRememberSessionTrue("APPROVED")).thenReturn(List.of());
@@ -64,6 +64,19 @@ class ToolApprovalRegistryPersistenceTest {
         assertFalse(registry.resolve("ap-persisted", 1L, "APPROVE", false, null));
         assertEquals("REJECTED", approval.getState());
         assertEquals("TIMEOUT", approval.getDecisionSource());
+    }
+
+    @Test
+    void 启动时无超时残留审批按重启中止记录系统来源() {
+        ToolApproval approval = saved("PENDING", 0L);
+        when(repository.findByState("PENDING")).thenReturn(List.of(approval));
+        when(repository.findByStateAndRememberSessionTrue("APPROVED")).thenReturn(List.of());
+        ToolApprovalRegistry registry = new ToolApprovalRegistry(repository);
+        registry.restorePersistedApprovals();
+
+        assertEquals("REJECTED", approval.getState());
+        assertEquals("SYSTEM", approval.getDecisionSource(),
+                "expiresAt=0 表示无超时，重启后不能误记为 TIMEOUT");
     }
 
     @Test
@@ -158,22 +171,30 @@ class ToolApprovalRegistryPersistenceTest {
     }
 
     @Test
-    void 等待超时写审批表并记录超时来源() {
-        ToolApprovalRegistry.Pending record = new ToolApprovalRegistry.Pending(
-                "ap-timeout", 1L, 10L, "write_file", "{}", "WRITE",
-                System.currentTimeMillis() - 1, new CompletableFuture<>());
-        ToolApproval persisted = saved("PENDING", record.expiresAt());
-        persisted.setApprovalId("ap-timeout");
-        when(repository.findByApprovalId("ap-timeout")).thenReturn(Optional.of(persisted));
+    @Timeout(5)
+    void 等待期间用户批准后写审批表并记录用户来源() throws Exception {
+        when(repository.save(any(ToolApproval.class))).thenAnswer(inv -> inv.getArgument(0));
+        ToolApprovalRegistry registry = new ToolApprovalRegistry(repository);
+        ToolApprovalRegistry.Pending pending = registry.create(1L, 10L, "write_file", "{}", "WRITE");
+        ToolApproval persisted = saved("PENDING", pending.expiresAt());
+        persisted.setApprovalId(pending.approvalId());
+        when(repository.findByApprovalId(pending.approvalId())).thenReturn(Optional.of(persisted));
 
-        ToolApprovalRegistry.Resolution resolution =
-                new ToolApprovalRegistry(repository).await(record, new AtomicBoolean(false));
-
-        assertEquals(ToolApprovalRegistry.Decision.REJECT, resolution.decision());
-        assertEquals(ToolApprovalRegistry.DecisionSource.TIMEOUT, resolution.source());
-        assertEquals("REJECTED", persisted.getState());
-        assertEquals("TIMEOUT", persisted.getDecisionSource());
-        verify(repository).save(persisted);
+        Thread resolver = new Thread(() -> {
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            assertTrue(registry.resolve(pending.approvalId(), 1L, "APPROVE", false, null));
+        });
+        resolver.start();
+        ToolApprovalRegistry.Resolution resolution = registry.await(pending, new AtomicBoolean(false));
+        resolver.join(1000);
+        assertEquals(ToolApprovalRegistry.Decision.APPROVE, resolution.decision());
+        assertEquals(ToolApprovalRegistry.DecisionSource.USER, resolution.source());
+        assertEquals("APPROVED", persisted.getState());
+        assertEquals("USER", persisted.getDecisionSource());
     }
 
     @Test

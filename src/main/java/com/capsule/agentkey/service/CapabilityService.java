@@ -16,7 +16,7 @@ import java.util.Set;
 public class CapabilityService {
 
     private static final Set<Capability> CLOUD_CAPABILITIES = Collections.unmodifiableSet(
-            EnumSet.of(Capability.CHAT, Capability.KNOWLEDGE, Capability.DOWNLOAD));
+            EnumSet.of(Capability.CHAT, Capability.DOWNLOAD));
     private static final Set<Capability> DESKTOP_CAPABILITIES;
 
     static {

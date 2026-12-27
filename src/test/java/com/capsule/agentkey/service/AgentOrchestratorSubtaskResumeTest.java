@@ -111,7 +111,7 @@ class AgentOrchestratorSubtaskResumeTest {
         AgentOrchestrator orchestrator = new AgentOrchestrator(client,
                 mock(ToolExecutor.class), mock(FileChangeService.class),
                 mock(VerifyService.class), mock(AskUserQuestionTool.class), runService,
-                (content, limit) -> content,
+                (content, toolName, limit) -> content,
                 new AgentOrchestrator.Limits(3, 4, 0, 0), evidence);
 
         orchestrator.run(invocation);
@@ -197,7 +197,7 @@ class AgentOrchestratorSubtaskResumeTest {
         AgentOrchestrator orchestrator = new AgentOrchestrator(client,
                 mock(ToolExecutor.class), mock(FileChangeService.class),
                 mock(VerifyService.class), mock(AskUserQuestionTool.class), runService,
-                (content, limit) -> content,
+                (content, toolName, limit) -> content,
                 new AgentOrchestrator.Limits(3, 4, 0, 0), evidence);
 
         orchestrator.run(invocation);

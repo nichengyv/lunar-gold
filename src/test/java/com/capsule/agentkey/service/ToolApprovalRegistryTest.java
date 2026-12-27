@@ -1,6 +1,7 @@
 package com.capsule.agentkey.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -13,7 +14,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 第六十八批 A2：工具审批登记表的决策、归属校验与会话级记忆。
- * P5-10-2：补充决策来源（手动 / 超时 / 会话停止 / 系统兜底）。
+ * P5-10-2：补充决策来源（手动 / 历史超时 / 会话停止 / 系统兜底）。
+ * D18：审批等待无超时，一直挂起直到用户批准/拒绝或停止会话。
  */
 class ToolApprovalRegistryTest {
 
@@ -120,12 +122,25 @@ class ToolApprovalRegistryTest {
     }
 
     @Test
-    void 等待超过截止时间按超时记录来源() {
-        ToolApprovalRegistry.Pending record = pending(System.currentTimeMillis() - 1);
-
-        ToolApprovalRegistry.Resolution resolution = registry.await(record, new AtomicBoolean(false));
-        assertEquals(ToolApprovalRegistry.Decision.REJECT, resolution.decision());
-        assertEquals(ToolApprovalRegistry.DecisionSource.TIMEOUT, resolution.source());
+    @Timeout(5)
+    void 等待无超时直到用户批准后才返回() throws Exception {
+        ToolApprovalRegistry.Pending record = create();
+        Thread resolver = new Thread(() -> {
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            assertTrue(registry.resolve(record.approvalId(), 1L, "APPROVE", false, null));
+        });
+        resolver.start();
+        try {
+            ToolApprovalRegistry.Resolution resolution = registry.await(record, new AtomicBoolean(false));
+            assertEquals(ToolApprovalRegistry.Decision.APPROVE, resolution.decision());
+            assertEquals(ToolApprovalRegistry.DecisionSource.USER, resolution.source());
+        } finally {
+            resolver.join(1000);
+        }
     }
 
     @Test

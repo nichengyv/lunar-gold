@@ -23,7 +23,7 @@ class MetaControllerTest {
                 .andExpect(jsonPath("$.version").value("1.0.0"))
                 .andExpect(jsonPath("$.authMode").value("MULTI_USER"))
                 .andExpect(jsonPath("$.capabilities",
-                        contains("CHAT", "KNOWLEDGE", "DOWNLOAD")))
+                        contains("CHAT", "DOWNLOAD")))
                 .andExpect(jsonPath("$.download.enabled").value(true))
                 .andExpect(jsonPath("$.download.latestVersion").value("3.1.0"));
     }
@@ -38,7 +38,7 @@ class MetaControllerTest {
                 .andExpect(jsonPath("$.version").value("1.0.0"))
                 .andExpect(jsonPath("$.authMode").value("LOCAL_SINGLE_USER"))
                 .andExpect(jsonPath("$.capabilities", contains(
-                        "CHAT", "KNOWLEDGE", "LOCAL_WORKSPACE", "COMMAND_EXEC", "GIT",
+                        "CHAT", "LOCAL_WORKSPACE", "COMMAND_EXEC", "GIT",
                         "MCP_READ", "MCP_WRITE", "LSP", "APPROVAL")))
                 .andExpect(jsonPath("$.download.enabled").value(false))
                 .andExpect(jsonPath("$.download.latestVersion").doesNotExist());

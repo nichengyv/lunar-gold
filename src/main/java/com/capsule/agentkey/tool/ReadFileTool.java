@@ -6,6 +6,7 @@ import com.capsule.agentkey.service.ProjectService;
 import com.capsule.agentkey.service.WorkspaceFileService;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -18,6 +19,10 @@ public class ReadFileTool implements BaseTool {
 
     private final ProjectService projectService;
     private final WorkspaceFileService workspaceFileService;
+
+    /** 工具结果落盘目录：与 ReActAgentService 共用配置，仅允许只读回读该目录内 tool-*.txt */
+    @Value("${agent.budget.tool-spill-dir:${user.home}/.lunargold/tool-results}")
+    private String toolSpillDir = System.getProperty("user.home") + "/.lunargold/tool-results";
 
     public ReadFileTool(ProjectService projectService, WorkspaceFileService workspaceFileService) {
         this.projectService = projectService;
@@ -40,6 +45,7 @@ public class ReadFileTool implements BaseTool {
                 "\n\n不传 offset/limit：返回文件全文（超过 100KB 时截断并提示）。" +
                 "\n传 offset（起始行，1 开始）/ limit（行数）：只返回请求的行区间，带行号（形如 42| 代码）；" +
                 "无论文件大小都会遵守区间，适合查看大文件局部或精确定位某段代码。" +
+                "\n\n也可传入工具结果落盘后的绝对路径读取完整输出（仅限工具落盘目录内的 tool-*.txt，只读，支持 offset/limit）。" +
                 "\n\n多文件读取请同一轮并行发起多个 read_file 调用，不要每轮只读一个。不支持图片/二进制。";
     }
 
@@ -80,7 +86,9 @@ public class ReadFileTool implements BaseTool {
             String path = arguments.path("path").asText();
             Integer offset = optionalInt(arguments, "offset");
             Integer limit = optionalInt(arguments, "limit");
-            String content = workspaceFileService.readFile(p.getWorkspacePath(), path, offset, limit);
+            String content = isToolSpillPath(path)
+                    ? workspaceFileService.readToolSpillFile(toolSpillDir, path, offset, limit)
+                    : workspaceFileService.readFile(p.getWorkspacePath(), path, offset, limit);
             return ToolResult.ok(content);
         } catch (Exception e) {
             return ToolResult.fail(e.getMessage());
@@ -92,5 +100,20 @@ public class ReadFileTool implements BaseTool {
         if (node == null || node.isNull()) return null;
         int value = node.asInt(0);
         return value > 0 ? value : null;
+    }
+
+    /** 只有落在工具落盘目录内的绝对路径才进入只读白名单；其余路径仍走工作区沙箱 */
+    private boolean isToolSpillPath(String path) {
+        if (path == null || path.isBlank() || toolSpillDir == null || toolSpillDir.isBlank()) {
+            return false;
+        }
+        try {
+            java.nio.file.Path candidate = java.nio.file.Path.of(path);
+            if (!candidate.isAbsolute()) return false;
+            java.nio.file.Path root = java.nio.file.Path.of(toolSpillDir).toAbsolutePath().normalize();
+            return candidate.normalize().startsWith(root);
+        } catch (Exception e) {
+            return false;
+        }
     }
 }

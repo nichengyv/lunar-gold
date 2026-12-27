@@ -87,7 +87,7 @@ class AskUserQuestionLiveSmokeTest {
                 new SpringAiChatModelConfig(baseUrl, "/v1/chat/completions",
                         "", 1, 0L, 60L, 60L, ObservationRegistry.NOOP),
                 new ProviderCircuitBreaker(5, 30_000L));
-        ReActAgentService agent = new ReActAgentService(client, registry, mock(DocumentService.class),
+        ReActAgentService agent = new ReActAgentService(client, registry,
                 projectService, mock(WorkspaceFileService.class), mock(McpToolBridge.class), ruleRepo,
                 mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                 new ToolApprovalRegistry(), new ScopeConstraintService(), new SessionPermissionTracker(),
@@ -136,7 +136,7 @@ class AskUserQuestionLiveSmokeTest {
                             + "id 填 scope，options 给「改接口」和「加 wrapper」两项。"
                             + "拿到我的回答后，用一句话复述我的选择。",
                     List.of(), USER_ID, PROJECT_ID, RUN_ID, SESSION_ID, "live-smoke",
-                    false, "", "", "", "", cancelled, callback);
+                    "", "", "", "", cancelled, callback);
         } finally {
             agent.shutdownReadOnlyToolPool();
         }

@@ -70,23 +70,21 @@ public record AgentPolicy(String model, Reasoning reasoning, Permission permissi
      * 一个「读目录 → 读配置 → 写多个文件 → 跑测试」的任务在标准档下轻易撞顶。
      */
     public enum Reasoning {
-        FAST("快速", 10, 6, 2, 3000, 500),
-        STANDARD("标准", 30, 12, 4, 6000, 1000),
-        DEEP("深度", 60, 18, 8, 12000, 2000);
+        FAST("快速", 10, 6, 3000, 500),
+        STANDARD("标准", 30, 12, 6000, 1000),
+        DEEP("深度", 60, 18, 12000, 2000);
 
         private final String label;
         private final int maxToolRounds;
         private final int historyCount;
-        private final int ragHistoryCount;
         private final int historyCharBudget;
         private final int toolContentLimit;
 
-        Reasoning(String label, int maxToolRounds, int historyCount, int ragHistoryCount,
+        Reasoning(String label, int maxToolRounds, int historyCount,
                   int historyCharBudget, int toolContentLimit) {
             this.label = label;
             this.maxToolRounds = maxToolRounds;
             this.historyCount = historyCount;
-            this.ragHistoryCount = ragHistoryCount;
             this.historyCharBudget = historyCharBudget;
             this.toolContentLimit = toolContentLimit;
         }
@@ -99,17 +97,43 @@ public record AgentPolicy(String model, Reasoning reasoning, Permission permissi
             return maxToolRounds;
         }
 
-        /** 历史消息条数上限；命中知识库时收窄，避免旧结论干扰本轮检索结果 */
-        public int historyCount(boolean ragHit) {
-            return ragHit ? ragHistoryCount : historyCount;
+        /** 历史消息条数上限 */
+        public int historyCount() {
+            return historyCount;
         }
 
         public int historyCharBudget() {
             return historyCharBudget;
         }
 
+        /** 长输出工具（搜索/引用/repo_map/MCP）的上下文字符保底下限 */
+        private static final int LONG_OUTPUT_TOOL_LIMIT = 4096;
+        /** 命令类输出（run_command / background_command）以末尾报错栈为重，给更高上下文字符上限 */
+        private static final int COMMAND_TOOL_LIMIT = 8192;
+
         /** 单条工具结果进入上下文的字符上限；按档位收紧，避免短任务也塞 2000 字符 */
         public int toolContentLimit() {
+            return toolContentLimit;
+        }
+
+        /**
+         * 按工具类型计算单条工具结果进入上下文的字符上限。
+         *
+         * <p>短输出工具沿用档位收紧值；长输出工具（命令/搜索/引用/repo_map/MCP）至少保留 4k，
+         * 命令输出保留 8k。超过上限的结果会落盘供 read_file 回读，不再直接丢弃中间内容。</p>
+         */
+        public int toolContentLimit(String toolName) {
+            if (toolName == null || toolName.isBlank()) {
+                return toolContentLimit;
+            }
+            String name = toolName.trim().toLowerCase(java.util.Locale.ROOT);
+            if ("run_command".equals(name) || "background_command".equals(name)) {
+                return Math.max(toolContentLimit, COMMAND_TOOL_LIMIT);
+            }
+            if ("search_files".equals(name) || "find_references".equals(name)
+                    || "repo_map".equals(name) || name.startsWith("mcp_")) {
+                return Math.max(toolContentLimit, LONG_OUTPUT_TOOL_LIMIT);
+            }
             return toolContentLimit;
         }
 

@@ -26,7 +26,6 @@ import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.service.AgentRunService;
 import com.capsule.agentkey.service.CapabilityService;
 import com.capsule.agentkey.service.CommandService;
-import com.capsule.agentkey.service.DocumentService;
 import com.capsule.agentkey.service.ProjectService;
 import com.capsule.agentkey.service.PromptCatalog;
 import com.capsule.agentkey.service.ReActAgentService;
@@ -494,7 +493,7 @@ public class LongSessionLiveRunner {
                     agent.execute(apiKey, policy, prompt, List.copyOf(history.subList(0, history.size() - 1)),
                             USER_ID, PROJECT_ID, run.getId(), SESSION_ID,
                             turnId,
-                            false, "", "", contextSummary, "", new AtomicBoolean(false), capture);
+                            "", "", contextSummary, "", new AtomicBoolean(false), capture);
                     if (resumeCrash != null && resumeCrash.wasInjectedFor(run.getId())) {
                         metrics.resumeTurn = turnIndex + 1;
                         capture = resumeAfterCrash(apiKey, policy, runs, agent, run, turnId, prompt,
@@ -990,7 +989,7 @@ public class LongSessionLiveRunner {
                                           WorkspaceFileService fileService, AgentRuleRepository ruleRepo,
                                           ToolRegistry tools, ToolApprovalRegistry approvals,
                                           CommandService commandService) {
-        ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
+        ReActAgentService agent = new ReActAgentService(client, tools,
                 projectService, fileService, mock(McpToolBridge.class), ruleRepo,
                 mock(com.capsule.agentkey.service.AgentRulesFileService.class), approvals,
                 new ScopeConstraintService(), new SessionPermissionTracker(),

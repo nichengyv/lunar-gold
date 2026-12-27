@@ -406,7 +406,7 @@ public class SubtaskImplementLiveRunner {
             Capture capture = new Capture(runs.service(), approvals, root.getId());
             agent.execute(apiKey, policy, spec.prompt(), List.of(), USER_ID, PROJECT_ID,
                     root.getId(), SESSION_ID, "g2-" + spec.id(),
-                    false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "", "", "", "", new AtomicBoolean(false), capture);
             return evaluate(spec, root, capture, runs.service(), client, workspace, wallStarted);
         } catch (Exception e) {
             ObjectNode failed = MAPPER.createObjectNode();

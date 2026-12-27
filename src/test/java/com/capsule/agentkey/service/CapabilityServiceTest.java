@@ -22,20 +22,19 @@ class CapabilityServiceTest {
         CapabilityService service = new CapabilityService(new MockEnvironment());
 
         assertEquals(DeploymentMode.CLOUD, service.mode());
-        assertEquals(EnumSet.of(Capability.CHAT, Capability.KNOWLEDGE, Capability.DOWNLOAD),
+        assertEquals(EnumSet.of(Capability.CHAT, Capability.DOWNLOAD),
                 service.enabled());
         assertFalse(service.has(Capability.LOCAL_WORKSPACE));
     }
 
     @Test
-    void cloudProfile仅开放对话知识库和下载() {
+    void cloudProfile仅开放对话和下载() {
         MockEnvironment environment = new MockEnvironment();
         environment.setActiveProfiles("cloud");
         CapabilityService service = new CapabilityService(environment);
 
         assertEquals(DeploymentMode.CLOUD, service.mode());
         assertTrue(service.has(Capability.CHAT));
-        assertTrue(service.has(Capability.KNOWLEDGE));
         assertTrue(service.has(Capability.DOWNLOAD));
         assertFalse(service.has(Capability.COMMAND_EXEC));
         assertFalse(service.has(Capability.GIT));

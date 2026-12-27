@@ -16,7 +16,6 @@ import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.service.AgentRulesFileService;
 import com.capsule.agentkey.service.CapabilityService;
 import com.capsule.agentkey.service.CommandService;
-import com.capsule.agentkey.service.DocumentService;
 import com.capsule.agentkey.service.ProjectService;
 import com.capsule.agentkey.service.PromptCatalog;
 import com.capsule.agentkey.service.ReActAgentService;
@@ -151,7 +150,7 @@ public class CodeUnderstandingLiveRunner {
                 new AgentDiagnosticsProperties(), List.of(new JavacDiagnosticsProvider()));
         ReActAgentService agent = new ReActAgentService(
                 new SpringAiAgentClient(new EvalChatModelConfig(baseUrl), new ProviderCircuitBreaker(5, 30_000)),
-                tools, mock(DocumentService.class), projectService, fileService, mock(McpToolBridge.class),
+                tools, projectService, fileService, mock(McpToolBridge.class),
                 ruleRepo, mock(AgentRulesFileService.class), approvals, new ScopeConstraintService(),
                 new SessionPermissionTracker(), new PromptCatalog(new MockEnvironment()), diagnostics,
                 new VerifyService(new AgentVerifyProperties(), mock(CommandService.class)), repoMapService);
@@ -162,7 +161,7 @@ public class CodeUnderstandingLiveRunner {
         AtomicLong promptTokens = new AtomicLong();
         AtomicLong completionTokens = new AtomicLong();
         agent.execute(apiKey, policy, PROMPT, List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                "turn-a1-live", false, "", "", "", "", cancelled,
+                "turn-a1-live", "", "", "", "", cancelled,
                 new ReActAgentService.StreamCallback() {
                     @Override public void onThinking(String thought) {}
                     @Override public void onChunk(String chunk) { observation.answer.append(chunk); }

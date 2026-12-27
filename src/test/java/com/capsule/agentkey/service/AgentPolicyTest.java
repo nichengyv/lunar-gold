@@ -51,17 +51,14 @@ class AgentPolicyTest {
     }
 
     @Test
-    void 指定推理强度时由强度决定内部执行预算() {
+    void 手动推理强度入口已下线_统一返回自动与标准预算() {
         AgentPolicyResolver resolver = new AgentPolicyResolver("deepseek-chat", "deepseek-chat,deepseek-reasoner");
 
-        AgentPolicy low = resolver.resolve("deepseek-chat", "LOW", "MANUAL");
-        AgentPolicy medium = resolver.resolve("deepseek-chat", "MEDIUM", "MANUAL");
-        AgentPolicy high = resolver.resolve("deepseek-chat", "HIGH", "MANUAL");
-
-        assertEquals(AgentPolicy.Reasoning.FAST, low.reasoning());
-        assertEquals(AgentPolicy.Reasoning.STANDARD, medium.reasoning());
-        assertEquals(AgentPolicy.Reasoning.DEEP, high.reasoning());
-        assertEquals(AgentPolicy.ReasoningEffort.HIGH, high.reasoningEffort());
+        for (String effort : new String[]{"LOW", "MEDIUM", "HIGH", "AUTO", "ULTRA", null}) {
+            AgentPolicy policy = resolver.resolve("deepseek-chat", effort, "MANUAL");
+            assertEquals(AgentPolicy.ReasoningEffort.AUTO, policy.reasoningEffort(), "effort=" + effort);
+            assertEquals(AgentPolicy.Reasoning.STANDARD, policy.reasoning(), "effort=" + effort);
+        }
     }
 
     @Test
@@ -102,8 +99,12 @@ class AgentPolicyTest {
         assertEquals(AgentPolicy.Reasoning.FAST, AgentPolicy.Reasoning.from("fast"));
         assertEquals(AgentPolicy.Reasoning.DEEP, AgentPolicy.Reasoning.from(" DEEP "));
         assertEquals(AgentPolicy.Reasoning.STANDARD, AgentPolicy.Reasoning.from(null));
-        assertEquals(12, AgentPolicy.Reasoning.STANDARD.historyCount(false));
-        assertEquals(4, AgentPolicy.Reasoning.STANDARD.historyCount(true));
+        assertEquals(12, AgentPolicy.Reasoning.STANDARD.historyCount());
+        assertEquals(8192, AgentPolicy.Reasoning.STANDARD.toolContentLimit("run_command"));
+        assertEquals(8192, AgentPolicy.Reasoning.STANDARD.toolContentLimit("background_command"));
+        assertEquals(4096, AgentPolicy.Reasoning.STANDARD.toolContentLimit("search_files"));
+        assertEquals(4096, AgentPolicy.Reasoning.STANDARD.toolContentLimit("mcp_fetch"));
+        assertEquals(1000, AgentPolicy.Reasoning.STANDARD.toolContentLimit("write_file"));
     }
 
     @Test

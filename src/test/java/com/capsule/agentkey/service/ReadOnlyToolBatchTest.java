@@ -162,7 +162,7 @@ class ReadOnlyToolBatchTest {
         ScriptedAgentClient client = new ScriptedAgentClient(List.of(
                 ScriptedAgentClient.ScriptedTurn.ofTools(scriptFor(tools)),
                 ScriptedAgentClient.ScriptedTurn.ofText("完成。")));
-        ReActAgentService agent = new ReActAgentService(client, registry, mock(DocumentService.class),
+        ReActAgentService agent = new ReActAgentService(client, registry,
                 projectService, mock(WorkspaceFileService.class), mock(McpToolBridge.class), ruleRepo,
                 mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                 new ToolApprovalRegistry(), new ScopeConstraintService(), new SessionPermissionTracker(),
@@ -195,7 +195,7 @@ class ReadOnlyToolBatchTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "并发读取测试", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                    "turn-parallel", false, "", "", "", "", cancelled,
+                    "turn-parallel", "", "", "", "", cancelled,
                     new ReActAgentService.StreamCallback() {
                         @Override public void onThinking(String thought) {}
                         @Override public void onToolCall(String toolName, String arguments) {}

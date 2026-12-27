@@ -433,7 +433,7 @@ class RunDisconnectHttpAcceptanceTest {
             }
             return null;
         }).when(agentService).execute(anyString(), any(), any(AgentPolicy.class), anyString(), anyList(),
-                anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyBoolean(), anyString(), anyString(),
+                anyLong(), anyLong(), anyLong(), anyLong(), anyString(), anyString(), anyString(),
                 anyString(), anyString(), any(AtomicBoolean.class),
                 any(ReActAgentService.StreamCallback.class));
         return finished;

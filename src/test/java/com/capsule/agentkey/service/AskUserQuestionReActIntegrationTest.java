@@ -253,7 +253,7 @@ class AskUserQuestionReActIntegrationTest {
             }
 
             ScriptedAgentClient client = new ScriptedAgentClient(turns);
-            agent = new ReActAgentService(client, registry, mock(DocumentService.class),
+            agent = new ReActAgentService(client, registry,
                     projectService, mock(WorkspaceFileService.class), mock(McpToolBridge.class), ruleRepo,
                     mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                     new ToolApprovalRegistry(), new ScopeConstraintService(), new SessionPermissionTracker(),
@@ -294,7 +294,7 @@ class AskUserQuestionReActIntegrationTest {
                 agent.execute("test-key",
                         new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                         "需要用户决策的测试", List.of(), USER_ID, PROJECT_ID, RUN_ID, SESSION_ID,
-                        "turn-ask", false, "", "", "", "", cancelled, wrapping);
+                        "turn-ask", "", "", "", "", cancelled, wrapping);
             } finally {
                 agent.shutdownReadOnlyToolPool();
             }

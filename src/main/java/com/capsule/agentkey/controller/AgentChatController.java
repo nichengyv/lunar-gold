@@ -119,7 +119,6 @@ public class AgentChatController {
     public SseEmitter streamChat(@RequestBody ChatRequest request, HttpServletResponse response) {
         String prompt = request.getPrompt();
         Long sessionId = request.getSessionId();
-        boolean useRag = request.isUseRag();
         List<Long> attachmentIds = request.getAttachmentIds();
         Long userId = CurrentUser.requireId();
         if (request.getClientRequestId() != null
@@ -213,7 +212,7 @@ public class AgentChatController {
             log.warn("记录提示词版本失败: runId={}, {}", runId, e.getMessage());
         }
 
-        // SSE 不设固定总时长：多轮审批可能超过 180 秒，审批本身由 ToolApprovalRegistry 独立超时。
+        // SSE 不设固定总时长：审批等待设计为无超时，由用户批准/拒绝或停止会话结束等待。
         // P6-06：客户端断流只停止推送，Run 继续执行；只有 /chat/stop 会置位取消标记。
         // emitter、心跳与两个标记统一由通道管理，Controller 只管业务编排。
         ChatSseChannel channel = ChatSseChannel.open(userId);
@@ -221,10 +220,9 @@ public class AgentChatController {
         String fileContext = "";
         if (attachmentIds != null && !attachmentIds.isEmpty()) {
             try {
-                fileContext = chatAttachmentService.buildSmartContext(userId, attachmentIds, prompt);
-            } catch (Exception e) {
-                log.warn("构建附件智能上下文失败，降级为普通上下文", e);
                 fileContext = chatAttachmentService.buildFileContext(attachmentIds);
+            } catch (Exception e) {
+                log.warn("构建附件上下文失败，跳过附件注入", e);
             }
         }
 
@@ -341,7 +339,7 @@ public class AgentChatController {
                     log.warn("解析点名会话失败，跳过引用: {}", e.getMessage());
                 }
 
-                agentService.execute(realApiKey, modelBaseUrl, policy, prompt, finalHistory, userId, projectId, runId, chatSessionId, turnId, useRag, finalFileContext,
+                agentService.execute(realApiKey, modelBaseUrl, policy, prompt, finalHistory, userId, projectId, runId, chatSessionId, turnId, finalFileContext,
                         imageContext,
                         contextSummary,
                         sessionReferenceContext,

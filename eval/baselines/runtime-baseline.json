@@ -76,7 +76,7 @@
       "total" : 3,
       "passed" : 3,
       "pass_rate" : 100.0,
-      "avg_rounds" : 1.7,
+      "avg_rounds" : 2.0,
       "avg_tokens" : 17,
       "p95_latency_ms" : 150
     },

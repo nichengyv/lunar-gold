@@ -7,13 +7,23 @@
 ## 当前状态速览
 
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；P2 增强项未开始（不阻塞核心）。
-- 最近真实验证：2026-12-24 coding benchmark live smoke **3/3 PASS**，基线无回归。
-- 最近全量回归：后端 1322 tests / 3 failures / 31 skipped，前端 Vitest 185 通过，Playwright 47 tests / 11 failed；失败均为既有遗留，详见下方 2026-12-24 条目。
-- 工作区有大量未提交改动，**未执行 git commit**；接手前先看 `git status` / `git diff`。
+- 产品定位更新：全力桌面端 Coding Agent；网页端暂缓；文档知识库 + 向量板块已剥离，保留代码索引。
+- 最近验证：截断落盘/回归用例/知识库剥离受影响 20 类 **196 tests / 0 failures / 3 skipped**，前端 build 通过；2026-12-24 live smoke **3/3 PASS**。
+- 工作区锚点提交 `0758492`，截断落盘/回归用例/知识库剥离收尾已提交为 SQLite 迁移前锚点（见 `git log` 最新提交）。
 
 ---
 
 ## 2026-12-24
+
+### 截断落盘修复、回归用例收口与文档知识库剥离（完成）
+
+- **提交锚点**：先提交既有工作区改动 `0758492`（M0–M4 + 文档整理），工作区干净后再开始本轮。
+- **Bug 1**：`AgentPolicy` 按工具分级 limit（run_command 8k、搜索/引用/repo_map/MCP 4k）；超过 limit 即落盘，命令输出尾重预览保留报错栈；`ToolResultSpillIntegrationTest` 先复现后修复（4 例）；`WorkspaceFileService` 增加 toolSpillDir 只读白名单（toRealPath + tool-*.txt + 区间读），写/改/删链路拒绝落盘目录；启动清理 7 天前 `tool-*.txt`。
+- **Bug 2**：审批测试改为无超时批准/拒绝路径，重启恢复区分历史 TIMEOUT 与无超时 SYSTEM；`LoopGuard.checkFileAccumulation` 尊重 `maxRepeats<=0`；`AgentPolicyTest` 对齐 AUTO/STANDARD；`ExternalRepositorySmokeTest` 缺仓库 assumption 跳过。`RuntimeEvalGate` 的 runtime-max-tool-rounds 恢复 pass，仅剩既有 `completion avg_rounds 1.70→2.00` 基线漂移（未改基线）。
+- **RAG 剥离**：删除文档知识库 + 向量板块（Document*/VectorStoreService/EmbeddingService/解析器/实体仓库/DTO/配置/前端 Knowledge 页与 @资料提及/评测脚本与数据），移除 pdfbox/poi/tika 依赖；`CodeIndexService` 保留；聊天附件仅支持 txt/md/图片；`Capability.KNOWLEDGE` 移除；未改 Flyway 迁移。
+- **验证**：受影响 20 个测试类 **196 tests / 0 failures / 3 skipped**；`npm run build` 通过。
+- **记录**：`docs/lessons/2026-12-24-truncation-spill-tests-rag-removal.md`。
+- **收尾（Gemini 复核项）**：清理 `.env.example` / `application-dev.yml` 残留 embedding 配置与 HANDOFF 过期回归命令；`background_command` 纳入 8k 命令类上限与尾重预览；`WorkspaceFileService` 补三处边界（祖先目录删除保护、软链接父目录新建文件、落盘白名单仅限根目录）；用户确认后更新 `runtime-baseline.json` completion `avg_rounds` 1.7→2.0，`RuntimeEvalGate` 全绿；提交为 SQLite 迁移前锚点。
 
 ### live benchmark smoke 与启动修复（通过）
 

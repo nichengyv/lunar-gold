@@ -564,11 +564,10 @@ async function saveInstruction() {
   }
 }
 
-// 个人助手定位：主导航只保留「对话 / 资料 / 下载 / 设置」，账号与密钥收进设置页
+// 桌面端 Coding Agent 定位：主导航只保留「对话 / 下载 / 设置」，账号与密钥收进设置页
 const navItems = computed(() => {
   const items = [
-    { page: 'chat', icon: 'chat', title: '对话' },
-    { page: 'knowledge', icon: 'book', title: '我的资料' }
+    { page: 'chat', icon: 'chat', title: '对话' }
   ];
   if (meta.downloadEnabled) items.push({ page: 'download', icon: 'download', title: '下载桌面端' });
   items.push({ page: 'settings', icon: 'settings', title: '设置' });

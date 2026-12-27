@@ -100,7 +100,6 @@ public class SecurityConfig {
                                 "/index.html",
                                 // SPA 路由：服务端只负责回 index.html，页面权限由前端路由守卫与接口鉴权决定
                                 "/chat",
-                                "/knowledge",
                                 "/keys",
                                 "/profile",
                                 "/settings",
@@ -123,7 +122,7 @@ public class SecurityConfig {
                         //白名单接口，不需要登录，不需要token，任何人可以访问
                         .permitAll()
                         //指定接口必须携带有效JWT，token，完成身份验证
-                        .requestMatchers("/api/agent/chat/stream", "/api/knowledge/**").authenticated()//这里看起来有点多此一举，先不删，后期可能需要不一样的权限
+                        .requestMatchers("/api/agent/chat/stream").authenticated()
                         //其他没有进白名单的接口都需要认证
                         .anyRequest().authenticated()
                 )

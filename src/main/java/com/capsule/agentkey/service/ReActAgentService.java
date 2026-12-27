@@ -37,7 +37,6 @@ public class ReActAgentService {
     //第四十九批删旧：Spring AI 是唯一模型接入层，自研 okhttp 客户端已移除
     private final AgentClient springAiClient;
     private final ToolRegistry toolRegistry;
-    private final DocumentService documentService;
     private final ProjectService projectService;
     private final WorkspaceFileService workspaceFileService;
     //第五十一批：MCP 工具桥接——会话开始时把项目 workspacePath 动态注入 MCP Roots 白名单
@@ -107,10 +106,6 @@ public class ReActAgentService {
     //P5-10-3：单次运行时间预算（秒），0 表示不限制；超限在下一轮开始时安全停止
     @org.springframework.beans.factory.annotation.Value("${agent.budget.max-seconds-per-run:0}")
     private long maxSecondsPerRun = 0L;
-
-    //P4-07：超过该长度的工具结果落文件，上下文只保留前若干字符 + 路径
-    @org.springframework.beans.factory.annotation.Value("${agent.budget.tool-spill-chars:20000}")
-    private int toolSpillChars = 20000;
 
     //P4-07：工具结果落盘目录；默认跟随桌面端数据目录，避免写系统临时目录
     @org.springframework.beans.factory.annotation.Value(
@@ -286,49 +281,44 @@ public class ReActAgentService {
     /** R7c：串行子智能体协调器；延迟构建以读取配置与可选协作者 */
     private volatile com.capsule.agentkey.agent.subtask.SubtaskRunCoordinator subtaskCoordinator;
 
-    /** 落盘后的确定性剪枝：头部保留量（报错与命令开头通常在此） */
-    private static final int SPILL_HEAD_CHARS = 4096;
-    /** 落盘后的确定性剪枝：尾部保留量（构建/测试结论通常在末尾） */
-    private static final int SPILL_TAIL_CHARS = 1024;
+    /** 工具落盘结果保留天数：启动时清理更早的 tool-*.txt */
+    private static final int TOOL_SPILL_RETENTION_DAYS = 7;
 
     /**
-     * B2：超长工具结果截断，末尾附提示让模型知道内容不完整。
-     * 构建/测试日志的关键信息（报错行、失败原因）通常在末尾，只留头部会让模型看不到问题，
-     * 所以改成「头部 + 尾部」各留一半。
+     * 超长工具结果格式化：超过 limit 就整份落盘，上下文只保留预览 + 可回读路径。
      *
-     * <p>P4-07：超过 {@code toolSpillChars} 的结果先整份落文件，
-     * 上下文里只留头部预览和文件路径，需要细节时模型可以自己 read_file。
+     * <p>构建/测试日志的关键信息（报错行、失败原因）通常在末尾：run_command 使用尾重预览
+     * （1/4 头 + 3/4 尾），其余工具头尾各半。落盘失败时退化为不落盘的普通截断。</p>
      *
-     * <p>P7-04b：limit 不再固定 2000，改为随推理档位动态收紧
-     * （FAST=500, STANDARD=1000, DEEP=2000），避免短任务也塞大段工具结果。
+     * <p>P7-04b：limit 随推理档位收紧（FAST=500, STANDARD=1000, DEEP=2000），
+     * 长输出工具由 {@link AgentPolicy.Reasoning#toolContentLimit(String)} 放宽到 4k/8k。</p>
      */
-    private String truncateForContext(String s, int limit) {
-        if (s == null || s.length() <= limit) {
+    private String truncateForContext(String s, String toolName, int limit) {
+        if (s == null || limit <= 0 || s.length() <= limit) {
             return s;
         }
         int totalLen = s.length();
-        if (s.length() > toolSpillChars) {
-            String path = spillToolResult(s);
-            if (path != null) {
-                // 落盘模式：头 4096 + 尾 1024，中间省略量与落盘路径用 [TRUNCATED] 标记
-                int head = Math.min(SPILL_HEAD_CHARS, s.length());
-                int tail = Math.min(SPILL_TAIL_CHARS, s.length() - head);
-                int omitted = s.length() - head - tail;
-                return "[TRUNCATED] 完整内容 " + totalLen + " 字，已落盘：" + path
-                        + "\n完整内容请用 read_file 读取该路径，或缩小搜索/命令范围重试\n"
-                        + s.substring(0, head)
-                        + "\n... (省略中间 " + omitted + " 字) ...\n"
-                        + s.substring(s.length() - tail);
-            }
+        boolean tailBiased = "run_command".equalsIgnoreCase(toolName)
+                || "background_command".equalsIgnoreCase(toolName);
+        int head = tailBiased ? Math.max(1, limit / 4) : limit / 2;
+        int tail = limit - head;
+        head = Math.min(head, totalLen);
+        tail = Math.min(tail, totalLen - head);
+        int omitted = totalLen - head - tail;
+        String path = spillToolResult(s);
+        if (path != null) {
+            return "[TRUNCATED] 完整内容 " + totalLen + " 字，已落盘：" + path
+                    + "\n完整内容请用 read_file 读取该路径（支持 offset/limit 分段读取），或缩小搜索/命令范围重试\n"
+                    + s.substring(0, head)
+                    + "\n... (省略中间 " + omitted + " 字) ...\n"
+                    + s.substring(totalLen - tail);
         }
-        // 普通截断：头 half + 尾 half，[TRUNCATED] 标记 + 建议
-        int half = limit / 2;
-        int omitted = totalLen - limit;
-        return s.substring(0, half)
+        // 落盘失败退化为不落盘的普通截断
+        return s.substring(0, head)
                 + "\n... (省略中间 " + omitted + " 字) ...\n"
-                + s.substring(s.length() - half)
-                + "\n[TRUNCATED] 完整内容 " + totalLen + " 字，已取前 " + half
-                + " + 后 " + half + "。建议缩小参数范围或用更精确的参数。";
+                + s.substring(totalLen - tail)
+                + "\n[TRUNCATED] 完整内容 " + totalLen + " 字，已取前 " + head
+                + " + 后 " + tail + "。建议缩小参数范围或用更精确的参数。";
     }
 
     /** 落盘失败时返回 null，调用方退化为普通截断，不能因为磁盘问题中断对话 */
@@ -347,6 +337,47 @@ public class ReActAgentService {
             log.warn("工具结果落盘失败，退化为截断: {}", e.getMessage());
             return null;
         }
+    }
+
+    /** 启动时清理超过 7 天的工具落盘结果，避免 tool-results 目录无限增长 */
+    @jakarta.annotation.PostConstruct
+    void cleanupExpiredToolResultsOnStartup() {
+        cleanupExpiredToolResults(toolSpillDir, TOOL_SPILL_RETENTION_DAYS);
+    }
+
+    /** 最小清理实现：只删除 tool-*.txt 普通文件，按 mtime 判断过期；目录不存在时静默跳过 */
+    static int cleanupExpiredToolResults(String dir, int retentionDays) {
+        if (dir == null || dir.isBlank() || retentionDays <= 0) {
+            return 0;
+        }
+        java.nio.file.Path root = java.nio.file.Path.of(dir);
+        if (!java.nio.file.Files.isDirectory(root)) {
+            return 0;
+        }
+        long cutoff = System.currentTimeMillis() - retentionDays * 86_400_000L;
+        int removed = 0;
+        try (var files = java.nio.file.Files.list(root)) {
+            for (var it = files.iterator(); it.hasNext(); ) {
+                java.nio.file.Path file = it.next();
+                String name = file.getFileName().toString();
+                if (!name.startsWith("tool-") || !name.endsWith(".txt")) continue;
+                if (!java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+                try {
+                    if (java.nio.file.Files.getLastModifiedTime(file).toMillis() < cutoff) {
+                        java.nio.file.Files.deleteIfExists(file);
+                        removed++;
+                    }
+                } catch (Exception e) {
+                    log.warn("清理过期工具落盘文件失败 {}: {}", file, e.getMessage());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("扫描工具落盘目录失败 {}: {}", dir, e.getMessage());
+        }
+        if (removed > 0) {
+            log.info("已清理 {} 个过期工具落盘文件（超过 {} 天）：{}", removed, retentionDays, dir);
+        }
+        return removed;
     }
 
     //审批卡片预览：把工具入参整理成"做什么 + 哪个文件 + 改了多少行"，不再把裸 JSON 甩给用户
@@ -524,7 +555,6 @@ public class ReActAgentService {
 
     public ReActAgentService(AgentClient springAiClient,
                              ToolRegistry toolRegistry,
-                             DocumentService documentService,
                              ProjectService projectService,
                              WorkspaceFileService workspaceFileService,
                              com.capsule.agentkey.mcp.McpToolBridge mcpToolBridge,
@@ -539,7 +569,6 @@ public class ReActAgentService {
                              RepoMapService repoMapService) {
         this.springAiClient = springAiClient;
         this.toolRegistry = toolRegistry;
-        this.documentService = documentService;
         this.projectService = projectService;
         this.workspaceFileService = workspaceFileService;
         this.mcpToolBridge = mcpToolBridge;
@@ -738,8 +767,6 @@ public class ReActAgentService {
         void onChunk(String chunk);//大模型普通文字流式分片，逐字返回给前端
         //部分模型会返回推理内容（reasoning_content），按增量下发；不支持的模型不触发
         default void onReasoning(String reasoning) {}
-        //命中的资料出处，用于回答下方展示「参考了哪些资料」；无命中时不触发
-        default void onSources(java.util.List<DocumentService.Source> sources) {}
         /** P5-13：最终 done 之前推送交付状态，断线重放也使用同一载荷。 */
         default void onCompletion(Completion completion) {}
         /** P5-13：重复调用或无推进时推送；随后以 INCOMPLETE 正常收尾。 */
@@ -767,28 +794,27 @@ public class ReActAgentService {
                         AgentPolicy policy,//本次对话的模型/推理档位/工作权限
                         String userPrompt,//用户当前提问文本
                         List<ChatMessage> history,//历史聊天记录
-                        Long userId,//登录用户id，用于RAG检索该用户的附件向量
-                        Long projectId,//当前项目id，RAG 只检索本项目内的资料
+                        Long userId,//登录用户id
+                        Long projectId,//当前项目id
                         Long sessionId,//当前会话 id，用于 PendingFileChange 落库关联
                         String turnId,//第六十八批 A3：本轮执行 id，本轮文件改动共享，用于按轮次撤回
-                        boolean useRag,//开关，是否开启知识库检索
                         String fileContext,//附带文本文件
                         String imageContext,//截图经视觉模型转写后的文字（无图时为空）
                         String contextSummary,//较早对话的滚动摘要（长会话压缩后注入，无摘要时为空）
                         String sessionReferenceContext,//用户用 @会话 点名的其他会话的最近问答（无点名时为空）
                         AtomicBoolean cancelRequested,//P6-06：用户显式停止标记，断流不会置位
                         StreamCallback callback) {//流式回调，向前端推送每一步状态
-        execute(apiKey, policy, userPrompt, history, userId, projectId, null, sessionId, turnId, useRag,
+        execute(apiKey, policy, userPrompt, history, userId, projectId, null, sessionId, turnId,
                 fileContext, imageContext, contextSummary, sessionReferenceContext, cancelRequested, callback);
     }
 
     /** P7-06：带 runId 的重载——ask_user_question 挂起/恢复需要 runId 做 key */
     public void execute(String apiKey, AgentPolicy policy, String userPrompt, List<ChatMessage> history,
                         Long userId, Long projectId, Long runId, Long sessionId, String turnId,
-                        boolean useRag, String fileContext, String imageContext, String contextSummary,
+                        String fileContext, String imageContext, String contextSummary,
                         String sessionReferenceContext, AtomicBoolean cancelRequested, StreamCallback callback) {
         execute(apiKey, null, policy, userPrompt, history, userId, projectId, runId, sessionId, turnId,
-                useRag, fileContext, imageContext, contextSummary, sessionReferenceContext,
+                fileContext, imageContext, contextSummary, sessionReferenceContext,
                 cancelRequested, callback);
     }
 
@@ -799,7 +825,7 @@ public class ReActAgentService {
     public void execute(String apiKey, String baseUrl, AgentPolicy policy, String userPrompt,
                         List<ChatMessage> history,
                         Long userId, Long projectId, Long runId, Long sessionId, String turnId,
-                        boolean useRag, String fileContext, String imageContext, String contextSummary,
+                        String fileContext, String imageContext, String contextSummary,
                         String sessionReferenceContext, AtomicBoolean cancelRequested, StreamCallback callback) {
         // R1：runId / plan / 取消标记等 Run 级状态收敛到 RunContext，
         // WorkspaceContext 只作为工具线程视图（dispatch 签名不变）。
@@ -816,27 +842,6 @@ public class ReActAgentService {
         toolRegistry.resetSessionStats();
         com.capsule.agentkey.agent.run.RunBudget runBudget = null;
         try {
-            //如果有需要，先检索知识库
-            String ragContext = "";
-            if (useRag && userId != null) {
-                try {
-                    //消息里用 @资料:《文件名》点名的资料，检索时只在这些资料内查
-                    List<Long> referencedDocs = documentService.resolveReferencedDocuments(userId, projectId, userPrompt);
-                    //检索进度不写进思考链：它是内部动作，不是模型的推理过程，
-                    //留在思考记录里会让用户以为回答结束后还在检索。
-                    //最后参数指最相关的三条文档片段
-                    DocumentService.RagResult rag = documentService.retrieveContext(
-                            userId, projectId, userPrompt, 3, referencedDocs);
-                    ragContext = rag.context();
-                    if (!rag.sources().isEmpty()) {
-                        callback.onSources(rag.sources());//先把出处推给前端，回答里就能标注来源
-                        log.info("RAG 检索到 {} 条相关知识", rag.sources().size());
-                    }
-                } catch (Exception e) {
-                    log.warn("RAG 检索失败，降级为普通模式: {}", e.getMessage());
-                }
-            }
-
             //构建消息（系统提示词 + 历史记录 + 用户问题）
             //先拿项目级自定义指令，拼进 system prompt；拿不到或为空则按无指令处理，不阻塞对话
             String projectInstruction = "";
@@ -881,7 +886,7 @@ public class ReActAgentService {
                         planDrivenExposure ? "plan-driven" : "always", exposurePathCount, delegationVisible);
             }
             ContextPipeline.Assembly assembly = buildMessages(userId, projectId, sessionId,
-                    history, userPrompt, ragContext, fileContext,
+                    history, userPrompt, fileContext,
                     imageContext, sessionReferenceContext,
                     projectInstruction, repoMap, workspacePath, policy,
                     // R5：开启每轮软注入后，初始快照交给 ContextAssembler 统一渲染，避免重复
@@ -890,9 +895,6 @@ public class ReActAgentService {
                     PromptScenarioSelector.CODING.equals(promptScenario),
                     promptScenario, delegationVisible);
             List<ObjectNode> messages = new ArrayList<>(assembly.messages());
-            if (!ragContext.isEmpty()) {
-                log.info("知识库上下文已注入 system 消息（{} 字符），大模型可见", ragContext.length());
-            }
             //第六十批：工具清单先用 tool scoring 智能排序（关键词匹配 + 历史成功率 + 启发式），
             //再送模型——模型优先看到最相关的工具，减少瞎选
             List<ToolCallback> tools = buildTools(userPrompt, policy, userId);
@@ -1010,7 +1012,7 @@ public class ReActAgentService {
                     ContextPipeline.Assembly assembly = buildMessages(
                             request.userId(), request.projectId(), request.sessionId(),
                             List.of(), buildSubtaskPrompt(request.spec(), request.attempt()),
-                            "", "", "", "",
+                            "", "", "",
                             finalProjectInstruction, finalRepoMap, finalWorkspacePath,
                             request.policy(), runContext.plan(), false,
                             PromptScenarioSelector.CODING, false);
@@ -1528,7 +1530,7 @@ public class ReActAgentService {
 
     private ContextPipeline.Assembly buildMessages(Long userId, Long projectId, Long sessionId,
                                            List<ChatMessage> history, String userPrompt,
-                                           String ragContext, String fileContext, String imageContext,
+                                           String fileContext, String imageContext,
                                            String sessionReferenceContext,
                                            String projectInstruction, String repoMap, String workspacePath,
                                            AgentPolicy policy,
@@ -1594,7 +1596,7 @@ public class ReActAgentService {
                     .append("\n内置工具按工作区相对路径工作；若 MCP/LSP 工具要求工作区绝对路径，直接使用该路径。");
         }
 
-        //项目级自定义指令：补充对话约束（如背景、口吻、领域要求），权重低于内置规则但高于 RAG 上下文
+        //项目级自定义指令：补充对话约束（如背景、口吻、领域要求），权重低于内置规则
         if (projectInstruction != null && !projectInstruction.isBlank()) {
             systemContent.append("\n\n【项目自定义要求】\n").append(projectInstruction.trim());
             log.info("项目指令已注入 system 消息（{} 字符）", projectInstruction.trim().length());
@@ -1627,7 +1629,7 @@ public class ReActAgentService {
             systemContent.append("\n\n").append(promptCatalog.text("tool-terminal"));
         }
 
-        //用户点名的其他会话：作为背景参考，不与本轮知识库/文件内容抢优先级
+        //用户点名的其他会话：作为背景参考，不与本轮附件内容抢优先级
         if (sessionReferenceContext != null && !sessionReferenceContext.isBlank()) {
             systemContent.append("\n\n【引用的历史会话】\n")
                     .append("以下是用户用 @会话 点名的历史会话最近几轮问答，仅作背景参考；")
@@ -1637,10 +1639,6 @@ public class ReActAgentService {
         }
 
         //较早对话的滚动摘要：不在此拼接，统一由 SessionMemoryAdvisor 在调用链注入 system 消息
-
-        if (ragContext != null && !ragContext.isEmpty()) {
-            systemContent.append("\n\n").append(ragContext);//吧RAG向量检索出的参考文档拼接到提示词末尾
-        }
 
         // 联网搜索产品化：按用户开关与 Key 状态注入“先检索/附来源/知识截止”约束
         appendWebSearchRule(systemContent, userId);
@@ -1666,7 +1664,7 @@ public class ReActAgentService {
 
         StringBuilder finalPrompt = new StringBuilder();
         if (fileContext != null && !fileContext.isEmpty()) {
-            finalPrompt.append(fileContext).append("\n");//拼接知识库或者附件的相关片段
+            finalPrompt.append(fileContext).append("\n");//拼接附件内容
         }
 
         //截图转写紧贴本轮提问给出：用户消息是模型注意力最高、也是唯一不会被历史摘要覆盖的位置
@@ -1683,7 +1681,7 @@ public class ReActAgentService {
         userMsg.put("content", finalPrompt.toString());//把用户的问题拼接在参考资料后
 
         // R8c：初始装配统一走 ContextPipeline；未开启 token 强制时与 R8b 的裁剪口径一致
-        int countLimit = policy.reasoning().historyCount(ragContext != null && !ragContext.isEmpty());
+        int countLimit = policy.reasoning().historyCount();
         int charBudget = policy.reasoning().historyCharBudget();
         if (taskState != null) {
             // 任务态是否真的进入 prompt，直接影响「模型是否还需要重读任务书」，需要可观测

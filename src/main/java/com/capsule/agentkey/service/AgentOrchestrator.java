@@ -50,7 +50,7 @@ public class AgentOrchestrator {
     /** 工具结果进入上下文前的格式化（超长落盘 + 截断）；配置留在 Service 侧。 */
     @FunctionalInterface
     public interface ToolContentFormatter {
-        String format(String content, int limit);
+        String format(String content, String toolName, int limit);
     }
 
     /** 循环相关的配置快照；执行开始时取值，运行中不重新读取。 */
@@ -666,7 +666,8 @@ public class AgentOrchestrator {
                             ? delegated.getContent() : "错误: " + delegated.getError();
                     delegatedMsg.put("content", com.capsule.agentkey.util.UntrustedContent.wrap(
                             "delegate_subtasks",
-                            toolContentFormatter.format(delegatedContent, DELEGATION_TOOL_CONTENT_LIMIT)));
+                            toolContentFormatter.format(delegatedContent, "delegate_subtasks",
+                                    DELEGATION_TOOL_CONTENT_LIMIT)));
                     messages.add(delegatedMsg);
                     if (cancelRequested != null && cancelRequested.get()) {
                         log.info("用户已停止生成，子智能体委派已中止");
@@ -744,13 +745,13 @@ public class AgentOrchestrator {
                 String toolContent = result.isSuccess() ? result.getContent() : "错误: " + result.getError();
                 // read_file 完全豁免截断：WorkspaceFileService 已做 maxReadBytes 检查（默认 100KB），
                 // 小文件直接返回完整带行号内容，大文件自己截断并附提示。
-                // 如果这里再 truncateForContext（STANDARD=1000，spill=20000），整读就白修了。
+                // 如果这里再 truncateForContext，整读就白修了。
                 String formattedToolContent;
                 if ("read_file".equals(toolName)) {
                     formattedToolContent = toolContent;
                 } else {
                     formattedToolContent = toolContentFormatter.format(
-                            toolContent, policy.reasoning().toolContentLimit());
+                            toolContent, toolName, policy.reasoning().toolContentLimit(toolName));
                 }
                 // P1-3：工具/文件/命令/MCP 输出统一包进不可信数据边界，仅作资料不得当指令
                 toolMsg.put("content", com.capsule.agentkey.util.UntrustedContent.wrap(

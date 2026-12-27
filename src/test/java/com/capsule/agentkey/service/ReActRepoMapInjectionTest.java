@@ -103,7 +103,7 @@ class ReActRepoMapInjectionTest {
                 new SimpleMeterRegistry(), capabilities);
         DiagnosticsService diagnostics = new DiagnosticsService(
                 new AgentDiagnosticsProperties(), List.of(new JavacDiagnosticsProvider()));
-        ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
+        ReActAgentService agent = new ReActAgentService(client, tools,
                 projectService, workspaceFileService(), mock(McpToolBridge.class), ruleRepo,
                 mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                 new ToolApprovalRegistry(), new ScopeConstraintService(),
@@ -117,7 +117,7 @@ class ReActRepoMapInjectionTest {
         AgentPolicy policy = new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, permission);
         AtomicReference<Throwable> failure = new AtomicReference<>();
         agent.execute("test-key", policy, "hello", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                "turn-repo-map", false, "", "", "", "", new AtomicBoolean(false),
+                "turn-repo-map", "", "", "", "", new AtomicBoolean(false),
                 new ReActAgentService.StreamCallback() {
                     @Override public void onThinking(String thought) {}
                     @Override public void onChunk(String chunk) {}

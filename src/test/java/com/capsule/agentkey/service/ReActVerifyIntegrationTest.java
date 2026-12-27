@@ -299,7 +299,7 @@ class ReActVerifyIntegrationTest {
                     new com.capsule.agentkey.config.AgentDiagnosticsProperties();
             diagnosticsProperties.setProvider("none");
             ToolApprovalRegistry approvals = new ToolApprovalRegistry();
-            ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
+            ReActAgentService agent = new ReActAgentService(client, tools,
                     projectService, fileService, mock(McpToolBridge.class), ruleRepo,
                     mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                     approvals, new ScopeConstraintService(),
@@ -324,7 +324,7 @@ class ReActVerifyIntegrationTest {
             AtomicBoolean cancelled = new AtomicBoolean(false);
 
             agent.execute("test-key", policy, "write it", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                    "turn-verify", false, "", "", "", "", cancelled,
+                    "turn-verify", "", "", "", "", cancelled,
                     new ReActAgentService.StreamCallback() {
                         @Override public void onThinking(String thought) {}
                         @Override public void onChunk(String chunk) {}

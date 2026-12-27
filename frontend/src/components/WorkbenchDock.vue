@@ -67,9 +67,6 @@
           <p>本会话还没有上传附件</p>
           <p class="wb-empty-sub">在输入框点「上传文件」即可添加</p>
         </div>
-        <router-link class="wb-link" to="/knowledge">
-          管理「我的资料」<Icon name="chevron-right" :size="13" />
-        </router-link>
       </template>
 
       <!-- 变更：只列出改动过的文件，点一下就在文件 tab 里用编辑器打开 -->

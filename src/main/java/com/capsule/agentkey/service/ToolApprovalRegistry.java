@@ -83,11 +83,13 @@ public class ToolApprovalRegistry {
     /**
      * 启动收口残留审批。
      *
-     * <p>新进程的 {@code pending} 为空，库里所有 PENDING 都是孤儿——没有线程在 {@code await}，
-     * 若装回内存会出现「批准成功但无人继续执行」的假动作。因此：
+     * <p>审批等待当前设计为无超时（{@link #TIMEOUT_MS}=0，新记录 expiresAt 为 0），
+     * 但历史版本可能保存过带截止时间的未决审批。新进程的 {@code pending} 为空，
+     * 库里所有 PENDING 都是孤儿——没有线程在 {@code await}，若装回内存会出现
+     * 「批准成功但无人继续执行」的假动作。因此：
      * <ul>
-     *   <li>已过期 → REJECTED / TIMEOUT，避免重启后重新获得完整等待时间；</li>
-     *   <li>未过期 → REJECTED / SYSTEM，明确是进程重启导致的中止。</li>
+     *   <li>历史数据已过期（expiresAt &gt; 0 且 &lt;= now）→ REJECTED / TIMEOUT；</li>
+     *   <li>其余（无超时或未过期）→ REJECTED / SYSTEM，明确是进程重启导致的中止。</li>
      * </ul>
      * 只有会话级「总是允许」的白名单继续恢复。
      */
@@ -98,12 +100,13 @@ public class ToolApprovalRegistry {
         int expired = 0;
         int orphaned = 0;
         for (ToolApproval saved : approvalRepository.findByState("PENDING")) {
-            if (saved.getExpiresAt() <= now) {
-                // P5-10-2：重启时已过期的未决审批按超时自动拒绝，来源落 TIMEOUT
+            long expiresAt = saved.getExpiresAt() == null ? 0L : saved.getExpiresAt();
+            if (expiresAt > 0 && expiresAt <= now) {
+                // P5-10-2：历史数据里已过期的未决审批按超时拒绝，来源落 TIMEOUT
                 markDecision(saved, "REJECTED", false, DecisionSource.TIMEOUT, null);
                 expired++;
             } else {
-                // 进程重启后没有等待线程，未过期审批也不能再批准，按系统中止收口
+                // 进程重启后没有等待线程（含无超时记录），不能再批准，按系统中止收口
                 markDecision(saved, "REJECTED", false, DecisionSource.SYSTEM, null);
                 orphaned++;
             }
@@ -202,7 +205,7 @@ public class ToolApprovalRegistry {
      * 前端提交审批结果。
      *
      * @param clientId 本次审批请求的客户端 id；非空表示来自 CLI / VS Code，来源记 CLIENT
-     * @return false 表示记录不存在、已超时或被其他用户提交
+     * @return false 表示记录不存在、已完成或被其他用户提交
      */
     public boolean resolve(String approvalId, Long userId, String decision, boolean rememberSession,
                            String clientId) {

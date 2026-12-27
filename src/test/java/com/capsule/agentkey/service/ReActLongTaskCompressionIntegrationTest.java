@@ -129,7 +129,7 @@ class ReActLongTaskCompressionIntegrationTest {
         AgentDiagnosticsProperties diagnosticsProperties = new AgentDiagnosticsProperties();
         diagnosticsProperties.setProvider("none");
         ToolApprovalRegistry approvals = new ToolApprovalRegistry();
-        ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
+        ReActAgentService agent = new ReActAgentService(client, tools,
                 projectService, fileService, mock(McpToolBridge.class), ruleRepo,
                 mock(AgentRulesFileService.class), approvals, new ScopeConstraintService(),
                 new SessionPermissionTracker(), new PromptCatalog(new MockEnvironment()),
@@ -160,7 +160,7 @@ class ReActLongTaskCompressionIntegrationTest {
             agent.execute("test-key", new AgentPolicy("scripted",
                     AgentPolicy.Reasoning.STANDARD, AgentPolicy.Permission.AUTO),
                     "把四个模块的边界逻辑重构并确保验证通过", List.of(), USER_ID, PROJECT_ID,
-                    SESSION_ID, "turn-long", false, "", "", "", "", cancelled,
+                    SESSION_ID, "turn-long", "", "", "", "", cancelled,
                     new ReActAgentService.StreamCallback() {
                         @Override public void onThinking(String thought) { }
                         @Override public void onChunk(String chunk) { }

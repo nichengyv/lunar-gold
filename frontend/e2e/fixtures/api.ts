@@ -186,7 +186,7 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     mode: 'DESKTOP',
     version: 'e2e',
     authMode: 'LOCAL_SINGLE_USER',
-    capabilities: ['CHAT', 'KNOWLEDGE', 'LOCAL_WORKSPACE', 'COMMAND_EXEC', 'GIT', 'MCP_READ', 'MCP_WRITE', 'LSP', 'APPROVAL'],
+    capabilities: ['CHAT', 'LOCAL_WORKSPACE', 'COMMAND_EXEC', 'GIT', 'MCP_READ', 'MCP_WRITE', 'LSP', 'APPROVAL'],
     download: { enabled: false, latestVersion: null }
   };
 

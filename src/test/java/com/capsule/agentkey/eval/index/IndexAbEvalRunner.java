@@ -15,7 +15,6 @@ import com.capsule.agentkey.repository.PendingFileChangeRepository;
 import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.service.CapabilityService;
 import com.capsule.agentkey.service.CommandService;
-import com.capsule.agentkey.service.DocumentService;
 import com.capsule.agentkey.service.ProjectService;
 import com.capsule.agentkey.service.PromptCatalog;
 import com.capsule.agentkey.service.ReActAgentService;
@@ -220,7 +219,7 @@ public class IndexAbEvalRunner {
             repoMapProperties.setEnabled(repoMapEnabled);
             DiagnosticsService diagnostics = new DiagnosticsService(
                     new AgentDiagnosticsProperties(), List.of(new JavacDiagnosticsProvider()));
-            ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
+            ReActAgentService agent = new ReActAgentService(client, tools,
                     projectService, fileService, mock(McpToolBridge.class), ruleRepo,
                     mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                     new ToolApprovalRegistry(), new ScopeConstraintService(),
@@ -236,7 +235,7 @@ public class IndexAbEvalRunner {
                     AgentPolicy.Permission.AUTO);
             agent.execute(apiKey, policy, evalCase.prompt(), List.of(), USER_ID, PROJECT_ID,
                     SESSION_ID, "turn-" + evalCase.id() + "-" + repeat + "-" + repoMapEnabled,
-                    false, "", "", "", "", new AtomicBoolean(false), capture);
+                    "", "", "", "", new AtomicBoolean(false), capture);
             long wallMs = (System.nanoTime() - started) / 1_000_000;
             return evaluate(evalCase, workspace, capture, wallMs, repoMapEnabled);
         } catch (Exception e) {

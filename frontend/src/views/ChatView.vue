@@ -173,7 +173,7 @@
                     <span class="remove" title="移除" @click="removeChip(chip.key)">×</span>
                   </div>
                 </div>
-                <!-- @ 引用：文件插入相对路径（Agent 用 read_file 自读），资料插入 @资料:《文件名》并限定本轮检索，会话插入 @会话:《标题》作背景 -->
+                <!-- @ 引用：文件插入相对路径（Agent 用 read_file 自读），会话插入 @会话:《标题》作背景 -->
                 <div v-if="mentionOpen" class="pop-palette">
                   <div class="pop-head">
                     <Icon name="search" :size="13" />
@@ -189,10 +189,9 @@
                     @mouseenter="mentionIndex = i"
                   >
                     <span class="pop-icon">
-                      <Icon :name="m.kind === 'doc' ? 'paperclip' : m.kind === 'session' ? 'clock' : 'file-text'" :size="14" />
+                      <Icon :name="m.kind === 'session' ? 'clock' : 'file-text'" :size="14" />
                     </span>
                     <span class="mention-name">{{ m.name }}</span>
-                    <span v-if="m.kind === 'doc'" class="pop-tag">资料</span>
                     <span v-if="m.kind === 'session'" class="pop-tag">会话</span>
                     <span class="pop-desc">{{ m.desc }}</span>
                   </button>
@@ -350,7 +349,6 @@ import { confirmFullPermission } from '../utils/fullPermission';
 import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
 import * as workspaceApi from '../api/workspace';
-import * as knowledgeApi from '../api/knowledge';
 import * as settingsApi from '../api/settings';
 import type { ModelInfo } from '../api/settings';
 import type { UiMessage } from '../types/api';
@@ -369,7 +367,6 @@ import AskUserCard from '../components/AskUserCard.vue';
 import SessionRulesDialog from '../components/SessionRulesDialog.vue';
 import ComposerFace from '../components/ComposerFace.vue';
 import Icon from '../components/Icon.vue';
-import type { DocumentInfo } from '../types/api';
 import type { PermissionLevel } from '../types/chat';
 
 /** P5-09：历史加载失败时也能直接带走诊断，不用先去设置页 */
@@ -670,41 +667,23 @@ function runCommandAt(index: number) {
 const mentionOpen = ref(false);
 const mentionStart = ref<number | null>(null);
 const mentionQuery = ref('');
-// @ 面板候选：工作区文件（插入相对路径）+ 知识库资料（插入 @资料:《文件名》）+ 历史会话（插入 @会话:《标题》）
+// @ 面板候选：工作区文件（插入相对路径）+ 历史会话（插入 @会话:《标题》）
 interface MentionItem {
   key: string;
-  kind: 'file' | 'doc' | 'session';
+  kind: 'file' | 'session';
   name: string;
   desc: string;
 }
 const mentionItems = ref<MentionItem[]>([]);
 const mentionIndex = ref(0);
-// 资料列表按工作区懒加载并缓存，避免每敲一个字都请求一次
-const mentionDocs = ref<DocumentInfo[]>([]);
-let mentionDocsProjectId: number | null = null;
-const MAX_MENTION_DOCS = 5;
 const MAX_MENTION_SESSIONS = 5;
 let mentionTimer: number | undefined;
 let mentionSeq = 0;
 
 const mentionEmptyText = computed(() => {
-  if (!project.currentProject?.workspacePath) return '当前工作区还没绑定文件夹，也没有匹配的资料';
-  return mentionQuery.value ? '没有匹配的文件、资料或会话' : '输入文件名、资料名或会话标题开始搜索';
+  if (!project.currentProject?.workspacePath) return '当前工作区还没绑定文件夹，也没有匹配的会话';
+  return mentionQuery.value ? '没有匹配的文件或会话' : '输入文件名或会话标题开始搜索';
 });
-
-/** 拉取当前工作区的知识库资料（失败当作没有资料，不影响文件搜索） */
-async function ensureMentionDocs(): Promise<DocumentInfo[]> {
-  const pid = project.currentProjectId;
-  if (pid == null) return [];
-  if (mentionDocsProjectId === pid) return mentionDocs.value;
-  try {
-    mentionDocs.value = await knowledgeApi.listDocuments(pid);
-  } catch {
-    mentionDocs.value = [];
-  }
-  mentionDocsProjectId = pid;
-  return mentionDocs.value;
-}
 
 /** 从光标往前找最近的 @，拿到引用关键字并触发搜索（中文写作常没有空格，不要求 @ 前有空白） */
 function updateMention(el: HTMLTextAreaElement) {
@@ -744,16 +723,6 @@ async function searchMention(query: string) {
   }
   const seq = ++mentionSeq;
   const kw = query.toLowerCase();
-  // 资料：本地过滤已缓存的列表，命中数封顶，避免把文件候选挤下去
-  const docItems: MentionItem[] = (await ensureMentionDocs())
-    .filter((d) => d.status === 'READY' && d.fileName.toLowerCase().includes(kw))
-    .slice(0, MAX_MENTION_DOCS)
-    .map((d) => ({
-      key: `doc-${d.id}`,
-      kind: 'doc' as const,
-      name: d.fileName,
-      desc: '知识库资料 · 本轮只查这份'
-    }));
 
   // 会话：从侧栏已加载的会话列表本地过滤（只列当前工作区、排除正在对话的会话）
   const sessionItems: MentionItem[] = chat.sessions
@@ -783,22 +752,20 @@ async function searchMention(query: string) {
   }
   // 只认最后一次请求，避免慢请求把新关键字的结果覆盖掉
   if (seq !== mentionSeq) return;
-  mentionItems.value = [...docItems, ...sessionItems, ...fileItems];
+  mentionItems.value = [...sessionItems, ...fileItems];
   mentionIndex.value = 0;
 }
 
-/** 资料插入 @资料:《文件名》（后端据此限定检索），会话插入 @会话:《标题》（后端取最近问答作背景），文件插入 @相对路径 */
+/** 会话插入 @会话:《标题》（后端取最近问答作背景），文件插入 @相对路径 */
 function selectMention(item: MentionItem) {
   const el = inputEl.value;
   const current = el?.value ?? inputText.value;
   const caret = el?.selectionStart ?? current.length;
   const start = mentionStart.value ?? caret;
   const insert =
-    (item.kind === 'doc'
-      ? `@资料:《${item.name}》`
-      : item.kind === 'session'
-        ? `@会话:《${item.name}》`
-        : `@${item.desc}`) + ' ';
+    (item.kind === 'session'
+      ? `@会话:《${item.name}》`
+      : `@${item.desc}`) + ' ';
   inputText.value = current.slice(0, start) + insert + current.slice(caret);
   closeMention();
   nextTick(() => {

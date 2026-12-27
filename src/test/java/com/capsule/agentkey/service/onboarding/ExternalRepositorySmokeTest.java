@@ -7,11 +7,11 @@ import com.capsule.agentkey.service.selfknowledge.extraction.SelfFactExtractor;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
-import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * M6-06：外部仓库端到端验收。
@@ -38,8 +38,8 @@ class ExternalRepositorySmokeTest {
 
     @Test
     void fullPipelineOnPetclinic() {
-        // 确认仓库存在
-        assertTrue(java.nio.file.Files.exists(PETCLINIC.resolve("pom.xml")),
+        // 外部仓库是可选环境依赖：缺失时跳过，避免把环境缺失误判为回归失败
+        assumeTrue(java.nio.file.Files.exists(PETCLINIC.resolve("pom.xml")),
                 "petclinic 仓库未找到，请先克隆到 " + PETCLINIC);
 
         // ============ M6-01 仓库体检 ============

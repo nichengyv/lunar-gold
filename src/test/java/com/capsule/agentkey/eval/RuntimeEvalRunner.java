@@ -140,7 +140,7 @@ public class RuntimeEvalRunner {
                 new com.capsule.agentkey.diagnostics.DiagnosticsService(
                         new com.capsule.agentkey.config.AgentDiagnosticsProperties(),
                         List.of(new com.capsule.agentkey.diagnostics.JavacDiagnosticsProvider()));
-        ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class), projectService,
+        ReActAgentService agent = new ReActAgentService(client, tools, projectService,
                 fileService, mock(McpToolBridge.class), ruleRepo,
                 mock(com.capsule.agentkey.service.AgentRulesFileService.class), approvals,
                 new ScopeConstraintService(),
@@ -181,7 +181,7 @@ public class RuntimeEvalRunner {
                 AgentPolicy.Permission.from(c.expect().path("permission").asText("AUTO")));
 
         agent.execute("test-key", policy, c.prompt(), List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                "turn-runtime-" + c.id(), false, "", "", "", "", cancelled,
+                "turn-runtime-" + c.id(), "", "", "", "", cancelled,
                 new ReActAgentService.StreamCallback() {
                     @Override public void onThinking(String thought) {}
                     @Override public void onChunk(String chunk) {

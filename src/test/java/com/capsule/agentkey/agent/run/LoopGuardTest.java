@@ -234,6 +234,20 @@ class LoopGuardTest {
     }
 
     @Test
+    void 阈值关闭时同一文件累计读取和搜索不拦截() {
+        LoopGuard guard = new LoopGuard(0, 0);
+        for (int i = 0; i < 10; i++) {
+            LoopGuard.Signal r = guard.onToolCall("read_file", "{\"path\":\"/a.java\",\"offset\":" + i + "}");
+            assertFalse(r.isStop(), "maxRepeats=0 时同文件累计读取不应拦截");
+        }
+        for (int i = 0; i < 25; i++) {
+            LoopGuard.Signal s = guard.onToolCall("search_files",
+                    "{\"pattern\":\"p" + i + "\",\"glob\":\"/a.java\"}");
+            assertFalse(s.isStop(), "maxRepeats=0 时同文件累计搜索不应拦截");
+        }
+    }
+
+    @Test
     void 全局搜索预算第十二次软提示且只提示一次() {
         LoopGuard guard = new LoopGuard(3, 4);
         for (int i = 1; i <= 11; i++) {

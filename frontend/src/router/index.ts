@@ -30,12 +30,6 @@ const router = createRouter({
           component: () => import('../views/ChatView.vue'),
           meta: { title: '对话', capability: 'CHAT' }
         },
-        {
-          path: 'knowledge',
-          name: 'knowledge',
-          component: () => import('../views/KnowledgeView.vue'),
-          meta: { title: '我的资料', capability: 'KNOWLEDGE' }
-        },
         { path: 'keys', name: 'keys', component: () => import('../views/KeysView.vue'), meta: { title: '模型服务' } },
         { path: 'profile', name: 'profile', component: () => import('../views/ProfileView.vue'), meta: { title: '账号与安全' } },
         { path: 'settings', name: 'settings', component: () => import('../views/SettingsView.vue'), meta: { title: '设置' } }

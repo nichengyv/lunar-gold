@@ -108,7 +108,7 @@ class ReActAgentServiceTest {
     /** 15 个构造参数都只做保存，测试里传 null 即可（与评测的手动装配等价） */
     private ReActAgentService bareAgent(AgentRunService runs) {
         ReActAgentService service = new ReActAgentService(null, null, null, null, null, null,
-                null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "agentRunService", runs);
         return service;
     }

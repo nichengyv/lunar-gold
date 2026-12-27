@@ -94,7 +94,7 @@ class SubtaskExposureRevealTest {
         AgentOrchestrator orchestrator = new AgentOrchestrator(client, executor,
                 mock(FileChangeService.class), mock(VerifyService.class),
                 mock(AskUserQuestionTool.class), mock(AgentRunService.class),
-                (content, limit) -> content,
+                (content, toolName, limit) -> content,
                 new AgentOrchestrator.Limits(3, 4, 0, 0, 0),
                 PlanEvidenceService.withLocator((userId, projectId) -> null));
 

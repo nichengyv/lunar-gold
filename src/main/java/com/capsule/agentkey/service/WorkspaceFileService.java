@@ -34,6 +34,10 @@ public class WorkspaceFileService {
     @Value("${workspace.max-read-bytes:102400}")
     private int maxReadBytes;
 
+    /** 工具结果落盘目录（只读白名单）：read_file 仅允许只读回读此目录内 tool-*.txt，写入链路拒绝改写 */
+    @Value("${agent.budget.tool-spill-dir:${user.home}/.lunargold/tool-results}")
+    private String toolSpillDir = System.getProperty("user.home") + "/.lunargold/tool-results";
+
     @Value("${workspace.max-write-bytes:524288}")
     private int maxWriteBytes;
 
@@ -365,6 +369,66 @@ public class WorkspaceFileService {
         }
     }
 
+    /**
+     * 工具落盘目录只读保护：工作区写入/编辑/新建/重命名/删除不得把 toolSpillDir 作为目标。
+     * 仅当工作区恰好包含落盘目录（例如把用户主目录当工作区）时才会命中；默认数据目录在工作区外。
+     */
+    private void assertNotToolSpillWriteTarget(Path target) {
+        if (target == null || toolSpillDir == null || toolSpillDir.isBlank()) {
+            return;
+        }
+        Path spillRoot;
+        try {
+            spillRoot = Path.of(toolSpillDir).toAbsolutePath().normalize();
+        } catch (InvalidPathException e) {
+            return;
+        }
+        Path normalized = target.toAbsolutePath().normalize();
+        // 双向包含：命中落盘目录本身/内部，或命中其祖先目录（递归删除父目录会连带删除落盘结果）
+        if (isSameOrRelatedPath(normalized, spillRoot)) {
+            throw new BusinessException("工具落盘结果只读，禁止写入/修改/删除：" + normalized);
+        }
+        try {
+            if (!Files.exists(spillRoot)) {
+                return;
+            }
+            Path realSpill = spillRoot.toRealPath();
+            // 对尚不存在的目标也解析最近存在祖先的符号链接，防止通过软链接父目录绕过只读保护
+            Path realTarget = realPathBestEffort(normalized);
+            if (isSameOrRelatedPath(realTarget, realSpill)) {
+                throw new BusinessException("工具落盘结果只读，禁止写入/修改/删除：" + normalized);
+            }
+        } catch (IOException ignored) {
+            // 真实路径无法解析时规范化路径检查已覆盖；不阻断普通工作区写入
+        }
+    }
+
+    /** 两个路径相同或互为祖先/后代 */
+    private static boolean isSameOrRelatedPath(Path a, Path b) {
+        return a.startsWith(b) || b.startsWith(a);
+    }
+
+    /** 解析目标真实路径；目标不存在时沿最近存在的祖先解析符号链接，再拼回剩余路径 */
+    private static Path realPathBestEffort(Path target) {
+        Path cursor = target;
+        Path suffix = null;
+        while (cursor != null && !Files.exists(cursor)) {
+            Path name = cursor.getFileName();
+            if (name == null) break;
+            suffix = suffix == null ? name : name.resolve(suffix);
+            cursor = cursor.getParent();
+        }
+        if (cursor == null) {
+            return target;
+        }
+        try {
+            Path real = cursor.toRealPath();
+            return suffix == null ? real : real.resolve(suffix);
+        } catch (IOException e) {
+            return target;
+        }
+    }
+
     /** 校验文件是否为可读取的文本类型 */
     private void assertReadableText(Path file) {
         String name = file.getFileName().toString().toLowerCase();
@@ -485,26 +549,9 @@ public class WorkspaceFileService {
             throw new BusinessException("文件不存在：" + relativePath);
         }
         assertReadableText(file);
-        try {
-            long size = Files.size(file);
-            if (size > maxReadBytes) {
-                // 超限：只读前 maxReadBytes 字节并提示
-                byte[] bytes = new byte[maxReadBytes];
-                String text;
-                try (var in = Files.newInputStream(file)) {
-                    int read = in.read(bytes);
-                    text = new String(bytes, 0, read, StandardCharsets.UTF_8);
-                }
-                // 即使只截断读取也记录完整文件快照，供后续编辑检测外部修改
-                rememberFileSnapshot(root, file);
-                return text + "\n\n[文件过大，已截断到 " + maxReadBytes + " 字节，完整内容请直接在编辑器查看]";
-            }
-            String text = Files.readString(file, StandardCharsets.UTF_8);
-            rememberFileSnapshot(root, file);
-            return text;
-        } catch (IOException e) {
-            throw new BusinessException("读取文件失败：" + e.getMessage());
-        }
+        String text = readWholeText(file);
+        rememberFileSnapshot(root, file);
+        return text;
     }
 
     /**
@@ -527,9 +574,70 @@ public class WorkspaceFileService {
             throw new BusinessException("文件不存在：" + relativePath);
         }
         assertReadableText(file);
+        String text = readRangeText(file, offsetLine, limitLines);
+        rememberFileSnapshot(root, file);
+        return text;
+    }
 
-        int start = hasOffset ? offsetLine : 1;
-        int limit = hasLimit ? limitLines : Integer.MAX_VALUE;
+    /**
+     * 只读回读工具落盘结果（严格白名单）。
+     *
+     * <p>仅允许 {@code spillDir} 内真实存在的 {@code tool-*.txt} 普通文件，支持 offset/limit 分段读取；
+     * 路径越界、符号链接跳出、非工具结果文件名一律拒绝。本方法不记录工作区快照，
+     * 工作区写入/编辑/删除链路也会拒绝把落盘目录当作可写目标。</p>
+     */
+    public String readToolSpillFile(String spillDir, String rawPath, Integer offsetLine, Integer limitLines) {
+        if (spillDir == null || spillDir.isBlank()) {
+            throw new BusinessException("工具结果目录未配置：" + rawPath);
+        }
+        Path normalizedRoot;
+        try {
+            normalizedRoot = Path.of(spillDir).toAbsolutePath().normalize();
+        } catch (InvalidPathException e) {
+            throw new BusinessException("工具结果目录不合法：" + spillDir);
+        }
+        if (!Files.isDirectory(normalizedRoot)) {
+            throw new BusinessException("工具结果文件不存在：" + rawPath);
+        }
+        Path realRoot;
+        try {
+            realRoot = normalizedRoot.toRealPath();
+        } catch (IOException e) {
+            throw new BusinessException("无法解析工具结果目录：" + e.getMessage());
+        }
+        Path file = resolveInToolSpill(normalizedRoot, realRoot, rawPath);
+        assertReadableText(file);
+        boolean hasOffset = offsetLine != null && offsetLine > 0;
+        boolean hasLimit = limitLines != null && limitLines > 0;
+        return (hasOffset || hasLimit)
+                ? readRangeText(file, offsetLine, limitLines)
+                : readWholeText(file);
+    }
+
+    /** 整文件读取（文本，受 maxReadBytes 上限约束） */
+    private String readWholeText(Path file) {
+        try {
+            long size = Files.size(file);
+            if (size > maxReadBytes) {
+                // 超限：只读前 maxReadBytes 字节并提示
+                byte[] bytes = new byte[maxReadBytes];
+                String text;
+                try (var in = Files.newInputStream(file)) {
+                    int read = in.read(bytes);
+                    text = new String(bytes, 0, read, StandardCharsets.UTF_8);
+                }
+                return text + "\n\n[文件过大，已截断到 " + maxReadBytes + " 字节，完整内容请直接在编辑器查看]";
+            }
+            return Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new BusinessException("读取文件失败：" + e.getMessage());
+        }
+    }
+
+    /** 按行区间读取（受 maxReadBytes 预算约束），返回带行号文本 */
+    private String readRangeText(Path file, Integer offsetLine, Integer limitLines) {
+        int start = (offsetLine != null && offsetLine > 0) ? offsetLine : 1;
+        int limit = (limitLines != null && limitLines > 0) ? limitLines : Integer.MAX_VALUE;
         StringBuilder sb = new StringBuilder();
         int lineNo = 0;
         int collected = 0;
@@ -551,7 +659,6 @@ public class WorkspaceFileService {
         } catch (IOException e) {
             throw new BusinessException("读取文件失败：" + e.getMessage());
         }
-        rememberFileSnapshot(root, file);
         if (collected == 0) {
             return "（第 " + start + " 行开始没有内容：文件共 " + lineNo + " 行）";
         }
@@ -559,6 +666,40 @@ public class WorkspaceFileService {
             sb.append("\n[已到本次读取上限，请用 offset 继续读取后续行]");
         }
         return sb.toString();
+    }
+
+    /** 工具落盘结果白名单解析：规范化路径位于落盘目录内、文件名 tool-*.txt、真实路径不越界 */
+    private Path resolveInToolSpill(Path normalizedRoot, Path realRoot, String rawPath) {
+        if (rawPath == null || rawPath.isBlank()) {
+            throw new BusinessException("工具结果路径不能为空");
+        }
+        try {
+            Path raw = Path.of(rawPath);
+            Path target = raw.isAbsolute() ? raw.normalize() : normalizedRoot.resolve(raw).normalize();
+            if (!target.startsWith(normalizedRoot)) {
+                throw new BusinessException("路径越界，拒绝访问工具落盘目录之外的路径：" + rawPath);
+            }
+            // 落盘结果只写在落盘目录根下：拒绝通过子目录扩大白名单范围
+            if (!normalizedRoot.equals(target.getParent())) {
+                throw new BusinessException("只允许读取工具落盘目录根下的结果文件：" + rawPath);
+            }
+            String name = target.getFileName() == null ? "" : target.getFileName().toString();
+            if (!name.startsWith("tool-") || !name.endsWith(".txt")) {
+                throw new BusinessException("只允许读取工具落盘结果（tool-*.txt）：" + rawPath);
+            }
+            if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+                throw new BusinessException("工具结果文件不存在：" + rawPath);
+            }
+            Path realTarget = target.toRealPath();
+            if (!realTarget.startsWith(realRoot) || !realRoot.equals(realTarget.getParent())) {
+                throw new BusinessException("路径通过符号链接越过工具落盘目录，拒绝访问：" + rawPath);
+            }
+            return realTarget;
+        } catch (InvalidPathException e) {
+            throw new BusinessException("工具结果路径不合法：" + rawPath);
+        } catch (IOException e) {
+            throw new BusinessException("读取工具结果失败：" + e.getMessage());
+        }
     }
 
     /** 写入/创建文件（覆盖）；返回旧内容 blob hash（新建/熔断/未启用 blob 时为 null） */
@@ -579,6 +720,7 @@ public class WorkspaceFileService {
         }
         Path root = Paths.get(workspaceRoot);
         Path file = resolveInWorkspace(root, relativePath);
+        assertNotToolSpillWriteTarget(file);
         boolean existed = Files.isRegularFile(file);
         String oldHash = null;
         String oldBlobHash = null;
@@ -711,6 +853,7 @@ public class WorkspaceFileService {
         }
         Path root = Paths.get(workspaceRoot);
         Path file = resolveInWorkspace(root, relativePath);
+        assertNotToolSpillWriteTarget(file);
         if (!Files.exists(file) || Files.isDirectory(file)) {
             throw new BusinessException("文件不存在：" + relativePath);
         }
@@ -1009,6 +1152,7 @@ public class WorkspaceFileService {
                 throw new BusinessException("待替换的原文不能为空（" + edit.relativePath() + "）");
             }
             Path file = resolveInWorkspace(root, edit.relativePath());
+            assertNotToolSpillWriteTarget(file);
             String rel = root.relativize(file).toString().replace('\\', '/');
             editsByFile.computeIfAbsent(rel, k -> new ArrayList<>()).add(new ResolvedEdit(
                     rel, edit.oldText(), edit.newText(), edit.replaceAll(),
@@ -1427,6 +1571,7 @@ public class WorkspaceFileService {
         }
         Path root = Paths.get(workspaceRoot);
         Path target = resolveInWorkspace(root, relativePath);
+        assertNotToolSpillWriteTarget(target);
         try {
             Path parent = target.getParent();
             if (parent != null) Files.createDirectories(parent);
@@ -1463,6 +1608,7 @@ public class WorkspaceFileService {
         }
         Path root = Paths.get(workspaceRoot);
         Path target = resolveInWorkspace(root, relativePath);
+        assertNotToolSpillWriteTarget(target);
         try {
             if (Files.exists(target)) {
                 throw new BusinessException("已存在同名文件或文件夹：" + relativePath);
@@ -1491,6 +1637,8 @@ public class WorkspaceFileService {
         Path root = Paths.get(workspaceRoot);
         Path src = resolveInWorkspace(root, from);
         Path dst = resolveInWorkspace(root, to);
+        assertNotToolSpillWriteTarget(src);
+        assertNotToolSpillWriteTarget(dst);
         if (!Files.exists(src)) {
             throw new BusinessException("原路径不存在：" + from);
         }
@@ -1520,6 +1668,7 @@ public class WorkspaceFileService {
         }
         Path root = Paths.get(workspaceRoot);
         Path target = resolveInWorkspace(root, relativePath);
+        assertNotToolSpillWriteTarget(target);
         if (!Files.exists(target)) {
             throw new BusinessException("路径不存在：" + relativePath);
         }

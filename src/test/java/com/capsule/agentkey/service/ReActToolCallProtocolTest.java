@@ -93,7 +93,7 @@ class ReActToolCallProtocolTest {
                         new ScriptedAgentClient.ToolCallSpec("write_b", "{}"))),
                 ScriptedAgentClient.ScriptedTurn.ofText("完成。")));
 
-        ReActAgentService agent = new ReActAgentService(client, registry, mock(DocumentService.class),
+        ReActAgentService agent = new ReActAgentService(client, registry,
                 projectService, mock(WorkspaceFileService.class), mock(McpToolBridge.class), ruleRepo,
                 mock(com.capsule.agentkey.service.AgentRulesFileService.class),
                 new ToolApprovalRegistry(), new ScopeConstraintService(), new SessionPermissionTracker(),
@@ -106,7 +106,7 @@ class ReActToolCallProtocolTest {
             agent.execute("test-key",
                     new AgentPolicy("scripted", AgentPolicy.Reasoning.FAST, AgentPolicy.Permission.AUTO),
                     "并行写入测试", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                    "turn-protocol", false, "", "", "", "", new AtomicBoolean(false),
+                    "turn-protocol", "", "", "", "", new AtomicBoolean(false),
                     new ReActAgentService.StreamCallback() {
                         @Override public void onThinking(String thought) {}
                         @Override public void onToolCall(String toolName, String arguments) {}

@@ -165,7 +165,7 @@ class ReActDiagnosticsIntegrationTest {
             DiagnosticsService diagnostics = new DiagnosticsService(
                     new com.capsule.agentkey.config.AgentDiagnosticsProperties(),
                     List.of(new JavacDiagnosticsProvider()));
-            ReActAgentService agent = new ReActAgentService(client, tools, mock(DocumentService.class),
+            ReActAgentService agent = new ReActAgentService(client, tools,
                     projectService, fileService, mock(McpToolBridge.class), ruleRepo,
                     mock(com.capsule.agentkey.service.AgentRulesFileService.class), approvals,
                     new ScopeConstraintService(), new SessionPermissionTracker(),
@@ -187,7 +187,7 @@ class ReActDiagnosticsIntegrationTest {
             AtomicBoolean cancelled = new AtomicBoolean(false);
 
             agent.execute("test-key", policy, "write it", List.of(), USER_ID, PROJECT_ID, SESSION_ID,
-                    "turn-diagnostics", false, "", "", "", "", cancelled,
+                    "turn-diagnostics", "", "", "", "", cancelled,
                     new ReActAgentService.StreamCallback() {
                         @Override public void onThinking(String thought) {}
                         @Override public void onChunk(String chunk) {}

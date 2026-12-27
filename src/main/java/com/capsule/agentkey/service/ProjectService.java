@@ -1,21 +1,15 @@
 package com.capsule.agentkey.service;
 
 import com.capsule.agentkey.entity.ChatSession;
-import com.capsule.agentkey.entity.Document;
 import com.capsule.agentkey.entity.Project;
 import com.capsule.agentkey.exception.BusinessException;
 import com.capsule.agentkey.repository.ChatMessageRepository;
 import com.capsule.agentkey.repository.ChatSessionRepository;
-import com.capsule.agentkey.repository.DocumentChunkRepository;
-import com.capsule.agentkey.repository.DocumentRepository;
 import com.capsule.agentkey.repository.ProjectRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Paths;
 import java.util.List;
 import java.util.Set;
 
@@ -37,22 +31,13 @@ public class ProjectService {
     private final ProjectRepository projectRepository;
     private final ChatSessionRepository sessionRepository;
     private final ChatMessageRepository messageRepository;
-    private final DocumentRepository documentRepository;
-    private final DocumentChunkRepository chunkRepository;
-    private final VectorStoreService vectorStoreService;
 
     public ProjectService(ProjectRepository projectRepository,
                           ChatSessionRepository sessionRepository,
-                          ChatMessageRepository messageRepository,
-                          DocumentRepository documentRepository,
-                          DocumentChunkRepository chunkRepository,
-                          VectorStoreService vectorStoreService) {
+                          ChatMessageRepository messageRepository) {
         this.projectRepository = projectRepository;
         this.sessionRepository = sessionRepository;
         this.messageRepository = messageRepository;
-        this.documentRepository = documentRepository;
-        this.chunkRepository = chunkRepository;
-        this.vectorStoreService = vectorStoreService;
     }
 
     /** 取得（必要时创建）默认项目；并发首次创建由唯一索引兜底，冲突时回查一次 */
@@ -146,7 +131,7 @@ public class ProjectService {
     }
 
     /**
-     * 删除工作区：连同其下会话、消息、资料（向量 + chunk + 落盘文件）一起清掉。
+     * 删除工作区：连同其下会话与消息一起清掉。
      * 只删数据库记录，不会动用户磁盘上绑定的代码文件夹——那个目录属于用户，不归应用管。
      * 默认项目不允许删：前端不传 projectId 时会回落到它，删掉会导致旧调用无处可去。
      */
@@ -164,26 +149,9 @@ public class ProjectService {
             sessionRepository.delete(session);
         }
 
-        List<Document> documents = documentRepository
-                .findByUserIdAndProjectIdOrderByCreateTimeDesc(userId, projectId);
-        for (Document doc : documents) {
-            try {
-                vectorStoreService.deleteByDocumentId(userId, doc.getId());
-            } catch (Exception e) {
-                log.warn("删除资料向量失败，继续删除记录 [docId={}]: {}", doc.getId(), e.getMessage());
-            }
-            chunkRepository.deleteByDocumentId(doc.getId());
-            try {
-                Files.deleteIfExists(Paths.get(doc.getStoragePath()));
-            } catch (IOException e) {
-                log.warn("删除资料文件失败: {}", doc.getStoragePath());
-            }
-            documentRepository.delete(doc);
-        }
-
         projectRepository.delete(project);
-        log.info("工作区已删除 [userId={}, projectId={}, sessions={}, documents={}]",
-                userId, projectId, sessions.size(), documents.size());
+        log.info("工作区已删除 [userId={}, projectId={}, sessions={}]",
+                userId, projectId, sessions.size());
     }
 
     /**

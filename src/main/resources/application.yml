@@ -339,27 +339,6 @@ deepseek:
   # 关掉后图片只按文件名元数据参与对话（不再调用视觉模型）
   vision-enabled: ${DEEPSEEK_VISION_ENABLED:true}
 
-# Embedding 服务配置（RAG 向量化）
-# 注意：DeepSeek 不提供 Embedding 端点，这里默认使用硅基流动 SiliconFlow（兼容 OpenAI 格式，国内可直连）
-# embedding.api.key 为全局兜底密钥；优先使用用户在「API Keys」页配置的 provider=SILICONFLOW 的密钥
-embedding:
-  api:
-    url: ${EMBEDDING_API_URL:https://api.siliconflow.cn/v1/embeddings}
-    key: ${EMBEDDING_API_KEY:}
-  model: ${EMBEDDING_MODEL:BAAI/bge-m3}
-
-# 知识库检索门槛：min-score 为单片段相关度下限，gate-score 为"本轮是否使用资料"的最低分。
-# bge-m3 对中文无关文本的相似度普遍在 0.3~0.45、相关文本多在 0.55 以上，故抬到 0.5/0.55，
-# 避免问"现在几点"这类与资料无关的问题时也标注出处。语料差异大时按日志「RAG 命中片段相关度」微调。
-# P5-07 混合检索：向量 + pg_trgm 词法召回，RRF 融合；词法分数独立设门槛，避免直接与余弦相似度比较。
-rag:
-  min-score: ${RAG_MIN_SCORE:0.5}
-  gate-score: ${RAG_GATE_SCORE:0.55}
-  hybrid-enabled: ${RAG_HYBRID_ENABLED:true}
-  lexical-min-score: ${RAG_LEXICAL_MIN_SCORE:0.3}
-  lexical-gate-score: ${RAG_LEXICAL_GATE_SCORE:0.35}
-  rrf-k: ${RAG_RRF_K:60}
-
 # 长上下文滚动摘要：历史超阈值时把较早的对话压成摘要持久化，后续注入 system prompt
 context:
   summary:

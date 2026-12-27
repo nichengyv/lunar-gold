@@ -9,7 +9,6 @@ import com.capsule.agentkey.exception.TokenBudgetExceededException;
 import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.service.AgentRunService;
 import com.capsule.agentkey.service.ChatService;
-import com.capsule.agentkey.service.DocumentService;
 import com.capsule.agentkey.service.ReActAgentService;
 import com.capsule.agentkey.service.SessionMemoryExtractionService;
 import com.capsule.agentkey.tool.FileChange;
@@ -84,7 +83,6 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     // 模型真实推理内容（reasoning_content），按增量累积后随轨迹落库
     private final StringBuilder traceReasoning = new StringBuilder();
     private final List<Map<String, Object>> traceTools = new ArrayList<>();
-    private final List<Map<String, Object>> traceSources = new ArrayList<>();
     private final List<Map<String, Object>> traceChanges = new ArrayList<>();
     // 第六十八批 A1：本轮任务计划的最新快照，随助手消息 trace 落库
     private final AtomicReference<Map<String, Object>> tracePlan = new AtomicReference<>();
@@ -138,32 +136,6 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     /** 业务线程开始执行本轮时调用，保证耗时口径不含线程池排队时间 */
     public void beginTurn() {
         this.traceStartedAt = System.currentTimeMillis();
-    }
-
-    @Override
-    public void onSources(List<DocumentService.Source> sources) {
-        try {
-            //下发资料出处：id、文件名、相关度、片段原文（前端可点击展开）
-            List<Map<String, Object>> list = sources.stream()
-                    .map(s -> {
-                        Map<String, Object> item = new HashMap<String, Object>();
-                        item.put("id", s.documentId());
-                        item.put("name", s.fileName());
-                        item.put("score", Math.round(s.score() * 100) / 100.0);
-                        item.put("content", s.content());
-                        // P5-07：引用可定位到具体切片
-                        if (s.chunkId() != null) item.put("chunkId", s.chunkId());
-                        if (s.chunkIndex() != null) item.put("chunkIndex", s.chunkIndex());
-                        return item;
-                    })
-                    .toList();
-            traceSources.clear();
-            traceSources.addAll(list);
-            channel.send("sources", mapper.writeValueAsString(list));
-        } catch (IOException e) {
-            channel.detached().set(true);
-            log.error("发送 sources 事件失败（客户端可能已断开）", e);
-        }
     }
 
     @Override
@@ -720,7 +692,6 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                     trace.put("reasoning", truncateForTrace(traceReasoning.toString(), 6000));
                 }
                 if (!traceTools.isEmpty()) trace.put("tools", traceTools);
-                if (!traceSources.isEmpty()) trace.put("sources", traceSources);
                 if (!traceChanges.isEmpty()) trace.put("changes", traceChanges);
                 // 第六十八批 A1：计划随轨迹落库，切回旧会话可还原计划面板
                 Map<String, Object> plan = tracePlan.get();
