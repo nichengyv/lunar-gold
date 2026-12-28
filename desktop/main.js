@@ -2,7 +2,7 @@
 
 /**
  * Lunar Gold 桌面壳：单实例 → 拉起侧车 → 就绪后加载本地 UI → 退出时终止整棵进程树。
- * P3-06：主进程、渲染进程、Java 与内嵌 PostgreSQL 故障统一进入本地诊断卡片。
+ * P3-06：主进程、渲染进程、Java 与本地数据库故障统一进入本地诊断卡片。
  */
 
 const { app, BrowserWindow, dialog, shell, ipcMain, nativeTheme, nativeImage } = require('electron');
@@ -216,6 +216,7 @@ async function bootstrap() {
     dataDir,
     env: {
       ...process.env,
+      APP_VERSION: app.getVersion(),
       AES_MASTER_KEY: process.env.AES_MASTER_KEY || readOrCreateAesKey(dataDir),
       ...(nodeHome ? { LUNAR_MCP_NODE_HOME: nodeHome } : {}),
       LUNAR_MCP_NPM_CACHE: path.join(dataDir, 'mcp-npm-cache')
@@ -282,7 +283,7 @@ async function startLocalServices() {
     ensureWindow();
     showSplash(SPLASH_STEPS.env);
     if (DEV_MODE) {
-      // 开发态：sidecar 由外部手动启动（Spring Boot 固定端口 + 内嵌 PG），只加载前端
+      // 开发态：sidecar 由外部手动启动（Spring Boot 固定端口 + 本地 SQLite），只加载前端
       console.log('[dev] 跳过 sidecar 拉起，直接加载 vite dev server');
     } else {
       showSplash(SPLASH_STEPS.service);
@@ -338,9 +339,9 @@ function onSidecarExit(code, signal) {
   stopSidecar(sidecar);
   diagnostics.report(
     {
-      source: errorCode === 'PG_INIT_FAILED' ? 'postgresql' : 'java',
+      source: errorCode === 'DB_INIT_FAILED' ? 'database' : 'java',
       code: errorCode === 'JAVA_START_FAILED' ? 'JAVA_EXITED' : errorCode,
-      title: errorCode === 'PG_INIT_FAILED' ? '内嵌数据库意外停止' : '本地服务意外退出',
+      title: errorCode === 'DB_INIT_FAILED' ? '本地数据库意外停止' : '本地服务意外退出',
       summary: `Java 侧车进程已退出（code=${code}，signal=${signal}）。可以重启本地服务，或先导出诊断包。`,
       details
     },
@@ -354,8 +355,6 @@ async function restartSidecar() {
   try {
     ensureWindow();
     showSplash(SPLASH_STEPS.service);
-    // 崩溃后内嵌 PostgreSQL 的 postmaster 是游离进程，先按 postmaster.pid 补杀，
-    // 否则重启会被判定「数据库已被其他进程占用」
     stopSidecar(sidecar);
     await new Promise((resolve) => setTimeout(resolve, 2000));
     await launchSidecar();
@@ -544,7 +543,7 @@ function resolveJar() {
   if (!found) {
     throw new Error(
       `找不到后端 jar。已尝试：\n${candidates.join('\n')}\n\n` +
-        '请先执行：mvn -q "-Pwith-frontend,with-pg-runtime" -DskipTests package'
+        '请先执行：mvn -q "-Pwith-frontend" -DskipTests package'
     );
   }
   return found;
@@ -633,10 +632,10 @@ function fail(title, err, logPath) {
   const fullDetail = logTail ? `${detail}\n---- sidecar.log 分类与诊断末尾 ----\n${logTail}` : detail;
   const code = logPath ? diagnostics.classifyJavaError(fullDetail) : 'ELECTRON_MAIN_START_FAILED';
   const friendlyTitle =
-    code === 'PG_INIT_FAILED' ? '内嵌 PostgreSQL 初始化失败' : code === 'PORT_UNAVAILABLE' ? '本地服务端口不可用' : title;
+    code === 'DB_INIT_FAILED' ? '本地数据库初始化失败' : code === 'PORT_UNAVAILABLE' ? '本地服务端口不可用' : title;
   diagnostics.report(
     {
-      source: code === 'PG_INIT_FAILED' ? 'postgresql' : logPath ? 'java' : 'electron-main',
+      source: code === 'DB_INIT_FAILED' ? 'database' : logPath ? 'java' : 'electron-main',
       code,
       title: friendlyTitle,
       summary: `${title}。${err && err.message ? err.message.split('\n')[0] : String(err)}`,

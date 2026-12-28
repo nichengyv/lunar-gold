@@ -250,32 +250,6 @@ $jreVersion = $Matches[1]
 $jreVendor = if ($jreRelease -match 'IMPLEMENTOR="([^"]+)"') { $Matches[1] } else { 'Unknown' }
 Add-LicenseFiles (Join-Path $jreDir 'legal') 'Temurin JRE legal'
 
-$pgDir = Join-Path $repo 'build\pg-runtime\work\pg'
-$pgVersionText = (& (Join-Path $pgDir 'bin\postgres.exe') --version) -join ' '
-Assert-NativeSuccess '无法读取 PostgreSQL 版本'
-if ($pgVersionText -notmatch '(\d+\.\d+)') { throw "无法解析 PostgreSQL 版本：$pgVersionText" }
-$pgVersion = $Matches[1]
-$pgRuntime = Join-Path $repo 'build\pg-runtime\pg-runtime.txz'
-Assert-File $pgRuntime 'PostgreSQL 运行时包缺失'
-$vectorControl = Get-Content -LiteralPath (Join-Path $pgDir 'share\extension\vector.control') -Raw
-if ($vectorControl -notmatch "default_version\s*=\s*'([^']+)'") { throw '无法读取 pgvector 版本' }
-$vectorVersion = $Matches[1]
-$vectorDll = Join-Path $pgDir 'lib\vector.dll'
-Assert-File $vectorDll 'pgvector 运行时文件缺失'
-
-$pgLicense = Join-Path $work 'postgresql-COPYRIGHT'
-$vectorLicense = Join-Path $work 'pgvector-LICENSE'
-# 使用固定版本的上游文本镜像；jsDelivr 对超大仓库（postgres）返回 403，回退到 GitHub raw。
-$pgBranch = 'REL_' + ($pgVersion -replace '\.', '_')
-try {
-    Invoke-Download "https://cdn.jsdelivr.net/gh/postgres/postgres@$pgBranch/COPYRIGHT" $pgLicense '无法获取 PostgreSQL COPYRIGHT'
-} catch {
-    Invoke-Download "https://raw.githubusercontent.com/postgres/postgres/$pgBranch/COPYRIGHT" $pgLicense '无法获取 PostgreSQL COPYRIGHT'
-}
-Invoke-Download "https://cdn.jsdelivr.net/gh/pgvector/pgvector@v$vectorVersion/LICENSE" $vectorLicense '无法获取 pgvector LICENSE'
-Add-LicenseText 'runtime' "PostgreSQL $pgVersion" (Get-Content -LiteralPath $pgLicense -Raw)
-Add-LicenseText 'runtime' "pgvector $vectorVersion" (Get-Content -LiteralPath $vectorLicense -Raw)
-
 $desktopVersion = (Get-Content -LiteralPath (Join-Path $repo 'desktop\package.json') -Raw | ConvertFrom-Json).version
 $runtimeSbom = [ordered]@{
     bomFormat = 'CycloneDX'
@@ -288,9 +262,7 @@ $runtimeSbom = [ordered]@{
     }
     components = @(
         [ordered]@{ type = 'application'; name = 'electron'; version = $electronVersion; purl = "pkg:npm/electron@$electronVersion"; licenses = @(@{ expression = 'MIT' }); hashes = (Get-HashObject $electronExe); externalReferences = @(@{ type = 'distribution'; url = 'https://github.com/electron/electron' }) },
-        [ordered]@{ type = 'application'; name = 'temurin-jre'; version = $jreVersion; supplier = @{ name = $jreVendor }; purl = "pkg:generic/temurin-jre@$jreVersion"; licenses = @(@{ expression = 'GPL-2.0-only WITH Classpath-exception-2.0' }); hashes = (Get-HashObject $jreJava); externalReferences = @(@{ type = 'distribution'; url = 'https://adoptium.net' }) },
-        [ordered]@{ type = 'application'; name = 'postgresql'; version = $pgVersion; purl = "pkg:generic/postgresql@$pgVersion"; licenses = @(@{ expression = 'PostgreSQL' }); hashes = (Get-HashObject $pgRuntime); externalReferences = @(@{ type = 'distribution'; url = 'https://www.postgresql.org' }) },
-        [ordered]@{ type = 'library'; name = 'pgvector'; version = $vectorVersion; purl = "pkg:generic/pgvector@$vectorVersion"; licenses = @(@{ expression = 'PostgreSQL' }); hashes = (Get-HashObject $vectorDll); externalReferences = @(@{ type = 'distribution'; url = 'https://github.com/pgvector/pgvector' }) }
+        [ordered]@{ type = 'application'; name = 'temurin-jre'; version = $jreVersion; supplier = @{ name = $jreVendor }; purl = "pkg:generic/temurin-jre@$jreVersion"; licenses = @(@{ expression = 'GPL-2.0-only WITH Classpath-exception-2.0' }); hashes = (Get-HashObject $jreJava); externalReferences = @(@{ type = 'distribution'; url = 'https://adoptium.net' }) }
     )
 }
 Write-Utf8 (Join-Path $OutputDir 'SBOM.runtime.json') ($runtimeSbom | ConvertTo-Json -Depth 12)

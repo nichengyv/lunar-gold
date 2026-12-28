@@ -8,7 +8,7 @@ Lunar Gold 是运行在 Windows 上的桌面 AI 智能体。它可以读写项�
 
 ## 特点
 
-- **本地优先** — 自带内嵌数据库（PostgreSQL + pgvector）和私有 Java 运行时。项目、对话、知识库和模型 Key 都留在你的机器上；没有遥测，也不会上传崩溃报告。
+- **本地优先** — 自带本地 SQLite 数据库和私有 Java 运行时。项目、对话、知识库和模型 Key 都留在你的机器上；没有遥测，也不会上传崩溃报告。
 - **可控** — 命令执行必须审批；文件删除与回滚都是显式、可撤销的。
 - **无锁定** — Apache-2.0 许可，无订阅，桌面版无需账号。
 
@@ -34,7 +34,7 @@ Get-FileHash .\LunarGold-Setup-x.y.z.exe -Algorithm SHA256
 
 ### 3. 首次启动
 
-首次启动会初始化内嵌数据库，可能需要几秒钟，无需账号。应用数据保存在 `%USERPROFILE%\.lunargold\desktop`（可用 `DESKTOP_DATA_DIR` 环境变量覆盖）。
+首次启动会自动创建本地 SQLite 数据库，无需账号。应用数据保存在 `%USERPROFILE%\.lunargold\desktop`（可用 `DESKTOP_DATA_DIR` 环境变量覆盖）。
 
 应用会在启动约 8 秒后检查 GitHub Releases 是否有新版本，下载前一定会征求你的同意。
 
@@ -77,7 +77,7 @@ Get-FileHash .\LunarGold-Setup-x.y.z.exe -Algorithm SHA256
 - [TERMS.md](TERMS.md) — 服务条款（[English](TERMS.en.md)）
 - [NOTICE](NOTICE) — 第三方组件与许可证（[English](NOTICE.en)）
 - [SBOM.json](SBOM.json) — CycloneDX 软件物料清单（Java 后端 243 个组件）
-- 安装包 `resources/legal` 与每个 Release 还提供 `SBOM.frontend.json`（前端生产依赖）、`SBOM.desktop.json`（桌面壳生产依赖）、`SBOM.runtime.json`（Electron、裁剪 JRE、PostgreSQL、pgvector 实际运行时）和 `THIRD-PARTY-LICENSES.txt`（完整第三方许可证与版权文本）。
+- 安装包 `resources/legal` 与每个 Release 还提供 `SBOM.frontend.json`（前端生产依赖）、`SBOM.desktop.json`（桌面壳生产依赖）、`SBOM.runtime.json`（Electron、裁剪 JRE 实际运行时）和 `THIRD-PARTY-LICENSES.txt`（完整第三方许可证与版权文本）。
 
 每个 GitHub Release 同时提供安装器、`latest.yml`、用于差分更新的 blockmap、`SHA256SUMS.txt` 以及上述合规文件。
 
@@ -89,7 +89,7 @@ Get-FileHash .\LunarGold-Setup-x.y.z.exe -Algorithm SHA256
 powershell -ExecutionPolicy Bypass -File scripts/build-desktop-installer.ps1
 ```
 
-脚本会构建前端、运行后端测试、裁剪私有 JRE、打包 Electron 外壳，并在 `release/installer/` 下生成 NSIS 安装器。构建结束会把 `release/` 的完整性级别恢复为 Medium——命令沙箱会把工作区标成 Low，不恢复的话安装器无法写入任何中完整性目录（详见 `docs/troubleshooting/windows-nsis.md` §2.4），因此**请始终用这个脚本打包，不要绕过它直接跑 `npm run dist`**。PostgreSQL 与 pgvector 运行时由 `scripts/build-pg-runtime.ps1` 和 `scripts/build-desktop-runtime.ps1` 构建。
+脚本会构建前端、运行后端测试、裁剪私有 JRE、打包 Electron 外壳，并在 `release/installer/` 下生成 NSIS 安装器。构建结束会把 `release/` 的完整性级别恢复为 Medium——命令沙箱会把工作区标成 Low，不恢复的话安装器无法写入任何中完整性目录（详见 `docs/troubleshooting/windows-nsis.md` §2.4），因此**请始终用这个脚本打包，不要绕过它直接跑 `npm run dist`**。私有 JRE 由 `scripts/build-desktop-runtime.ps1` 构建；SQLite 数据库为本地单文件库，无需额外数据库进程。
 
 依赖变化后重新生成合规产物（Java SBOM、前端/桌面/运行时 SBOM、第三方许可合集）：
 

@@ -211,7 +211,7 @@ async function downloadAndInstall(info, { auto = false } = {}) {
     await verifyInstaller(cached);
     log(`下载校验通过：${cached}`);
 
-    // 备份前停掉侧车（含内嵌 PG），保证 robocopy 拿到的是一致性快照，
+    // 备份前停掉侧车，保证 robocopy 拿到的是一致性快照，
     // 否则运行中的 WAL/数据文件可能被复制成半写入状态
     if (ctx.stopSidecar) {
       ctx.stopSidecar();
@@ -545,9 +545,6 @@ function restoreData(backupPath) {
     log(`当前数据目录已保留到 ${failedDir}`);
   }
   fs.renameSync(tempDir, ctx.dataDir);
-
-  // 备份里的 postmaster.pid 指向旧进程，留着会误杀无关进程
-  fs.rmSync(path.join(ctx.dataDir, 'db', 'postmaster.pid'), { force: true });
   log(`数据已恢复到 ${ctx.dataDir}`);
 }
 

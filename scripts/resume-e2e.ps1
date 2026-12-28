@@ -150,7 +150,6 @@ function Start-Backend([string]$logPath) {
     $command = @(
         "`$env:JAVA_HOME = '$JavaHome'"
         "`$env:AES_MASTER_KEY = '$script:aesKey'"
-        "`$env:DESKTOP_PG_RUNTIME = '$script:runtimePath'"
         "`$env:DESKTOP_DATA_DIR = '$DataDir'"
         "`$env:DESKTOP_SERVER_PORT = '$Port'"
         "`$env:AGENT_SPRING_AI_BASE_URL = '$modelUrl'"
@@ -237,12 +236,6 @@ try {
     if (-not $MavenCmd -or -not (Test-Path $MavenCmd)) {
         throw '找不到 mvn.cmd：请把 Maven 加入 PATH、设置 MAVEN_HOME，或用 -MavenCmd 指定'
     }
-    $runtime = Get-ChildItem (Join-Path $repo 'build\pg-runtime') -Filter 'pg-runtime-*.txz' -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime | Select-Object -Last 1
-    if (-not $runtime) {
-        throw '找不到 PostgreSQL 运行时：先执行 scripts\build-pg-runtime.ps1'
-    }
-    $script:runtimePath = $runtime.FullName
     if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
         throw '找不到 node：假模型服务需要 Node.js'
     }
@@ -389,35 +382,7 @@ try {
         Stop-Process -Id $chatCurl.Id -Force -ErrorAction SilentlyContinue
     }
 
-    # 内嵌 PG 是独立子进程，taskkill /T 后不保证立刻消失；postmaster.pid 里 PID 仍存活时，
-    # 后端启动自检会判定数据目录被占用。先等它自然退出，仍在则强制结束这条残留进程树。
-    $pgPidFile = Join-Path $DataDir 'db\postmaster.pid'
-    $pgPid = 0
-    if (Test-Path $pgPidFile) {
-        try { $pgPid = [int]((Get-Content $pgPidFile -TotalCount 1).Trim()) } catch { $pgPid = 0 }
-    }
-    $pgProc = if ($pgPid -gt 0) { Get-Process -Id $pgPid -ErrorAction SilentlyContinue } else { $null }
-    if ($pgProc -and $pgProc.ProcessName -ne 'postgres') {
-        Write-Step "警告：postmaster.pid 的 PID $pgPid 已被其他进程复用（$($pgProc.ProcessName)），不做清理"
-    } elseif ($pgProc) {
-        $graceDeadline = (Get-Date).AddSeconds(15)
-        while ((Get-Date) -lt $graceDeadline -and (Get-Process -Id $pgPid -ErrorAction SilentlyContinue)) {
-            Start-Sleep -Milliseconds 500
-        }
-        if (Get-Process -Id $pgPid -ErrorAction SilentlyContinue) {
-            Write-Step "清理崩溃后残留的内嵌 PG 进程树：taskkill /PID $pgPid /T /F"
-            & taskkill.exe /PID $pgPid /T /F 2> $null | Out-Null
-            $killDeadline = (Get-Date).AddSeconds(30)
-            while ((Get-Date) -lt $killDeadline -and (Get-Process -Id $pgPid -ErrorAction SilentlyContinue)) {
-                Start-Sleep -Milliseconds 300
-            }
-        }
-    }
-    if ($pgPid -gt 0 -and (Get-Process -Id $pgPid -ErrorAction SilentlyContinue)) {
-        Write-Step '警告：内嵌 PG 进程仍未退出，继续尝试重启（可能被启动自检拒绝）'
-    } else {
-        Write-Step '崩溃进程树（含内嵌 PG）已完全退出'
-    }
+    Write-Step '崩溃进程树已完全退出'
 
     # ---------- 同一数据目录重启 ----------
     $backendLog = Join-Path $DataDir 'backend-after-restart.log'

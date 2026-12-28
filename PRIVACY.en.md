@@ -30,7 +30,7 @@ The desktop app keeps its data in `%USERPROFILE%\.lunargold\desktop` by default
 
 | Path | Contents |
 |---|---|
-| `db/` | Embedded PostgreSQL data: conversations, messages, projects, knowledge-base metadata and vectors |
+| `db/` | Local SQLite database: conversations, messages, projects, knowledge-base metadata and attachment records |
 | `aes.key` | AES-256-GCM key generated on first run, used to encrypt model API keys at rest |
 | `local-token` | Random token that lets the desktop shell talk to its local backend |
 | `sidecar.log` | Backend log |
@@ -52,8 +52,8 @@ data directory resets the app.
 
 ### Local diagnostics
 
-When the app fails (Electron main process, renderer, Java backend, embedded
-PostgreSQL or port binding), it shows a diagnostic card and writes a report.
+When the app fails (Electron main process, renderer, Java backend, the local
+SQLite database or port binding), it shows a diagnostic card and writes a report.
 Reports use a fixed field whitelist (version, OS, error code, sanitized summary
 and log tail). Before anything is written or exported, the app redacts API keys,
 tokens, `Bearer` headers, JWTs, credentials embedded in URLs, user paths and

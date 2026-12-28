@@ -85,7 +85,7 @@
   },
   {
     "id": "self-fact-desktop-sidecar-db",
-    "claim": "桌面端由 Electron sidecar 启动后端 jar，DbLifecycleManager 管理内嵌 PostgreSQL 生命周期。",
+    "claim": "桌面端由 Electron sidecar 启动后端 jar，DbLifecycleManager 管理本地 SQLite 数据目录与数据库文件路径。",
     "sourceKind": "CODE",
     "evidence": {
       "kind": "CODE",

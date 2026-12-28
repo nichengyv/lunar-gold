@@ -42,7 +42,7 @@
 | 命令沙箱 | `SandboxSettingsTest`、`WindowsJobObjectSandboxTest`、`CommandServiceTest`、`CommandServiceShellModeTest` | 进程级防护（Job Object 进程树回收、内存/进程数限额）、审批与允许列表 |
 | 验证/诊断 | `VerifyServiceTest`（18 个）、`JavaSourceVerifierTest`、`JavacDiagnosticsProviderTest` | javac 诊断与验证证据 |
 | 安全与多租户 | `CrossTenantAccessTest`、`ScopeConstraintServiceTest`（13 个）、`ClientTokenAcceptanceTest` | 越权、作用域约束 |
-| 基础设施 | `FlywayV18MigrationAcceptanceTest`、`McpServerRuntimeTest`、`NoRedisDegradationTest` | 迁移、MCP、降级 |
+| 基础设施 | `FlywaySqliteBaselineAcceptanceTest`、`RestartRecoveryAndMultiInstanceAcceptanceTest`、`McpServerRuntimeTest`、`NoRedisDegradationTest` | 迁移、重启恢复、MCP、降级 |
 
 **意义**：这是重构的安全网，也是唯一能在提交前几秒内发现回归的一层。本次修补中
 "aborted 步骤被当成已完成""计划证据服务未注入"等问题都是在这一层用单测固定住的。

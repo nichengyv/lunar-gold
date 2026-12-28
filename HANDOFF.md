@@ -8,11 +8,29 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- 最近验证：截断落盘 + 回归用例 + 知识库剥离受影响 20 个测试类 **197 tests / 0 failures / 4 skipped**，`RuntimeEvalGate` 全绿；前端 Vitest **27 文件 / 185 用例通过**、`npm run build` 通过、Playwright 全量 **45 passed / 1 skipped / 0 failed**；更早 live benchmark smoke **3/3 PASS**（`eval/coding-bench/reports/coding-bench-20261224-175116.json`）。
+- 最近验证：版本 **0.1.8** 安装包 `release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名）；用户安装版（`D:\AgentKeyPack\lunar-gold`）已完成 4 轮真实模型验收（简单对话、read_file、附件读写、write_file 审批落盘，全部 SUCCEEDED）与异常退出“继续启动”恢复（SQLite 2 会话/8 消息/4 run/42 事件/1 附件/1 审批/1 pending 完整保留，sidecar 10.933s 起，无 SQLITE_BUSY），revert-run 撤回成功；旧 PG 文件已从桌面数据目录删除；自定义 BaseURL 需带版本前缀（前端输入提示已明确，后端不自动补 `/v1`）、`/api/meta` 版本默认值已改 0.1.8 且桌面侧车注入 `APP_VERSION=app.getVersion()`；未跑签名/自动更新。
+- 上轮验证：desktop profile jar 启动（Flyway V1 + validate + 15.097s）、dev profile + 不存在嵌套 `DB_PATH`（自动建目录 + 15.392s）、桌面 JS `node --check`；前端 Playwright 全量 **45 passed / 1 skipped / 0 failed**（前端未改，0.1.8 打包时重新 build 通过）。
 - 环境：后端 8080、前端 5173 当前均已停止。
-- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；2026-12-27 过期 Playwright 修复与上传提示改动在工作区待提交。
+- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；`master` 最新 `4c2cd15`（E2E/上传提示修复）；当前分支 `feat/sqlite-migration`，已提交 SQLite 迁移 `94d24cc`、文档 `edc7b96`、版本 bump `8757939`（0.1.7 → 0.1.8），0.1.8 打包/验收完成，尚未合并 master 与打 tag。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-27：SQLite 全量切换（分支 feat/sqlite-migration）
+
+- 全环境统一 SQLite：`V1__init.sql` 成为唯一 Flyway 基线（14 表 + 唯一/索引/级联外键），删除旧 V2~V40 / `PendingFileChangePrecheckCallback` / `V40MigrationScopeTest`；旧桌面 PG 数据按确认不迁移。
+- 配置：`jdbc:sqlite:...?journal_mode=WAL&busy_timeout=5000&foreign_keys=on`、`org.sqlite.JDBC`、`config.SqliteDialect`、Hikari 4/1、Flyway + validate；桌面库固定 `<data-dir>/db/lunargold.db`，`DbLifecycleManager` 不再起停内嵌 PG。
+- 移除 PG：pom 删除 `postgresql` / `flyway-database-postgresql` / `embedded-postgres` / `with-pg-runtime`，删除 `scripts/build-pg-runtime.ps1`；同步清理 desktop 主进程/侧车/诊断/升级/烟测、构建与合规脚本、docker-compose、NOTICE/README/PRIVACY、自述事实与评测关键点。
+- 测试：删除 `EmbeddedPgSupport` / `FlywayV18MigrationAcceptanceTest` / spike，新增 `FlywaySqliteBaselineAcceptanceTest` 与 `SqliteDataDirectoryInitializerTest`，重启恢复/多实例验收与 `DbLifecycleManagerTest` 改用临时 SQLite 文件；顺手修复既有 `RunDisconnectHttpAcceptanceTest` callback 参数下标 16→15。
+- 复核补漏：`SqliteDataDirectoryInitializer`（不限 profile，desktop 跳过）在 DataSource/Flyway 前自动创建 SQLite 父目录，解决默认 `./data` 或 dev `./build/dev-db` 不存在时启动失败。
+- 验证：全量后端 **1323 tests / 0 failures / 0 errors / 14 skipped**，BUILD SUCCESS；打包 jar 以 desktop 与 dev（父目录不存在）profile 实机启动均成功；未跑安装包构建、真实桌面 SSE 冒烟与 Playwright。
+- 详情见 [docs/lessons/2026-12-27-sqlite-full-switch.md](docs/lessons/2026-12-27-sqlite-full-switch.md)。
+
+### 2026-12-27：SQLite 兼容性 spike（分支 feat/sqlite-migration）
+
+- 用户确认：全环境统一 SQLite；桌面旧 PG 数据可删除，不做迁移。
+- `SqliteCompatibilitySpikeTest` **4 tests / 0 failures / 0 errors**：Boot 4.1.2 + Hibernate 7.4.13 + community SQLiteDialect 启动、SQLite 基线 + validate、WAL/busy_timeout=5000/foreign_keys=ON + 4 连接并发读写、附件与事件读写/唯一约束/FK 全部通过。
+- 兼容性发现：主键须 `INTEGER PRIMARY KEY`；需 `config.SqliteDialect` 修正 Hibernate `equivalentTypes(BIGINT, INTEGER)` 方向性误报；移除两处阻塞 validate 的 `columnDefinition`。
+- 详情见 [docs/lessons/2026-12-27-sqlite-migration-spike.md](docs/lessons/2026-12-27-sqlite-migration-spike.md)。
 
 ### 2026-12-27：过期 Playwright 用例修复与附件上传提示
 
@@ -48,7 +66,7 @@
 
 1. ~~Playwright 11 个过期用例 + 附件上传 accept/提示文案~~：已于 2026-12-27 完成，Playwright 全量绿（45 passed / 1 skipped）。
 2. ~~RuntimeEvalGate 基线漂移~~：已确认「计划未完成提醒」导致 `runtime-plan-incomplete` 2→3 轮是预期行为，`runtime-baseline.json` 的 completion `avg_rounds` 已更新为 2.0，`RuntimeEvalGate` 全绿。
-3. **SQLite 迁移（待用户定时机）**：先做小范围 spike（SQLiteDialect 与 Spring Boot 4.1.2/Hibernate 7 兼容、SQLite 建表基线、WAL/busy_timeout/连接池、附件读写），验证通过再全量切换；旧 `document*`/向量表届时随新基线移除。
+3. **0.1.8 发布收尾**：SQLite 迁移 + 自动建库目录补漏 + 0.1.8 安装包（`LunarGold-Setup-0.1.8.exe`）已完成静默安装/启动/卸载验收；待人工在安装包上跑一轮真实模型对话（含附件/工具调用）并确认后，合并 `feat/sqlite-migration` → `master` 打 tag `v0.1.8` 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
 4. **可选：live benchmark 全量 7 题**：默认只对比 `baseline.json`，不要随意 `-UpdateBaseline`。
 5. **P2 增强项（未开始）**：MCP 工具生态与子智能体协作质量、联网搜索/抓取质量与配额、可选静态检查、IDE 式 hover/补全/格式化。
 
@@ -68,11 +86,12 @@
 - coding benchmark 离线门禁（0 成本）：`powershell -ExecutionPolicy Bypass -File scripts\run-coding-bench.ps1`
 - 后端全量回归：`mvn test`（审批测试已改为无超时路径，不再需要排除）
   - Runtime 运行时门禁：`mvn -Dtest=RuntimeEvalGate test`
-  - 定向回归命令集合见 `docs/worklog.md` / `docs/TESTING.md`；`FlywayV18MigrationAcceptanceTest` 需 `DESKTOP_PG_RUNTIME`，不纳入离线回归。
+  - 定向回归命令集合见 `docs/worklog.md` / `docs/TESTING.md`；SQLite 相关验收（`FlywaySqliteBaselineAcceptanceTest` / `RestartRecoveryAndMultiInstanceAcceptanceTest` / `DbLifecycleManagerTest`）全部使用临时 SQLite 文件，离线可跑，不再需要 `DESKTOP_PG_RUNTIME`。
 - 前端：`npm.cmd run test -- --run`、`npm.cmd run build`；Playwright 默认 Chromium 未装，需 `E2E_CHANNEL=chrome npx playwright test`。
 
 ## 4. 关键约束与已知踩坑（仍生效）
 
+- **数据库（全环境 SQLite）**：默认 `./data/lunargold.db`（`DB_PATH` 覆盖，dev 用 `./build/dev-db/lunargold.db`），桌面端 `<data-dir>/db/lunargold.db`；非 desktop 由 `SqliteDataDirectoryInitializer` 启动前自动创建父目录；JDBC URL 参数 `journal_mode=WAL&busy_timeout=5000&foreign_keys=on`，连接池 4/1；SQLite 自增主键必须是 `INTEGER PRIMARY KEY`；Hibernate validate 需 `com.capsule.agentkey.config.SqliteDialect`（修正 BIGINT/INTEGER 等价误报）；Flyway 仅 `V1__init.sql` 基线，旧 PG V2~V40 与旧桌面 PG 数据不迁移；旧 trigram 索引已去掉，搜索走 LIKE。若并行子智能体/SSE 偶发 `SQLITE_BUSY_SNAPSHOT`，将连接池调为 1 或 URL 加 `transaction_mode=IMMEDIATE`。
 - **后端启动期**：`WorkspaceFileService.walService` 的 `@Lazy` 与 `FileBlobStore(@Value String)` 构造器的 `@Autowired` 是 Spring 启动必需，不要移除。
 - **沙箱**：Trae Shell 沙箱不允许写 `%APPDATA%\lunargold`；在沙箱内启动后端会导致 blob 保存失败并触发「保存旧内容快照失败」。真实运行需在沙箱外/授权目录。
 - **WAL 文件保留**：正常完成后按设计保留 `<workspace>/.lunargold/wal/*.json` 审计文件（`FileWriteWalServiceTest` 明确断言）。benchmark 只忽略 `.lunargold/wal` 前缀，**不要整体忽略 `.lunargold`**（会漏掉受保护文件 `.lunargold/verify.json`）。
@@ -89,7 +108,7 @@
 ## 5. 仍生效的架构与设计结论
 
 - **LSP**：最终方案为本地 LSP 核心 + 内置受控目录 + 按需下载校验 + 设置页“语言服务”管理；**不把 MCP 作为 LSP 传输**；LSP 缺失/失败自动降级到搜索、Java AST、轻量索引；首批 TS/JS、Python、Java、Go、Rust；桌面端数据目录 `<desktop-data>/lsp`。
-- **WAL 与撤回**：WAL 负责写入前落盘与崩溃恢复（PENDING/COMPLETED/ABORTED 等，启动只告警不静默改文件，用户选择回滚/继续/忽略）；`PendingFileChange` 负责正常审查与撤回；新写入旧内容统一走 blob，先 blob+fsync 再写 WAL；旧全文/逆补丁只读兼容；撤回冲突不覆盖且不部分提交；`V40` 仅 DDL 无数据迁移。
+- **WAL 与撤回**：WAL 负责写入前落盘与崩溃恢复（PENDING/COMPLETED/ABORTED 等，启动只告警不静默改文件，用户选择回滚/继续/忽略）；`PendingFileChange` 负责正常审查与撤回；新写入旧内容统一走 blob，先 blob+fsync 再写 WAL；旧全文/逆补丁只读兼容；撤回冲突不覆盖且不部分提交；旧 V40 的 `old_blob_hash` / `revert_unsupported_reason` 可空列已并入 `V1__init.sql` 基线（仅 DDL，不做数据回填）。
 - **blob GC**：存活集合 = 未过期 PENDING 记录的 `oldBlobHash` + pending WAL 的 `oldBlobHash`；记录超过 30 天视为过期；孤儿 blob 有 600s 宽限期防并发误删；启动与会话结束时触发。
 - **安全模型（P1-3）**：提示注入边界是软防护，硬边界是审批与工作区作用域；命令风险分类为确定性纯函数、不调用模型；脱敏分为 `redact`（日志/SSE/摘要）与 `redactSecrets`（命令输出保留路径）；保持进程级白名单/Shell 策略/`ProcessSandbox`，不恢复写入隔离；不新增 telemetry。
 - **编辑可靠性**：`edit_file`/`edit_files` 支持外部修改检测（mtime/hash）、失败回滚、多文件变更集与原子撤回；大文件流式编辑上限 16MB；单据写入路径统一走工作区 realpath/符号链接校验。

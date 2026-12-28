@@ -6,15 +6,14 @@ spring:
     restart:
       enabled: false
   datasource:
-    # 【统一 PostgreSQL】业务表 + 向量表（pgvector）同库；容器端口 5433（避开本机原有 PG 的 5432）
-    url: ${DB_URL:jdbc:postgresql://localhost:5433/agentkey_vector}
-    username: ${DB_USERNAME:postgres}
-    # 【本地开发】密码为创建 pgvector 容器时 POSTGRES_PASSWORD 设置的值，dev 配置里填写
-    password: ${DB_PASSWORD:}
-    driver-class-name: org.postgresql.Driver
+    # 【全环境统一 SQLite】单文件库，默认落在工作目录 data/lunargold.db，可用 DB_PATH 覆盖；
+    # WAL、busy_timeout=5000、foreign_keys=ON 通过 JDBC URL 保证连接池内每条连接生效
+    url: jdbc:sqlite:${DB_PATH:./data/lunargold.db}?journal_mode=WAL&busy_timeout=5000&foreign_keys=on
+    driver-class-name: org.sqlite.JDBC
     hikari:
-      maximum-pool-size: 20
-      minimum-idle: 5
+      # SQLite 单写多读：WAL 下小连接池足够，避免无意义的并发写竞争
+      maximum-pool-size: 4
+      minimum-idle: 1
       connection-timeout: 30000
       idle-timeout: 600000
       max-lifetime: 1800000
@@ -24,14 +23,12 @@ spring:
     show-sql: ${JPA_SHOW_SQL:false}
     properties:
       hibernate:
-        dialect: org.hibernate.dialect.PostgreSQLDialect
-        # 实体 @Table(name="user") 中的 user 是 PG/ANSI 保留字，
-        # 开启后 Hibernate 生成 SQL 时自动加引号，与迁移脚本中的 "user" 保持一致
+        dialect: com.capsule.agentkey.config.SqliteDialect
+        # 实体 @Table(name="user") 中的 user 与迁移脚本里的 "user" 一致，开启后 Hibernate 自动加引号
         auto_quote_keyword: true
   flyway:
-    # V1/V2 已改写为 PostgreSQL 方言；dev 保持 ddl-auto=update（flyway 关闭），
-    # prod 为 flyway+validate（见 application-prod.yml）
-    enabled: false
+    # 唯一基线 V1__init.sql 由 Flyway 管理；全环境 ddl-auto=validate，不再用 Hibernate 改表
+    enabled: true
     locations: classpath:db/migration
     baseline-on-migrate: true
   # 【Boot 3 配置键】Redis 配置必须挂在 spring.data.redis 下；
@@ -416,7 +413,7 @@ workspace:
       max-log-chars: ${WORKSPACE_BACKGROUND_MAX_LOG_CHARS:8000}
 
 app:
-  version: ${APP_VERSION:0.1.4}
+  version: ${APP_VERSION:0.1.8}
   mail:
     # 未配置 SMTP 时是否把验证码打到日志。仅开发环境可开，生产保持 false：
     # 否则会出现「接口成功、用户却收不到邮件」的静默故障

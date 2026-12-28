@@ -37,7 +37,7 @@ public class ChatAttachment {
     @Column(nullable = false, length = 500)
     private String storagePath;
 
-    // TEXT 在 MySQL/PostgreSQL 中均为合法类型（LONGTEXT 是 MySQL 专有，统一 PG 后不可用）
+    // TEXT 在 SQLite 中合法（LONGTEXT 等 MySQL 专有类型不可用）
     @Column(columnDefinition = "TEXT")
     private String contentText;
 

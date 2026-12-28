@@ -3,20 +3,18 @@ package com.capsule.agentkey.service.desktop;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.ResultSet;
+import java.sql.Statement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 桌面端数据库生命周期中不依赖真实 PostgreSQL 的部分：
- * 崩溃残留的 postmaster.pid 判定与空闲端口选择。
- * 真正的 initdb / 启动 / pgvector 检索需要完整运行时，放在启动冒烟与 P2-08 覆盖。
+ * 桌面端 SQLite 数据库生命周期：数据目录与文件定位、目录初始化、PRAGMA 与健康检查。
  */
 class DbLifecycleManagerTest {
 
@@ -24,45 +22,54 @@ class DbLifecycleManagerTest {
     Path tempDir;
 
     @Test
-    void 没有残留文件时无需恢复() throws IOException {
-        assertFalse(DbLifecycleManager.recoverStaleLock(tempDir));
+    void 数据目录与数据库文件按约定落在db子目录() {
+        DbLifecycleManager manager = new DbLifecycleManager(tempDir.toString());
+
+        assertEquals(tempDir.toAbsolutePath().normalize().resolve("db"), manager.dataDirectory());
+        assertEquals(manager.dataDirectory().resolve("lunargold.db"), manager.databaseFile());
+        assertEquals(
+                "jdbc:sqlite:" + manager.databaseFile()
+                        + "?journal_mode=WAL&busy_timeout=5000&foreign_keys=on",
+                manager.jdbcUrl());
     }
 
     @Test
-    void 残留PID已退出时清理并允许重启() throws IOException {
-        Path pidFile = tempDir.resolve("postmaster.pid");
-        // 取一个不可能存在的 PID：进程不存在 → 视为上次异常退出
-        Files.writeString(pidFile, "2147483646\n" + tempDir + "\n", StandardCharsets.UTF_8);
+    void 启动时自动创建数据库目录() {
+        Path dataRoot = tempDir.resolve("not-created-yet");
+        DbLifecycleManager manager = new DbLifecycleManager(dataRoot.toString());
 
-        assertTrue(DbLifecycleManager.recoverStaleLock(tempDir));
-        assertFalse(Files.exists(pidFile), "残留的 postmaster.pid 应被删除");
+        manager.start();
+
+        assertTrue(Files.isDirectory(manager.dataDirectory()));
     }
 
     @Test
-    void 残留PID仍存活时拒绝启动() throws IOException {
-        long currentPid = ProcessHandle.current().pid();
-        Path pidFile = tempDir.resolve("postmaster.pid");
-        Files.writeString(pidFile, currentPid + "\n" + tempDir + "\n", StandardCharsets.UTF_8);
+    void 启动后健康检查可用且连接带上WAL与约束PRAGMA() throws Exception {
+        DbLifecycleManager manager = new DbLifecycleManager(tempDir.toString());
+        manager.start();
 
-        IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> DbLifecycleManager.recoverStaleLock(tempDir));
-        assertTrue(error.getMessage().contains("已被其他进程占用"));
-        assertTrue(Files.exists(pidFile), "存活进程的锁文件不能被删除");
-    }
+        assertTrue(manager.healthCheck());
+        assertTrue(Files.isRegularFile(manager.databaseFile()), "健康检查应创建 SQLite 数据库文件");
 
-    @Test
-    void 自动选择的端口可被监听() throws IOException {
-        int port = DbLifecycleManager.findFreePort();
-        assertTrue(port > 0 && port <= 65535);
-
-        try (java.net.ServerSocket socket = new java.net.ServerSocket()) {
-            socket.bind(new java.net.InetSocketAddress("127.0.0.1", port));
+        try (Connection connection = DriverManager.getConnection(manager.jdbcUrl());
+             Statement statement = connection.createStatement()) {
+            assertEquals("wal", queryString(statement, "PRAGMA journal_mode"));
+            assertEquals(5000, queryInt(statement, "PRAGMA busy_timeout"));
+            assertEquals(1, queryInt(statement, "PRAGMA foreign_keys"));
         }
     }
 
-    @Test
-    void 数据目录按约定落在根目录下的db子目录() {
-        DbLifecycleManager manager = new DbLifecycleManager(tempDir.toString(), "", 0, "");
-        assertEquals(tempDir.toAbsolutePath().normalize().resolve("db"), manager.dataDirectory());
+    private static String queryString(Statement statement, String sql) throws Exception {
+        try (ResultSet rs = statement.executeQuery(sql)) {
+            rs.next();
+            return rs.getString(1).toLowerCase();
+        }
+    }
+
+    private static int queryInt(Statement statement, String sql) throws Exception {
+        try (ResultSet rs = statement.executeQuery(sql)) {
+            rs.next();
+            return rs.getInt(1);
+        }
     }
 }

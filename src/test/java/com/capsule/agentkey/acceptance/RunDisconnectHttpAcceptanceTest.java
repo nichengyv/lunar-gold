@@ -423,9 +423,9 @@ class RunDisconnectHttpAcceptanceTest {
     private CountDownLatch stubAgent(AgentBehaviour behaviour) {
         CountDownLatch finished = new CountDownLatch(1);
         doAnswer(invocation -> {
-            // 多厂商版 execute：apiKey(0) baseUrl(1) policy(2) ... cancel 在 15、callback 在 16
-            ReActAgentService.StreamCallback callback = invocation.getArgument(16);
-            AtomicBoolean cancel = invocation.getArgument(15);
+            // 多厂商版 execute 共 16 个参数：apiKey(0) baseUrl(1) policy(2) ... cancel 在 14、callback 在 15
+            ReActAgentService.StreamCallback callback = invocation.getArgument(15);
+            AtomicBoolean cancel = invocation.getArgument(14);
             try {
                 behaviour.run(callback, cancel);
             } finally {

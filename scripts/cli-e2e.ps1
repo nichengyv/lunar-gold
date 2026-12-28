@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     默认流程（每次自建干净数据目录与工作区副本，互不依赖）：
-      1. 起后端（desktop profile + 内嵌 PG），端口 18082；
+      1. 起后端（desktop profile + 本地 SQLite），端口 18082；
       2. 用本地令牌调 POST /api/keys 注入模型 Key（-ApiKey 或 LG_E2E_API_KEY）；
       3. lg client create / doctor；
       4. 建项目并把工作区指到 fixture 副本；
@@ -147,11 +147,6 @@ try {
     if (-not $MavenCmd -or -not (Test-Path $MavenCmd)) {
         throw '找不到 mvn.cmd：请把 Maven 加入 PATH、设置 MAVEN_HOME，或用 -MavenCmd 指定'
     }
-    $runtime = Get-ChildItem (Join-Path $repo 'build\pg-runtime') -Filter 'pg-runtime-*.txz' -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime | Select-Object -Last 1
-    if (-not $runtime) {
-        throw '找不到 PostgreSQL 运行时：先执行 scripts\build-pg-runtime.ps1'
-    }
 
     # ---------- 干净数据目录与工作区 ----------
     if (Test-Path $DataDir) {
@@ -183,7 +178,6 @@ try {
     $backendCommand = @(
         "`$env:JAVA_HOME = '$JavaHome'"
         "`$env:AES_MASTER_KEY = '$aesKey'"
-        "`$env:DESKTOP_PG_RUNTIME = '$($runtime.FullName)'"
         "`$env:DESKTOP_DATA_DIR = '$DataDir'"
         "`$env:DESKTOP_SERVER_PORT = '$Port'"
         "& '$MavenCmd' -o spring-boot:run '-Dspring-boot.run.profiles=desktop' 2>&1 | Tee-Object -FilePath '$backendLog'"

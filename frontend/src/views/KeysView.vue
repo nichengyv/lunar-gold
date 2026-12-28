@@ -76,10 +76,10 @@
           <input
             v-model.trim="baseUrl"
             type="text"
-            placeholder="https://xxx/v1（留空使用内置地址）"
+            placeholder="https://.../v1 或 https://.../compatible-mode/v1（留空使用内置地址）"
           >
           <small style="color: var(--text-muted); display: block; margin-top: 4px">
-            代理网关 / 私有化部署 / 任意 OpenAI 兼容服务填这里；DeepSeek 等内置厂商可留空
+            代理网关 / 私有化部署 / 任意 OpenAI 兼容服务填这里；需包含版本路径前缀（如 https://.../v1 或 https://.../compatible-mode/v1），不要只填域名；DeepSeek 等内置厂商可留空
           </small>
         </div>
         <div class="form-row">
