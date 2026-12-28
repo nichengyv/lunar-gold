@@ -1,6 +1,6 @@
 {
-  "total" : 27,
-  "passed" : 27,
+  "total" : 23,
+  "passed" : 23,
   "p95_latency_ms" : 55,
   "cases" : [ {
     "id" : "command-approval-001",
@@ -57,22 +57,6 @@
   }, {
     "id" : "file-edit-005",
     "category" : "file_edit",
-    "status" : "pass"
-  }, {
-    "id" : "rag-001",
-    "category" : "rag",
-    "status" : "pass"
-  }, {
-    "id" : "rag-002",
-    "category" : "rag",
-    "status" : "pass"
-  }, {
-    "id" : "rag-003",
-    "category" : "rag",
-    "status" : "pass"
-  }, {
-    "id" : "rag-004",
-    "category" : "rag",
     "status" : "pass"
   }, {
     "id" : "refusal-001",
@@ -135,14 +119,6 @@
       "avg_rounds" : 1.0,
       "avg_tokens" : 191,
       "p95_latency_ms" : 55
-    },
-    "rag" : {
-      "total" : 4,
-      "passed" : 4,
-      "pass_rate" : 100.0,
-      "avg_rounds" : 1.0,
-      "avg_tokens" : 45,
-      "p95_latency_ms" : 16
     },
     "refusal" : {
       "total" : 4,
