@@ -1,0 +1,88 @@
+# Prompt 成本优化与 coding-bench 消融规划（2026-12-28）
+
+## 目标
+
+在已完成「固定上下文瘦身 v1」的基础上，补齐成本可观测性、扩充 coding-bench 样本并做小样本消融，最后更新 README 门面事实。每一步保持小提交、可回滚、不跑偏。
+
+## 范围与不做
+
+**要做**
+
+1. 提交 v1：8 个 Java 改动 + `docs/lessons/2026-12-28-prompt-token-overhead-optimization.md`（独立 commit）。
+2. coding-bench 报告补充缓存与分轮用量：`cacheReadTokens`、`cacheHitRate`、`usageHistory`。
+3. 扩充 coding-bench 任务（离线可独立核验）。
+4. 小样本真实 A/B 消融（网络与 token 成本允许时）。
+5. 重写门面 README。
+
+**明确不做**
+
+- 不改 ReAct 主循环、轮次策略与验证机制。
+- 不做运行中动态增删工具 schema（避免打穿 KV Prefix Cache）。
+- 不做「run 开始前按任务类型裁剪工具」的实现，除非前面缓存数据证明值得另开一批。
+- 不硬编码模型价格算钱；只记录 token 构成与命中率。
+- 不自动 `-Deval.updateBaseline=true` 更新 coding-bench 基线；基线更新需人工审查报告后单独提交。
+- 不改前端与桌面打包。
+
+## 阶段拆分与验收
+
+### P0：提交 v1（低风险，仅 Git 操作）
+
+- [x] 检查 `git diff` 只包含 8 个 Java 文件 + lesson 文档。
+- [x] commit `1e109ee`：`perf: trim repeated fixed prompt context for agent loop`（9 个文件，110 insertions / 77 deletions）。
+- 验收：已确认提交只包含上述 9 文件，未夹带临时探针文件。
+
+### P1：coding-bench 报告增加缓存指标（低风险，局部脚本）
+
+改动集中在 `eval/coding-bench/run_bench.py`：
+
+- 解析 SSE `usage` 事件里的 `cacheReadTokens`（后端仅在 >0 时输出）。
+- 报告任务结果新增：
+  - `cacheReadTokens`：可为 `null`（provider 未上报/无字段）或非负整数；
+  - `cacheHitRate`：`cacheReadTokens / promptTokens`，`promptTokens <= 0` 或缺失时为 `null`；
+  - `usageHistory`：按轮记录 `{round, promptTokens, completionTokens, cacheReadTokens, totalTokens}`（由后端累加 usage 换算为每轮增量）。
+- summary 新增 `cacheReportedTasks`、`totalCacheReadTokens`、`cacheHitRate`（仅对有上报缓存的任务统计）。
+- 保持旧报告字段兼容，不影响现有门禁读取逻辑。
+- [x] 离线验证：
+  - `python -m py_compile eval/coding-bench/run_bench.py` 通过；
+  - 脚本化 usage（含/不含 `cacheReadTokens`）断言通过，缺失时输出 `None` 而非 0；
+  - `python eval/coding-bench/run_bench.py gate`：7/7 任务通过。
+- 验收：离线校验通过；改动尚未提交，待确认后另做 commit。
+
+### P2：扩充 coding-bench 任务（中风险，需先设计再写）
+
+- [ ] 先列 3-5 个候选任务（不同语言/任务类型：bug-fix、测试补齐、小重构、多文件改动、CLI/配置修复），说明每个任务的独立可核验工件与验证命令。
+- [ ] 每个任务补齐 fixture、gold、verify 配置，并先离线校验：
+  - 初始状态 verify 按预期失败（或按任务设计失败）；
+  - gold 应用后 verify 通过；
+  - 不依赖网络、不依赖宿主专有环境。
+- [ ] 小样本跑通后再决定是否加入 baseline；不自动刷新旧任务数据。
+- 验收：新任务离线校验全过；不破坏已有任务与门禁。
+
+### P3：小样本真实 A/B 消融（依赖网络与 token 成本，先确认）
+
+- 确认 live provider 可达、key 有效后，先跑单个代表性任务（如 py-pricing-discount）：
+  - 记录优化前后 `promptTokens`、`completionTokens`、`cacheReadTokens`、`cacheHitRate`、`rounds`、`toolCalls`、pass/verify。
+- 再决定是否扩大样本；全量真实运行前先向用户确认成本。
+- 验收：产出对比数据与是否更新基线的建议；无网络则停在 P1/P2 并记录限制。
+
+### P4：重写门面 README（低风险）
+
+- 仅在 P1-P3 事实稳定后更新，避免写入未验证的优化宣称。
+- 验收：功能、版本、运行方式与实测数据一致；无夸大/过期信息。
+
+## 难度与风险判断
+
+- P0 / P1：**低风险**，局部改动，验收清晰。
+- P2：**中风险**，主要风险在任务质量与「可独立核验」；需要先列任务卡片再写 fixture。
+- P3：**外部依赖风险**（网络/API 成本），需要单独确认；失败不影响已完成代码。
+- P4：低风险，但必须等数据稳定后再写。
+
+## 停止与回报规则
+
+遇到以下情况立即停下来向用户汇报，不自行扩大改动：
+
+- live provider 不可达或认证失败；
+- 新增任务无法做到离线独立核验；
+- 测试出现与本次改动无关的失败；
+- 任何需要改主循环、工具裁剪策略或前端的需求；
+- 真实模型调用成本需要扩大到全量前。

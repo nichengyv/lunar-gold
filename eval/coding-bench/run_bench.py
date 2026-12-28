@@ -498,6 +498,8 @@ def stream_chat(
         "sessionId": None,
         "runId": None,
         "lastUsage": {},
+        "usageEvents": [],
+        "usageHistory": [],
         "lastPlan": None,
         "planEvents": 0,
     }
@@ -533,6 +535,7 @@ def stream_chat(
         elif event == "usage":
             if obj:
                 metrics["lastUsage"] = obj
+                metrics["usageEvents"].append(obj)
         elif event == "verify":
             if obj:
                 metrics["verifyEvents"].append(
@@ -645,7 +648,44 @@ def stream_chat(
         metrics["error"] = f"HTTP {exc.code}: {raw[:800]}"
     except Exception as exc:  # noqa: BLE001
         metrics["error"] = f"stream exception: {type(exc).__name__}: {exc}"
+    metrics["usageHistory"] = build_usage_history(metrics["usageEvents"])
     return metrics
+
+
+def build_usage_history(usage_events: list[dict]) -> list[dict]:
+    """把后端按轮累加的 usage 事件换算成每轮增量，便于分析固定前缀与缓存命中。"""
+    history: list[dict] = []
+    prev_prompt = 0
+    prev_completion = 0
+    prev_cache = 0
+    for index, event in enumerate(usage_events or [], start=1):
+        prompt = max(0, int(event.get("promptTokens") or 0))
+        completion = max(0, int(event.get("completionTokens") or 0))
+        cache = max(0, int(event.get("cacheReadTokens") or 0))
+        prompt_delta = max(0, prompt - prev_prompt)
+        completion_delta = max(0, completion - prev_completion)
+        cache_delta = max(0, cache - prev_cache)
+        history.append(
+            {
+                "round": int(event.get("round") or index),
+                "promptTokens": prompt_delta,
+                "completionTokens": completion_delta,
+                "cacheReadTokens": cache_delta,
+                "totalTokens": prompt_delta + completion_delta,
+            }
+        )
+        prev_prompt = max(prev_prompt, prompt)
+        prev_completion = max(prev_completion, completion)
+        prev_cache = max(prev_cache, cache)
+    return history
+
+
+def total_cache_read_tokens(usage_events: list[dict]) -> int | None:
+    """provider 未上报 cacheReadTokens 字段时返回 None，避免把未上报误报成 0 命中。"""
+    events = usage_events or []
+    if not any("cacheReadTokens" in (event or {}) for event in events):
+        return None
+    return max((int(event.get("cacheReadTokens") or 0) for event in events), default=0)
 
 
 def plan_completion_rate(plan_steps) -> float | None:
@@ -706,6 +746,9 @@ def run_live_task(
         "promptTokens": 0,
         "completionTokens": 0,
         "totalTokens": 0,
+        "cacheReadTokens": None,
+        "cacheHitRate": None,
+        "usageHistory": [],
         "elapsedMs": 0,
         "wallMs": 0,
         "planCompletionRate": None,
@@ -760,6 +803,13 @@ def run_live_task(
         }
         metrics = stream_chat(base, token, payload, timeout, tid)
         usage = metrics["lastUsage"] or {}
+        prompt_tokens = int(usage.get("promptTokens") or 0)
+        cache_read_tokens = total_cache_read_tokens(metrics["usageEvents"])
+        cache_hit_rate = (
+            round(cache_read_tokens / prompt_tokens, 4)
+            if cache_read_tokens is not None and prompt_tokens > 0
+            else None
+        )
         completion = metrics["completion"] or {}
         last_plan = metrics["lastPlan"]
         result.update(
@@ -775,9 +825,12 @@ def run_live_task(
                 "toolCalls": metrics["toolCalls"],
                 "toolFailures": metrics["toolFailures"],
                 "failedTools": metrics["failedTools"],
-                "promptTokens": int(usage.get("promptTokens") or 0),
+                "promptTokens": prompt_tokens,
                 "completionTokens": int(usage.get("completionTokens") or 0),
                 "totalTokens": int(usage.get("totalTokens") or 0),
+                "cacheReadTokens": cache_read_tokens,
+                "cacheHitRate": cache_hit_rate,
+                "usageHistory": metrics["usageHistory"],
                 "elapsedMs": int(usage.get("elapsedMs") or 0),
                 "planCompletionRate": plan_completion_rate(last_plan),
                 "planEvents": metrics["planEvents"],
@@ -858,6 +911,18 @@ def summarize_tasks(tasks: list[dict]) -> dict:
     walls = [int(t.get("wallMs") or 0) for t in tasks]
     rounds = [int(t.get("rounds") or 0) for t in tasks]
     tools = [int(t.get("toolCalls") or 0) for t in tasks]
+    cache_tasks = [t for t in tasks if t.get("cacheReadTokens") is not None]
+    total_cache_read = (
+        sum(int(t.get("cacheReadTokens") or 0) for t in cache_tasks)
+        if cache_tasks
+        else None
+    )
+    cache_prompt_tokens = sum(int(t.get("promptTokens") or 0) for t in cache_tasks)
+    cache_hit_rate = (
+        round(total_cache_read / cache_prompt_tokens, 4)
+        if total_cache_read is not None and cache_prompt_tokens > 0
+        else None
+    )
 
     def group(field: str) -> dict:
         groups: dict[str, dict] = {}
@@ -884,6 +949,9 @@ def summarize_tasks(tasks: list[dict]) -> dict:
         "medianTokens": int(statistics.median(tokens)) if tokens else 0,
         "totalPromptTokens": sum(int(t.get("promptTokens") or 0) for t in tasks),
         "totalCompletionTokens": sum(int(t.get("completionTokens") or 0) for t in tasks),
+        "cacheReportedTasks": len(cache_tasks),
+        "totalCacheReadTokens": total_cache_read,
+        "cacheHitRate": cache_hit_rate,
         "totalWallMs": sum(walls),
         "medianWallMs": int(statistics.median(walls)) if walls else 0,
         "avgRounds": round(sum(rounds) / total, 2) if total else 0,
@@ -1025,6 +1093,14 @@ def print_summary(report: dict) -> None:
         f"wall={summary['totalWallMs']}ms (median={summary['medianWallMs']}ms) "
         f"avgRounds={summary['avgRounds']} avgToolCalls={summary['avgToolCalls']}"
     )
+    if summary.get("cacheHitRate") is not None:
+        print(
+            f"cacheRead={summary['totalCacheReadTokens']} "
+            f"cacheHitRate={summary['cacheHitRate']} "
+            f"cacheReportedTasks={summary['cacheReportedTasks']}"
+        )
+    else:
+        print("cacheRead=n/a (provider usage did not report cacheReadTokens)")
     for task in report["tasks"]:
         print(
             f"  - {task['id']}: {'PASS' if task['passed'] else 'FAIL'} "
