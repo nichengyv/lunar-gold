@@ -216,6 +216,7 @@ async function bootstrap() {
     dataDir,
     env: {
       ...process.env,
+      APP_VERSION: app.getVersion(),
       AES_MASTER_KEY: process.env.AES_MASTER_KEY || readOrCreateAesKey(dataDir),
       ...(nodeHome ? { LUNAR_MCP_NODE_HOME: nodeHome } : {}),
       LUNAR_MCP_NPM_CACHE: path.join(dataDir, 'mcp-npm-cache')

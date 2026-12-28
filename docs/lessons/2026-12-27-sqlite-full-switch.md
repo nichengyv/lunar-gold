@@ -85,9 +85,9 @@
   4. `write_file` 写 `sqlite-write-test.txt` → 触发 `approval_required`，审批接口返回 200 → 文件内容 `sqlite-ok`，`tool_approval=1`、`pending_file_change=1`。
 - 异常退出恢复 + 重启持久化：强制结束后重新启动，应用先显示“上次没有正常退出”诊断卡片（`v0.1.8`）；点击“继续启动”后 sidecar 在 10.933s 启动（新端口 62683），SQLite 数据完整保留：`chat_session=2`、`chat_message=8`、`agent_run=4`、`agent_run_event=42`、`chat_attachment=1`、`tool_approval=1`、`pending_file_change=1`；`/api/agent/sessions/1/messages` 返回 6 条历史消息；重启后日志无 `SQLITE_BUSY` / `ERROR`。
 - 撤回：`POST /api/file-changes/revert-run?sessionId=2&runId=4` 返回 `{ok:true,count:1,failed:0}`，`sqlite-write-test.txt` 被删除。
-- 发现（尚未改代码）：
-  - 自定义 BaseURL 必须显式带 `/v1`（Spring AI 2.0.2 底层 OpenAI SDK 直接使用该 baseUrl）；测试首次填 `.../compatible-mode` 导致 404 `Unknown`，补 `/v1` 后正常。建议在设置页提示或自动补 `/v1`。
-  - `/api/meta` 返回 `version: 0.1.4`（`application.yml` `app.version` 默认值长期未随桌面版本更新）；桌面 UI 通过 URL `appVersion=0.1.8` 覆盖显示，诊断卡片也显示 `v0.1.8`，但非桌面 API 消费者会读到旧版本号。
+- 发现与处理：
+  - 自定义 BaseURL 必须显式带版本路径前缀（如 `/v1`，Spring AI 2.0.2 底层 OpenAI SDK 直接使用该 baseUrl）；测试首次填 `.../compatible-mode` 导致 404 `Unknown`，补 `/v1` 后正常。**后端不自动补 `/v1`**（不同厂商前缀不同：智谱 `/api/paas/v4`、火山 `/api/v3`、Gemini `/v1beta/openai`）；已在 `KeysView.vue` 的 BaseURL 占位符与提示中明确“需包含版本路径前缀”。
+  - `/api/meta` 返回 `version: 0.1.4`（`application.yml` `app.version` 默认值长期未随桌面版本更新）；已改为 `0.1.8`，并在 `desktop/main.js` 启动侧车时注入 `APP_VERSION: app.getVersion()`，以后发版不再漂移。
 - 测试会话/附件/审批记录保留在安装版默认 SQLite 中供查看；未自动清理（批量删除被安全策略拦截），测试工作区读文件已移除，测试写文件已通过撤回删除。
 
 ## 注意与遗留
