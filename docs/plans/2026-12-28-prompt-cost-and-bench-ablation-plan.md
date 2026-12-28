@@ -83,6 +83,11 @@
   - promptTokens=246,213、completionTokens=13,507、totalTokens=259,720；
   - cacheReadTokens=207,808、cacheHitRate=84.4%；
   - 分题：java-feature 8 轮 / 12 工具、js-refactor 10 轮 / 13 工具、js-bugfix 5 轮 / 9 工具、py-feature 4 轮 / 5 工具；总耗时约 100s。
+- [x] 全量 11 题真实运行（2026-12-28 17:39，报告 `eval/coding-bench/reports/coding-bench-20261228-173952.json`）：
+  - 11/11 PASS、passRate=1.0、verify 全通过、0 protected violation、0 unexpected change；
+  - promptTokens=461,135、completionTokens=17,860、totalTokens=478,995；
+  - cacheReadTokens=366,208、cacheHitRate=79.41%；平均 rounds=4.82、toolCalls=7.18；总耗时 145.4s；
+  - 基线门禁 PASS（common=7，regressions=0），但有 1 条 warning：可比 7 题总 token 254,042 → 320,165（+26%）。主要因轮次波动：py-refactor-rename 4→8 轮、java-shipping-bug 3→9 轮；同轮次任务单轮 token 下降约 11%~12%（如 py-pricing 9,739→8,634、js-inventory 9,597→8,442），与 v1 固定块缩水方向一致；不更新基线。
 - [ ] 优化前后 A/B（旧代码 vs v1，建议每边至少 2-3 次以抵消轮次抖动）待用户确认后再跑；全量真实运行前先确认成本。
 - [x] 顺带修复 `build_usage_history` 过滤零增量尾部 usage 事件（避免同轮重复 0 记录）。
 - 验收：产出对比数据与是否更新基线的建议；无网络则停在 P1/P2 并记录限制。
