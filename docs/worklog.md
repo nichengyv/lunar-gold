@@ -25,7 +25,8 @@
 - **测试**：`EmbeddedPgSupport`、`FlywayV18MigrationAcceptanceTest`、spike 测试删除；新增 `FlywaySqliteBaselineAcceptanceTest`；重启恢复/多实例验收与 `DbLifecycleManagerTest` 改临时 SQLite 文件并可离线运行；顺手修复既有 `RunDisconnectHttpAcceptanceTest` callback 参数下标 16→15。
 - **复核补漏**：新增 `config/SqliteDataDirectoryInitializer`（`BeanFactoryPostProcessor`，非 desktop 启动前自动创建 SQLite 父目录），解决全新 clone 默认 `./data`/`./build/dev-db` 不存在导致 sqlite-jdbc 启动失败；补 `SqliteDataDirectoryInitializerTest` 4 例，并用打包 jar 以 dev profile + 不存在的嵌套 `DB_PATH` 实机启动验证（自动建目录 + Flyway V1 + Started 15.392s）。
 - **验证**：定向 15 tests 通过；全量后端 **1323 tests / 0 failures / 0 errors / 14 skipped**；打包后 desktop profile 实机启动成功（Flyway V1 + validate + `Started AgentkeyApplication in 15.097s`）；desktop JS `node --check` 通过；未跑安装包/真实桌面 SSE/Playwright（前端未改）。
-- **0.1.8 打包与安装包验收（2026-12-28）**：bump 0.1.8（`8757939`）；`build-desktop-installer.ps1` 产出 `LunarGold-Setup-0.1.8.exe`（305.86 MiB，含前端/jar/私有 JRE/Node 运行时，jar 内含 sqlite-jdbc + hibernate-community-dialects 且无 PG）；刷新 `SBOM.json`（216 组件，0 PG）并同步 `NOTICE`/`NOTICE.en` 计数；静默安装退出码 0（249 文件/637 MiB），隔离数据目录启动已安装应用成功（SQLite 建库 + WAL、sidecar 12.024s 启动、前端元数据/模型/项目/会话接口与默认项目写入正常），静默卸载退出码 0 且目标目录清空；未跑真实模型对话/附件/自动更新与签名。
+- **0.1.8 打包与安装包验收（2026-12-28）**：bump 0.1.8（`8757939`）；`build-desktop-installer.ps1` 产出 `LunarGold-Setup-0.1.8.exe`（305.86 MiB，含前端/jar/私有 JRE/Node 运行时，jar 内含 sqlite-jdbc + hibernate-community-dialects 且无 PG）；刷新 `SBOM.json`（216 组件，0 PG）并同步 `NOTICE`/`NOTICE.en` 计数；静默安装退出码 0（249 文件/637 MiB），隔离数据目录启动已安装应用成功（SQLite 建库 + WAL、sidecar 12.024s 启动、前端元数据/模型/项目/会话接口与默认项目写入正常），静默卸载退出码 0 且目标目录清空。
+- **0.1.8 安装版真实模型/重启验收（2026-12-28）**：删除旧桌面 PG 文件（仅剩 SQLite + WAL）；安装版 4 轮真实模型全部成功（简单对话、read_file 工具、附件上传读取、write_file 审批落盘）；强制结束后诊断卡片“继续启动”恢复，SQLite 数据完整保留（2 会话/8 消息/4 run/42 事件/1 附件/1 审批/1 pending）；revert-run 成功撤回写文件；baseUrl 需带 `/v1`、`/api/meta` 版本默认值仍为 0.1.4 两个发现已记录；未跑签名与自动更新。
 - **记录**：`docs/lessons/2026-12-27-sqlite-full-switch.md`。
 
 ### SQLite 兼容性 spike（通过，分支 feat/sqlite-migration）

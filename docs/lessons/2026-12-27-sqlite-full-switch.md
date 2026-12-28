@@ -73,7 +73,22 @@
   - 合规：`SBOM.json` 刷新为 216 个组件（0 个 PostgreSQL/zonky 组件，含 sqlite-jdbc）；`NOTICE` / `NOTICE.en` 计数与组件列表同步为 216 个（Apache-2.0 184、MIT 11、BSD-3-Clause 8 等），并重新打进安装包。
 - 静默安装/卸载：`LunarGold-Setup-0.1.8.exe /S /D=<workspace>\build\installed-0.1.8` 退出码 0，落盘 249 文件 / 637 MiB；`Uninstall lunar-gold.exe /S` 退出码 0，目标目录清理干净。
 - 安装后实机启动：隔离 `DESKTOP_DATA_DIR` 启动已安装的 `lunar-gold.exe`，Electron 主进程 + Java sidecar 正常拉起，自动创建 `db/lunargold.db`（含 `-wal` / `-shm`）、`local-token`、`aes.key`、默认工作区；sidecar 日志 `Started AgentkeyApplication in 12.024 seconds`（端口 52980），前端实际调用 `MetaController.meta`、`DesktopTokenController.token`、`SettingsController.listModels`、`ProjectController.list`、`ChatSessionController.listSessions` 等接口成功，`ProjectService` 写入默认项目与工作区绑定（SQLite 读写验证）。
-- 未验证/待人工：安装包未签名；真实模型对话/附件上传/工具调用 UI 操作与自动更新升级链路未在安装包上跑；测试安装已卸载，`build/installed-data-0.1.8` 为隔离测试数据（build 已忽略）。
+- 未验证/待人工：安装包未签名；自动更新升级链路未跑；测试安装已卸载，`build/installed-data-0.1.8` 为隔离测试数据（build 已忽略）。
+
+### 0.1.8 安装版真实模型与重启验收（2026-12-28）
+
+- 清理旧桌面数据：删除 `~/.lunargold/desktop/db` 下旧 PG 文件/目录（`base`、`global`、`pg_*`、`PG_VERSION`、`postgresql*.conf` 等），仅保留 `lunargold.db`、`-wal`、`-shm`，应用正常读写 SQLite。
+- 安装版（`D:\AgentKeyPack\lunar-gold`，默认数据目录）通过本地 API + 真实模型网关（`deepseek-v4.1-flash`，BaseURL `https://maas.qianwenaiapi.com/compatible-mode/v1`）4 轮全通过：
+  1. 简单对话新会话 → `SQLite 测试通过`，`agent_run` SUCCEEDED。
+  2. `read_file` 工具读取 `sqlite-read-test.md` → 正确返回内容，无审批。
+  3. 上传附件（`sqlite-attachment.txt`，34 字节，`content_text` 落库）→ 模型正确复述 `附件读写通过 20261228`。
+  4. `write_file` 写 `sqlite-write-test.txt` → 触发 `approval_required`，审批接口返回 200 → 文件内容 `sqlite-ok`，`tool_approval=1`、`pending_file_change=1`。
+- 异常退出恢复 + 重启持久化：强制结束后重新启动，应用先显示“上次没有正常退出”诊断卡片（`v0.1.8`）；点击“继续启动”后 sidecar 在 10.933s 启动（新端口 62683），SQLite 数据完整保留：`chat_session=2`、`chat_message=8`、`agent_run=4`、`agent_run_event=42`、`chat_attachment=1`、`tool_approval=1`、`pending_file_change=1`；`/api/agent/sessions/1/messages` 返回 6 条历史消息；重启后日志无 `SQLITE_BUSY` / `ERROR`。
+- 撤回：`POST /api/file-changes/revert-run?sessionId=2&runId=4` 返回 `{ok:true,count:1,failed:0}`，`sqlite-write-test.txt` 被删除。
+- 发现（尚未改代码）：
+  - 自定义 BaseURL 必须显式带 `/v1`（Spring AI 2.0.2 底层 OpenAI SDK 直接使用该 baseUrl）；测试首次填 `.../compatible-mode` 导致 404 `Unknown`，补 `/v1` 后正常。建议在设置页提示或自动补 `/v1`。
+  - `/api/meta` 返回 `version: 0.1.4`（`application.yml` `app.version` 默认值长期未随桌面版本更新）；桌面 UI 通过 URL `appVersion=0.1.8` 覆盖显示，诊断卡片也显示 `v0.1.8`，但非桌面 API 消费者会读到旧版本号。
+- 测试会话/附件/审批记录保留在安装版默认 SQLite 中供查看；未自动清理（批量删除被安全策略拦截），测试工作区读文件已移除，测试写文件已通过撤回删除。
 
 ## 注意与遗留
 

@@ -8,7 +8,7 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- 最近验证：版本已 bump **0.1.8** 并产出安装包 `release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名）；静默安装退出码 0（249 文件/637 MiB），隔离数据目录启动已安装应用成功（SQLite `db/lunargold.db` + WAL、sidecar `Started in 12.024s`、前端接口与默认项目写入正常），静默卸载退出码 0 且目录清空；打包流程内后端 `mvn -Pwith-frontend verify` **1323 tests / 0 failures / 0 errors / 14 skipped**；SBOM 刷新为 216 组件（0 PG）并同步 NOTICE 计数。未跑真实模型对话/附件/自动更新 UI 与签名。
+- 最近验证：版本 **0.1.8** 安装包 `release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名）；用户安装版（`D:\AgentKeyPack\lunar-gold`）已完成 4 轮真实模型验收（简单对话、read_file、附件读写、write_file 审批落盘，全部 SUCCEEDED）与异常退出“继续启动”恢复（SQLite 2 会话/8 消息/4 run/42 事件/1 附件/1 审批/1 pending 完整保留，sidecar 10.933s 起，无 SQLITE_BUSY），revert-run 撤回成功；旧 PG 文件已从桌面数据目录删除；发现待处理：自定义 BaseURL 需带 `/v1`、`/api/meta` `version` 默认仍为 0.1.4；未跑签名/自动更新。
 - 上轮验证：desktop profile jar 启动（Flyway V1 + validate + 15.097s）、dev profile + 不存在嵌套 `DB_PATH`（自动建目录 + 15.392s）、桌面 JS `node --check`；前端 Playwright 全量 **45 passed / 1 skipped / 0 failed**（前端未改，0.1.8 打包时重新 build 通过）。
 - 环境：后端 8080、前端 5173 当前均已停止。
 - Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；`master` 最新 `4c2cd15`（E2E/上传提示修复）；当前分支 `feat/sqlite-migration`，已提交 SQLite 迁移 `94d24cc`、文档 `edc7b96`、版本 bump `8757939`（0.1.7 → 0.1.8），0.1.8 打包/验收完成，尚未合并 master 与打 tag。
