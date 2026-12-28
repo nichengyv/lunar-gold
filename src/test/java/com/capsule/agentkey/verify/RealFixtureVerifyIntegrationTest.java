@@ -143,7 +143,8 @@ class RealFixtureVerifyIntegrationTest {
         Files.writeString(root.resolve("tests").resolve("__init__.py"), "");
         Files.writeString(root.resolve("app.py"), "value = 1\n");
         Files.writeString(root.resolve("tests").resolve("test_empty.py"), """
-                # 有意不定义任何 TestCase：unittest discover 会输出 Ran 0 tests 且退出码 0
+                # 有意不定义任何 TestCase：unittest discover 会输出 Ran 0 tests；
+                # Python 3.12+ 此时退出码为 5（NO_TESTS_RUN），旧版本为 0
                 VALUE = 1
                 """);
 
@@ -152,7 +153,8 @@ class RealFixtureVerifyIntegrationTest {
         assertEquals(VerifyResult.Status.FAILED, result.status(),
                 "0 tests 不能被当成验证通过：" + result.formatForPrompt());
         VerifyResult.CommandOutcome outcome = result.commands().get(0);
-        assertEquals(0, outcome.exitCode(), "真实 unittest 进程退出码仍为 0");
+        assertTrue(outcome.exitCode() == 0 || outcome.exitCode() == 5,
+                "真实 unittest 进程退出码应为 0（旧版）或 5（Python 3.12+ NO_TESTS_RUN），实际 " + outcome.exitCode());
         assertTrue(outcome.failed());
         assertTrue(outcome.issue().contains("0 tests"), outcome.issue());
         assertTrue(result.message().contains("未发现任何测试"), result.message());
