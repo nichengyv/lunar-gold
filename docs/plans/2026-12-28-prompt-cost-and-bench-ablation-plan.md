@@ -78,6 +78,11 @@
   - cacheReadTokens=34,624、cacheHitRate=0.8037（80.37%）；按轮命中约 92%~97%（第 2~5 轮）；
   - 与基线（4 轮 / 38,957 tokens / 6.3s）相比本轮多 1 轮导致总 token +13.6%，未触发 token 告警；耗时触发 +50% 告警（单样本噪声 + 多一轮），基线门禁 PASS。
   - 首次尝试使用 `deepseek-v4.1-flash` 且未覆盖 blob 目录时失败（测试环境沙箱不允许写 `%APPDATA%\lunargold\blobs`），改为基线模型并设置 `AGENT_BLOB_DIR` 到工作区内后通过；非产品代码改动。
+- [x] 新增 4 题真实模型验证（2026-12-28 17:28，报告 `eval/coding-bench/reports/coding-bench-20261228-172815.json`）：
+  - 4/4 PASS、verify 全通过、protectedViolations=0、unexpectedChanges=0；
+  - promptTokens=246,213、completionTokens=13,507、totalTokens=259,720；
+  - cacheReadTokens=207,808、cacheHitRate=84.4%；
+  - 分题：java-feature 8 轮 / 12 工具、js-refactor 10 轮 / 13 工具、js-bugfix 5 轮 / 9 工具、py-feature 4 轮 / 5 工具；总耗时约 100s。
 - [ ] 优化前后 A/B（旧代码 vs v1，建议每边至少 2-3 次以抵消轮次抖动）待用户确认后再跑；全量真实运行前先确认成本。
 - [x] 顺带修复 `build_usage_history` 过滤零增量尾部 usage 事件（避免同轮重复 0 记录）。
 - 验收：产出对比数据与是否更新基线的建议；无网络则停在 P1/P2 并记录限制。
