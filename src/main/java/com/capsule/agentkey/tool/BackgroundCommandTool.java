@@ -50,11 +50,8 @@ public class BackgroundCommandTool implements BaseTool {
 
     @Override
     public String getDescription() {
-        return "管理后台长驻命令（开发服务器、watch、交互式命令）：action=start 启动；"
-                + "logs 读取增量输出；status 查看状态/端口/退出码；list 列出当前工作区任务；"
-                + "input 向运行中的命令写入一行输入；stop 停止任务并清理子进程树与端口占用。"
-                + "只读、一次性的构建或测试请用 run_command。启动命令遵循与 run_command 相同的白名单/Shell 策略；"
-                + "任务会持续占用进程和端口，完成后务必调用 action=stop，不要留着不管。";
+        return "管理后台长驻命令（开发服务器、watch、交互式命令），支持 start/logs/status/list/input/stop。"
+                + "只读、一次性构建或测试请用 run_command；任务会占用进程与端口，完成后务必 action=stop。";
     }
 
     @Override

@@ -1612,7 +1612,9 @@ public class ReActAgentService {
         }
 
         //【第五十一批】MCP 外部工具规则：和内置文件工具功能重叠，指导模型别重复调（P5-01 外置）
-        systemContent.append("\n\n").append(promptCatalog.text("tool-mcp"));
+        if (hasVisibleMcpTools(policy)) {
+            systemContent.append("\n\n").append(promptCatalog.text("tool-mcp"));
+        }
 
         //仓库结构（repo map）：目录 + 关键符号摘要，让 Agent 了解项目结构后按需深入
         if (repoMap != null && !repoMap.isBlank()) {
@@ -1697,6 +1699,15 @@ public class ReActAgentService {
         return CONTEXT_PIPELINE.assemble(systemContent.toString(), taskState, history,
                 countLimit, charBudget, planMessages, List.of(userMsg), enforceTokenBudget,
                 enforceTokenBudget ? modelWindowTokens : 0);
+    }
+
+    /** 只有本轮确实能向模型暴露至少一个外部 MCP 工具时，才注入 MCP 工具规则。 */
+    private boolean hasVisibleMcpTools(AgentPolicy policy) {
+        if (!policy.permission().canExecute()) {
+            return false;
+        }
+        return toolRegistry.getAllTools().stream()
+                .anyMatch(tool -> "mcp".equals(tool.source()) && !tool.isFallback());
     }
 
     /**

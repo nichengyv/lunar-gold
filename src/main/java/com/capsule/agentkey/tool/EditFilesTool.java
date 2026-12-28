@@ -50,11 +50,9 @@ public class EditFilesTool implements BaseTool {
 
     @Override
     public String getDescription() {
-        return "一次修改多个文件（跨文件重构用，支持大文件流式编辑）。edits 按数组顺序应用，同一文件可以写多条。" +
-                "oldText 必须在目标文件中唯一；出现多处时请扩大 oldText 范围，或显式设置 replaceAll=true。" +
-                "所有 oldText 必须能在对应文件中找到，且编辑前后会校验文件是否被外部修改；" +
-                "任一校验或提交失败都会整批回滚，不会出现改了一半的状态。" +
-                "单次最多 12 个文件 / 40 条。小范围单文件修改仍用 edit_file。";
+        return "一次修改多个文件（跨文件重构用）。edits 按顺序应用，同一文件可多条；"
+                + "oldText 必须唯一且存在，否则整批回滚；任一校验失败或文件被外部修改也会整批拒绝。"
+                + "单次最多 12 个文件 / 40 条，单文件小改用 edit_file。";
     }
 
     @Override

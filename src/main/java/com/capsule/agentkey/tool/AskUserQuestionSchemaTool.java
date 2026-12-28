@@ -35,10 +35,8 @@ public final class AskUserQuestionSchemaTool implements BaseTool {
     @Override
     public String getDescription() {
         return """
-                当你不确定下一步方向、有多个方案需要用户选择、或者缺少关键信息才能继续时，调用此工具向用户提问。
-                工具会暂停执行等待用户回答，用户的选择将作为答案返回。
-                不要在每个步骤都调用——只在真正有分叉、有选择、或有信息缺口时使用。
-                一次只问一个问题（questions 数组长度必须为 1）。""";
+                在存在真实分叉、多个方案需选择或缺少用户才能提供的信息时提问；会暂停执行等待回答。
+                一次只问一个问题（questions 数组长度必须为 1），不要频繁调用。""";
     }
 
     @Override

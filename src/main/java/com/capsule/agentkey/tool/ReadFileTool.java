@@ -41,12 +41,9 @@ public class ReadFileTool implements BaseTool {
 
     @Override
     public String getDescription() {
-        return "读取工作区中某个文件的文本内容。查看代码/文本文件优先用本工具，不要用 run_command 跑 python/shell 去打印文件。" +
-                "\n\n不传 offset/limit：返回文件全文（超过 100KB 时截断并提示）。" +
-                "\n传 offset（起始行，1 开始）/ limit（行数）：只返回请求的行区间，带行号（形如 42| 代码）；" +
-                "无论文件大小都会遵守区间，适合查看大文件局部或精确定位某段代码。" +
-                "\n\n也可传入工具结果落盘后的绝对路径读取完整输出（仅限工具落盘目录内的 tool-*.txt，只读，支持 offset/limit）。" +
-                "\n\n多文件读取请同一轮并行发起多个 read_file 调用，不要每轮只读一个。不支持图片/二进制。";
+        return "读取工作区文件的文本内容（优先用本工具，不要用 run_command 打印文件）。"
+                + "不传 offset/limit 返回全文（超过 100KB 截断）；传 offset(1 起)/limit 返回带行号的行区间，适合大文件局部。"
+                + "也可只读读取工具落盘目录内 tool-*.txt 的绝对路径。多文件请同一轮并行调用多个 read_file。不支持图片/二进制。";
     }
 
     @Override

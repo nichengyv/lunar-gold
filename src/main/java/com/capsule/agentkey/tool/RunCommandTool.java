@@ -74,41 +74,29 @@ public class RunCommandTool implements BaseTool {
         String osInfo = System.getProperty("os.name", "");
         boolean windows = osInfo.toLowerCase(Locale.ROOT).contains("win");
         String shellHint = windows
-                ? "当前运行环境：Windows，shell 为 cmd.exe。"
-                        + "不要使用 ls/wc/tail/cat/grep/find 等 Unix 命令（cmd.exe 不支持）。"
-                        + "浏览目录用 list_dir，读文件用 read_file，统计行数用 read_file（带行号）或 python -c。"
-                        + "如需执行脚本，用 python -c \"...\" 或 node -e \"...\"。"
-                : "当前运行环境：类 Unix（" + osInfo + "），shell 为 /bin/sh。";
+                ? "当前环境：Windows cmd.exe。不要用 ls/wc/tail/cat/grep/find；"
+                        + "目录用 list_dir，读文件用 read_file，脚本用 python -c 或 node -e。"
+                : "当前环境：类 Unix（" + osInfo + "），shell 为 /bin/sh。";
         if (shellMode()) {
-            return shellHint + "在项目工作区内执行终端命令（由系统 shell 解释）。用途：构建（mvn/gradle/npm build）、"
-                    + "测试（mvn test/npm test）、查看版本（mvn -version/node -v）、"
-                    + "启动开发服务器（npm run dev）、git 状态等。"
+            return shellHint + "在工作区执行终端命令（构建/测试/版本检查/启动服务/git 等）。"
                     + "规则：\n"
-                    + "1. 直接写完整命令，可使用管道（|）、串联（&& 或 ;）、重定向（>）与内联脚本（如 python -c）\n"
-                    + "2. 命令需命中允许列表；拒绝列表中的危险命令会被直接拦截\n"
-                    + "3. 默认 120 秒超时，构建/测试类命令请显式传 timeout=300（最大 600）\n"
-                    + "4. 执行前可能需要用户审批；被拒绝时请换方案，不要重复提交同一条命令\n"
-                    + "5. 命令失败会返回退出码和输出，请据此修复后重试\n"
-                    + "6. 浏览目录或读文件请用 list_dir / read_file，不要用 dir/cat/ls\n"
-                    + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd\n"
-                    + "8. 调用时请用 reason 简短说明为什么要执行这条命令（会展示给用户，如「运行测试验证改动」）"
+                    + "1. 直接写完整命令，可用管道、串联、重定向与内联脚本\n"
+                    + "2. 需命中允许列表，危险命令会被拦截；可能需审批，被拒绝请换方案\n"
+                    + "3. 默认 120 秒超时，构建/测试可传 timeout=300（最大 600）\n"
+                    + "4. 失败返回退出码与输出，据此修复\n"
+                    + "5. 目录/读文件用 list_dir / read_file，删除用 delete_file\n"
+                    + "6. 用 reason 简短说明目的（展示给用户）"
                     + sandboxHint();
         }
-        return shellHint + "在项目工作区内执行终端命令。用途：构建（mvn/gradle/npm build）、"
-                + "测试（mvn test/npm test）、查看版本（mvn -version/node -v）、"
-                + "启动开发服务器（npm run dev）、git 状态等。"
+        return shellHint + "在工作区执行终端命令（构建/测试/版本检查/启动服务/git 等）。"
                 + "规则：\n"
-                + "1. 直接写程序名，**不要加 shell 包装器**：\n"
-                + "   ❌ cmd /c mvn clean package  ❌ bash mvn clean package\n"
-                + "   ✅ mvn clean package\n"
-                + "   Windows/macOS/Linux 自动找 .cmd/.exe 后缀变体\n"
-                + "2. 只允许安全的开发工具：npm/node/pnpm/yarn/git/mvn/java/python/go/pip/gradle 等\n"
-                + "3. 默认 120 秒超时，构建/测试类命令请显式传 timeout=300（最大 600）\n"
-                + "4. 不支持管道(|)、重定向(>)、命令串联(&& 或 ;)；多条命令请分多次调用本工具\n"
-                + "5. 命令失败会返回退出码和输出，请据此修复后重试\n"
-                + "6. 浏览目录或读文件请用 list_dir / read_file，不要用 dir/cat/ls\n"
-                + "7. 删除文件或目录请用 delete_file，不要用 rm/del/rd\n"
-                + "8. 调用时请用 reason 简短说明为什么要执行这条命令（会展示给用户，如「运行测试验证改动」）"
+                + "1. 直接写程序名，不要加 cmd /c、bash 等 shell 包装器（自动匹配 .cmd/.exe）\n"
+                + "2. 仅允许安全开发工具（npm/node/git/mvn/java/python/go/pip/gradle 等）\n"
+                + "3. 默认 120 秒超时，构建/测试可传 timeout=300（最大 600）\n"
+                + "4. 不支持管道、重定向与串联，多条命令分次调用\n"
+                + "5. 失败返回退出码与输出，据此修复\n"
+                + "6. 目录/读文件用 list_dir / read_file，删除用 delete_file\n"
+                + "7. 用 reason 简短说明目的（展示给用户）"
                 + sandboxHint();
     }
 

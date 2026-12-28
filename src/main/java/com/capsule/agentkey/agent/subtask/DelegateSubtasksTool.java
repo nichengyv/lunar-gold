@@ -27,21 +27,11 @@ public class DelegateSubtasksTool implements BaseTool {
 
     @Override
     public String getDescription() {
-        return "把一个大任务拆成最多 4 个子任务，每个子任务在独立子 Run 中执行并按验收契约验收。"
-                + "准入：只有存在至少两个相互独立的读取目标，或需要 EXPLORE 与 REVIEW 交叉验证时才委派；"
-                + "单文件、单问题、无需交叉核对的只读调查请自己直接完成。"
-                + "委派会创建独立 child Run，简单任务委派是负收益。"
-                + "本工具必须是本轮唯一的工具调用；连续的 EXPLORE / REVIEW 只读子任务会在同一批中执行，"
-                + "服务端可让该批最多 2 路并行，调用方不得假设它们逐个串行完成。"
-                + "IMPLEMENT 与前后只读批保持串行，前一批全部验收后才启动后一批。"
-                + "每个子任务必须提供稳定 id、明确 objective 与 acceptance；没有验收契约的子任务不会被接受。"
-                + "role 决定子任务权限：EXPLORE / REVIEW 只读（只能用 report 验收，不能写文件、不能跑命令），"
-                + "IMPLEMENT 可写（用 artifacts 或 requireVerify 验收，且权限不会超过父任务）。"
-                + "failurePolicy 可选：REQUIRED（默认，失败则阻断整批委派）或 OPTIONAL（失败记错误、继续后续子任务）。"
-                + "contextBrief 可选：给子任务的精选事实摘要，不要拷贝整段对话。"
-                + "工具返回的 facts 数组是唯一事实源：最终答案中的常量名、字面值与行号必须逐字复制 "
-                + "facts[].value，不得改写大小写或字符顺序；factsComplete=false 表示子任务未产出结构化事实，"
-                + "此时必须先 read_file 自行核对再作答，不能只凭 summary 摘抄。第一版不支持子任务再委派。";
+        return "把相互独立的子任务委派给独立子 Run（最多 4 个，本轮唯一工具调用）。"
+                + "连续的 EXPLORE/REVIEW 只读子任务同批执行，服务端最多 2 路并行；"
+                + "IMPLEMENT 与前后只读批保持串行，前一批验收通过后才启动下一批。"
+                + "准入条件、角色权限、验收契约与 facts 回灌规则见系统提示；"
+                + "子任务须提供 id、objective、role、acceptance，contextBrief 只放精选事实摘要。";
     }
 
     @Override

@@ -71,14 +71,10 @@ public class UpdatePlanTool implements BaseTool {
 
     @Override
     public String getDescription() {
-        return "提交或更新本轮任务的步骤计划。处理需要 3 步及以上的任务时，先调用本工具列出步骤，"
-                + "再开始执行；每完成一步，再次调用本工具把该步状态改为 completed，并把下一步改为 in_progress。"
-                + "单步问答或闲聊不需要调用。同一时间最多只能有一个步骤为 in_progress。"
-                + "如需按真实文件证据验收某一步，可为该步提供稳定 id 与 acceptance；"
-                + "带 acceptance 的步骤必须先经过 in_progress，且 completed 时系统会核对工件内容与验证结果。"
-                + "计划需要调整时直接重新提交完整步骤清单：无契约的步骤可以移除，"
-                + "带 acceptance 的步骤不能删除或改写；但从未开始的 pending 步骤，"
-                + "可以在进入 in_progress 前修正写错的验收断言。";
+        return "提交或更新本轮步骤计划（1-20 步）。3 步及以上任务先列计划；每完成一步更新状态，"
+                + "同一时间最多一个 in_progress。带 acceptance 的步骤需稳定 id，必须先 in_progress，"
+                + "completed 时系统核对工件与验证结果；无契约步骤可移除，契约步骤不可删改"
+                + "（未开始的 pending 步骤可在进入 in_progress 前修正验收断言）。";
     }
 
     @Override
@@ -98,12 +94,12 @@ public class UpdatePlanTool implements BaseTool {
         Map<String, Object> status = new HashMap<>();
         status.put("type", "string");
         status.put("enum", List.of("pending", "in_progress", "completed", "aborted"));
-        status.put("description", "步骤状态：pending 待开始 / in_progress 进行中 / completed 已完成 / aborted 已中止（Agent 放弃后自动标记后续步骤）");
+        status.put("description", "pending / in_progress / completed / aborted");
         stepProps.put("status", status);
 
         Map<String, Object> id = new HashMap<>();
         id.put("type", "string");
-        id.put("description", "可选的稳定步骤 id（字母/数字/下划线/短横线，最长 40）；带 acceptance 时必填，后续更新必须复用同一 id");
+        id.put("description", "可选的稳定步骤 id（字母/数字/下划线/短横线，最长 40）；带 acceptance 时必填，后续复用同一 id");
         stepProps.put("id", id);
 
         Map<String, Object> acceptance = new HashMap<>();
@@ -111,7 +107,7 @@ public class UpdatePlanTool implements BaseTool {
         Map<String, Object> acceptanceProps = new HashMap<>();
         Map<String, Object> artifacts = new HashMap<>();
         artifacts.put("type", "array");
-        artifacts.put("description", "工件断言：工作区内的安全相对路径 + 文件必须包含的文本片段");
+        artifacts.put("description", "工件断言：相对路径 + 文件必须包含的文本片段");
         Map<String, Object> artifact = new HashMap<>();
         artifact.put("type", "object");
         Map<String, Object> artifactProps = new HashMap<>();
