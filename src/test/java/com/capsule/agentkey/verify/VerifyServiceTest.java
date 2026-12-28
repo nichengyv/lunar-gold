@@ -347,6 +347,27 @@ class VerifyServiceTest {
     }
 
     @Test
+    void Python312的unittest零测试退出码5仍回灌0测试提示() throws Exception {
+        writeConfig("""
+                {"commands":[{"name":"python-unittest","command":"python -m unittest discover -v"}]}
+                """);
+        when(commandService.run(anyString(), anyString(), anyString(), any(), any()))
+                .thenReturn(failure(5, "----------------------------------------------------------------------\n"
+                        + "Ran 0 tests in 0.000s\n\nNO TESTS RAN"));
+
+        VerifyResult result = service.verify(workspace, 1, new AtomicBoolean(false));
+
+        assertEquals(VerifyResult.Status.FAILED, result.status());
+        VerifyResult.CommandOutcome outcome = result.commands().get(0);
+        assertTrue(outcome.failed());
+        assertEquals(5, outcome.exitCode());
+        assertTrue(outcome.issue().contains("0 tests"), outcome.issue());
+        assertTrue(result.message().contains("未发现任何测试"), result.message());
+        assertFalse(result.failureFingerprint().isBlank());
+        assertTrue(result.formatForPrompt().contains("0 tests"), result.formatForPrompt());
+    }
+
+    @Test
     void 非unittest命令不触发0测试保护() {
         assertFalse(VerifyService.reportsZeroTests("npm-test", "npm run test",
                 "tests 0 tests passed, suite ok"));

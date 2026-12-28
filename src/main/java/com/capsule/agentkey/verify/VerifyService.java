@@ -120,7 +120,7 @@ public class VerifyService {
                 CommandService.CommandResult result = commandService.run(
                         root.toString(), command.command(), command.cwd(), timeout, cancelled);
                 String tail = tail(result.output());
-                String issue = result.exitCode() == 0 && !result.timedOut()
+                String issue = !result.timedOut()
                         && reportsZeroTests(name, command.command(), result.output())
                         ? "测试命令未发现任何测试（Ran 0 tests），不能视为验证通过" : "";
                 outcomes.add(new VerifyResult.CommandOutcome(
@@ -272,8 +272,9 @@ public class VerifyService {
     }
 
     /**
-     * M2：unittest discover 在没有任何测试时输出 "Ran 0 tests" 且退出码为 0，
-     * 不能当成验证通过；识别为失败并把原因结构化回灌给模型。
+     * M2：unittest discover 在没有任何测试时输出 "Ran 0 tests"；
+     * Python <= 3.11 退出码为 0，Python 3.12+ 退出码为 5（NO_TESTS_RUN）。
+     * 两种情况都不能当成验证通过，需识别为失败并把原因结构化回灌给模型。
      */
     static boolean reportsZeroTests(String name, String command, String output) {
         if (output == null || output.isBlank()) {
