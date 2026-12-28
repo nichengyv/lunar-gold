@@ -32,27 +32,24 @@ Eclipse Temurin JDK 21 运行时（经 jlink 裁剪）
 3. 后端（Java / Spring）组件
 ================================================================================
 
-后端 jar 内含 243 个 Maven 组件，SBOM.json 列出每个组件的版本与声明的许可证。按许可证分组如下：
+后端 jar 内含 216 个 Maven 组件，SBOM.json 列出每个组件的版本与声明的许可证。按许可证分组如下：
 
-  Apache-2.0（202 个），包括：
+  Apache-2.0（184 个），包括：
     Spring Boot 4.1.2、Spring Framework、Spring Security、Spring Data、
-    Spring AI 2.0.2（含 MCP 客户端）、Flyway、Hibernate ORM 与 Validator、
-    Tomcat embed、Jackson、Netty、Reactor、Micrometer / Prometheus 客户端、
-    Log4j API、OkHttp、Okio、Apache PDFBox、Apache POI、Apache Tika Core、
+    Spring AI 2.0.2（含 MCP 客户端）、Flyway、Hibernate ORM / Validator、
+    hibernate-community-dialects、HikariCP、Tomcat embed、Jackson、Netty、
+    Reactor、Micrometer / Prometheus 客户端、Log4j API、OkHttp、Okio、
     Swagger / springdoc、Byte Buddy、Kotlin 标准库、sqlite-jdbc（org.xerial）
 
-  MIT（12 个）：
-    checker-qual、jsoup、jtokkit、jul-to-slf4j、lettuce-core、lombok、
-    mcp、mcp-core、mcp-json-jackson3、redis-authx-core、slf4j-api、
-    webjars-locator-lite
+  MIT（11 个）：
+    jsoup、jtokkit、jul-to-slf4j、lettuce-core、lombok、mcp、mcp-core、
+    mcp-json-jackson3、redis-authx-core、slf4j-api、webjars-locator-lite
 
-  BSD-3-Clause（9 个）：
-    angus-activation、antlr4-runtime、curvesapi、istack-commons-runtime、
+  BSD-3-Clause（8 个）：
+    angus-activation、antlr4-runtime、istack-commons-runtime、
     jakarta.activation-api、jakarta.xml.bind-api、jaxb-core、jaxb-runtime、txw2
 
-  EPL-2.0（7 个）：
-    aspectjweaver、junit-jupiter、junit-jupiter-api、junit-jupiter-engine、
-    junit-jupiter-params、junit-platform-commons、junit-platform-engine
+  EPL-2.0（1 个）：aspectjweaver
 
   EPL-2.0 / BSD-3-Clause（1 个）：
     jakarta.persistence-api
@@ -66,16 +63,13 @@ Eclipse Temurin JDK 21 运行时（经 jlink 裁剪）
   EPL-2.0 / LGPL-2.1-only（2 个）：
     logback-classic、logback-core
 
+  LGPL-2.1-or-later / Apache-2.0（1 个）：jna
   BSD-4-Clause（1 个）：ST4
   BSD licence（1 个）：antlr-runtime
   CC0-1.0 / BSD-2-Clause（1 个）：HdrHistogram
-  0BSD（1 个）：xz
   MIT-0（1 个）：reactive-streams
 
 说明：
-  - 在 Spring Boot 4 中，junit-jupiter 与 junit-platform 经由
-    spring-boot-starter-test 以 compile 作用域解析，因此会进入打包后的 jar。
-    它们属于测试工具，运行时不使用。
   - 全环境统一 SQLite：数据库为本地单文件库，由 sqlite-jdbc 驱动直接访问，
     安装包不再携带独立的 PostgreSQL / pgvector 运行时。
 

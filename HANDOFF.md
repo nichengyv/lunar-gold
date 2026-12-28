@@ -8,9 +8,10 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- 最近验证：SQLite 全量切换 + 非 desktop 自动建库目录修复后后端 `mvn test` **1323 tests / 0 failures / 0 errors / 14 skipped**；定向 SQLite 相关 15 tests 通过；打包 jar 以 desktop profile 实机启动成功（Flyway V1 + validate + 15.097s Started），以 dev profile + 不存在的嵌套 `DB_PATH` 实机启动成功（自动建目录 + Flyway V1 + 15.392s Started）；桌面 JS `node --check` 通过。此前前端 Vitest **27 文件 / 185 用例通过**、`npm run build` 通过、Playwright 全量 **45 passed / 1 skipped / 0 failed**（本轮前端未改，未重跑）；更早 live benchmark smoke **3/3 PASS**（`eval/coding-bench/reports/coding-bench-20261224-175116.json`）。
+- 最近验证：版本已 bump **0.1.8** 并产出安装包 `release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名）；静默安装退出码 0（249 文件/637 MiB），隔离数据目录启动已安装应用成功（SQLite `db/lunargold.db` + WAL、sidecar `Started in 12.024s`、前端接口与默认项目写入正常），静默卸载退出码 0 且目录清空；打包流程内后端 `mvn -Pwith-frontend verify` **1323 tests / 0 failures / 0 errors / 14 skipped**；SBOM 刷新为 216 组件（0 PG）并同步 NOTICE 计数。未跑真实模型对话/附件/自动更新 UI 与签名。
+- 上轮验证：desktop profile jar 启动（Flyway V1 + validate + 15.097s）、dev profile + 不存在嵌套 `DB_PATH`（自动建目录 + 15.392s）、桌面 JS `node --check`；前端 Playwright 全量 **45 passed / 1 skipped / 0 failed**（前端未改，0.1.8 打包时重新 build 通过）。
 - 环境：后端 8080、前端 5173 当前均已停止。
-- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；`master` 最新 `4c2cd15`（E2E/上传提示修复）；当前分支 `feat/sqlite-migration`，SQLite spike + 全量切换已提交 `94d24cc`。
+- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；`master` 最新 `4c2cd15`（E2E/上传提示修复）；当前分支 `feat/sqlite-migration`，已提交 SQLite 迁移 `94d24cc`、文档 `edc7b96`、版本 bump `8757939`（0.1.7 → 0.1.8），0.1.8 打包/验收完成，尚未合并 master 与打 tag。
 
 ## 1. 近期完成（不要重做）
 
@@ -65,7 +66,7 @@
 
 1. ~~Playwright 11 个过期用例 + 附件上传 accept/提示文案~~：已于 2026-12-27 完成，Playwright 全量绿（45 passed / 1 skipped）。
 2. ~~RuntimeEvalGate 基线漂移~~：已确认「计划未完成提醒」导致 `runtime-plan-incomplete` 2→3 轮是预期行为，`runtime-baseline.json` 的 completion `avg_rounds` 已更新为 2.0，`RuntimeEvalGate` 全绿。
-3. ~~SQLite 全量切换~~：已于 2026-12-27 完成（全环境 SQLite、PG/embedded PG 移除、自动建库目录补漏、全量后端 1323 tests 绿）；分支 `feat/sqlite-migration` 已提交，合并 `master` 前还需在真实 SQLite 上跑一次桌面壳/端到端冒烟（Electron 安装包或 dev-desktop + 一轮简单对话）。
+3. **0.1.8 发布收尾**：SQLite 迁移 + 自动建库目录补漏 + 0.1.8 安装包（`LunarGold-Setup-0.1.8.exe`）已完成静默安装/启动/卸载验收；待人工在安装包上跑一轮真实模型对话（含附件/工具调用）并确认后，合并 `feat/sqlite-migration` → `master` 打 tag `v0.1.8` 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
 4. **可选：live benchmark 全量 7 题**：默认只对比 `baseline.json`，不要随意 `-UpdateBaseline`。
 5. **P2 增强项（未开始）**：MCP 工具生态与子智能体协作质量、联网搜索/抓取质量与配额、可选静态检查、IDE 式 hover/补全/格式化。
 

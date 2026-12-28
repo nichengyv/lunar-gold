@@ -11,6 +11,7 @@
 - 最近验证：截断落盘/回归用例/知识库剥离受影响 20 类 **197 tests / 0 failures / 4 skipped**，`RuntimeEvalGate` 全绿；前端 Vitest **27 文件 / 185 用例通过**、`npm run build` 通过、Playwright 全量 **45 passed / 1 skipped / 0 failed**；2026-12-24 live smoke **3/3 PASS**。
 - 工作区锚点提交 `0758492`，截断落盘/回归用例/知识库剥离收尾已提交为 SQLite 迁移前锚点 `f8cc522`；2026-12-27 E2E/上传提示修复已提交为 `4c2cd15`；当前在 `feat/sqlite-migration` 分支，SQLite spike + 全量切换已完成并提交 `94d24cc`。
 - 最近后端全量：`mvn test` **1323 tests / 0 failures / 0 errors / 14 skipped**（SQLite 全量切换 + 非 desktop 自动建库目录修复后）。
+- 当前版本：`desktop/package.json` **0.1.8**；已产出 `release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名）并完成静默安装/启动/卸载验收；待真实对话 UI 验收后合并 master + tag `v0.1.8`。
 
 ---
 
@@ -24,6 +25,7 @@
 - **测试**：`EmbeddedPgSupport`、`FlywayV18MigrationAcceptanceTest`、spike 测试删除；新增 `FlywaySqliteBaselineAcceptanceTest`；重启恢复/多实例验收与 `DbLifecycleManagerTest` 改临时 SQLite 文件并可离线运行；顺手修复既有 `RunDisconnectHttpAcceptanceTest` callback 参数下标 16→15。
 - **复核补漏**：新增 `config/SqliteDataDirectoryInitializer`（`BeanFactoryPostProcessor`，非 desktop 启动前自动创建 SQLite 父目录），解决全新 clone 默认 `./data`/`./build/dev-db` 不存在导致 sqlite-jdbc 启动失败；补 `SqliteDataDirectoryInitializerTest` 4 例，并用打包 jar 以 dev profile + 不存在的嵌套 `DB_PATH` 实机启动验证（自动建目录 + Flyway V1 + Started 15.392s）。
 - **验证**：定向 15 tests 通过；全量后端 **1323 tests / 0 failures / 0 errors / 14 skipped**；打包后 desktop profile 实机启动成功（Flyway V1 + validate + `Started AgentkeyApplication in 15.097s`）；desktop JS `node --check` 通过；未跑安装包/真实桌面 SSE/Playwright（前端未改）。
+- **0.1.8 打包与安装包验收（2026-12-28）**：bump 0.1.8（`8757939`）；`build-desktop-installer.ps1` 产出 `LunarGold-Setup-0.1.8.exe`（305.86 MiB，含前端/jar/私有 JRE/Node 运行时，jar 内含 sqlite-jdbc + hibernate-community-dialects 且无 PG）；刷新 `SBOM.json`（216 组件，0 PG）并同步 `NOTICE`/`NOTICE.en` 计数；静默安装退出码 0（249 文件/637 MiB），隔离数据目录启动已安装应用成功（SQLite 建库 + WAL、sidecar 12.024s 启动、前端元数据/模型/项目/会话接口与默认项目写入正常），静默卸载退出码 0 且目标目录清空；未跑真实模型对话/附件/自动更新与签名。
 - **记录**：`docs/lessons/2026-12-27-sqlite-full-switch.md`。
 
 ### SQLite 兼容性 spike（通过，分支 feat/sqlite-migration）

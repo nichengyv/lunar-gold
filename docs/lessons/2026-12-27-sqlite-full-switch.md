@@ -64,10 +64,21 @@
 - 实机启动冒烟（dev profile + 父目录不存在）：`DB_PATH` 指向 `build/dev-smoke-data/nested/dir/lunargold.db`（启动前目录不存在），日志确认自动创建目录、Flyway 应用 V1、启动查询成功、`Started AgentkeyApplication in 15.392 seconds`。
 - 未执行：Electron 安装包构建、真实桌面 SSE 冒烟、Playwright（前端未改）。
 
+## 0.1.8 打包与安装包验收（2026-12-28）
+
+- 版本 bump：`desktop/package.json` / `desktop/package-lock.json` 0.1.7 → 0.1.8，提交 `8757939 chore(release): bump 版本 0.1.7 → 0.1.8`。
+- 打包：`scripts/build-desktop-installer.ps1 -JavaHome <jdk21> -SkipInstall -PackRoot build/desktop-pack` 成功（含前端构建、`mvn -Pwith-frontend verify` 全量测试、JRE 裁剪、合规生成、electron-builder）。
+  - 产物：`release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名，`latest.yml` version=0.1.8）；unpacked 636.78 MiB。
+  - 内置 payload 校验：含 `resources/sidecar/agent-gateway-1.0.0.jar`、私有 JRE、Node 运行时、合规文件；jar 内含 `sqlite-jdbc-3.53.4.0` 与 `hibernate-community-dialects-7.4.13.Final`，无 postgresql/zonky。
+  - 合规：`SBOM.json` 刷新为 216 个组件（0 个 PostgreSQL/zonky 组件，含 sqlite-jdbc）；`NOTICE` / `NOTICE.en` 计数与组件列表同步为 216 个（Apache-2.0 184、MIT 11、BSD-3-Clause 8 等），并重新打进安装包。
+- 静默安装/卸载：`LunarGold-Setup-0.1.8.exe /S /D=<workspace>\build\installed-0.1.8` 退出码 0，落盘 249 文件 / 637 MiB；`Uninstall lunar-gold.exe /S` 退出码 0，目标目录清理干净。
+- 安装后实机启动：隔离 `DESKTOP_DATA_DIR` 启动已安装的 `lunar-gold.exe`，Electron 主进程 + Java sidecar 正常拉起，自动创建 `db/lunargold.db`（含 `-wal` / `-shm`）、`local-token`、`aes.key`、默认工作区；sidecar 日志 `Started AgentkeyApplication in 12.024 seconds`（端口 52980），前端实际调用 `MetaController.meta`、`DesktopTokenController.token`、`SettingsController.listModels`、`ProjectController.list`、`ChatSessionController.listSessions` 等接口成功，`ProjectService` 写入默认项目与工作区绑定（SQLite 读写验证）。
+- 未验证/待人工：安装包未签名；真实模型对话/附件上传/工具调用 UI 操作与自动更新升级链路未在安装包上跑；测试安装已卸载，`build/installed-data-0.1.8` 为隔离测试数据（build 已忽略）。
+
 ## 注意与遗留
 
 - 旧桌面端 PostgreSQL 数据目录（`<data-dir>/db` 下的 PG 文件）不会被新代码读取；如需重置直接删除数据目录即可。
 - 旧 PG trigram 全文消息索引无 SQLite 等价索引，搜索走 `LIKE`；若后续数据量增大导致搜索变慢再评估 FTS5。
 - `application-dev.yml` 被 `.gitignore` 排除，本地已更新；其他环境以 `application.yml` 默认值或 `DB_PATH` 为准。
 - 并发注意：当前 `maximum-pool-size=4` + `busy_timeout=5000` 足够单机日常；若将来并行子智能体/SSE 落事件偶发 `SQLITE_BUSY_SNAPSHOT`（读事务中途升级写事务时 busy_timeout 不一定等待），把池调为 1 或在 URL 加 `transaction_mode=IMMEDIATE` 即可根治。
-- `SBOM.json` 与 `NOTICE` 组件计数为发布合规产物，正式发布前建议重新运行 `scripts/build-compliance.ps1` 生成最新清单。
+- `SBOM.json` / `NOTICE` 已在 0.1.8 打包时刷新（216 个组件、0 个 PG 组件）；正式发布前如依赖再有变动，仍需重新运行 `scripts/build-compliance.ps1` 核对。
