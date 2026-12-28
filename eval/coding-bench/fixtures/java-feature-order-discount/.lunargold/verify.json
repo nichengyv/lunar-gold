@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "maxRetries": 1,
+  "commands": [
+    {
+      "name": "compile",
+      "command": "javac -d out src/main/java/shop/OrderCalculator.java src/main/java/shop/PromoRule.java src/test/java/shop/OrderTestMain.java",
+      "cwd": "",
+      "timeoutSeconds": 60,
+      "required": true
+    },
+    {
+      "name": "order-test",
+      "command": "java -cp out shop.OrderTestMain",
+      "cwd": "",
+      "timeoutSeconds": 30,
+      "required": true
+    }
+  ]
+}

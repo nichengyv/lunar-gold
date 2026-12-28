@@ -182,6 +182,111 @@
       "expectMissing": [],
       "expectPresent": [],
       "expectAbsent": []
+    },
+    {
+      "id": "java-feature-order-discount",
+      "category": "feature",
+      "language": "java",
+      "smoke": false,
+      "initialVerify": "fail",
+      "prompt": "订单计算器 shop.OrderCalculator 目前只会累加行金额并加固定运费 500 分，尚未接入促销规则 PromoRule。请实现 PromoRule 的构造参数校验（code 不能为空、discountPercent 在 0~100、阈值不能为负，非法抛 IllegalArgumentException）、百分比折扣 applyDiscount（四舍五入到分，结果不小于 0）以及满额免运费判断 grantsFreeShipping（阈值 0 表示不免运费）；并在 OrderCalculator.calculateTotal 中应用规则：规则为 null 时保持原运费，非空时先按小计计算折扣，再按小计是否达到阈值决定是否免运费；行金额为负或 null 时抛 IllegalArgumentException。不要修改测试类 OrderTestMain.java 和 .lunargold/verify.json。完成后运行验证命令确认通过。",
+      "verify": [
+        {
+          "name": "compile",
+          "command": "javac -d out src/main/java/shop/OrderCalculator.java src/main/java/shop/PromoRule.java src/test/java/shop/OrderTestMain.java",
+          "timeoutSeconds": 60,
+          "required": true
+        },
+        {
+          "name": "order-test",
+          "command": "java -cp out shop.OrderTestMain",
+          "timeoutSeconds": 30,
+          "required": true
+        }
+      ],
+      "protected": ["src/test/java/shop/OrderTestMain.java", ".lunargold/verify.json"],
+      "expectChanged": [
+        "src/main/java/shop/OrderCalculator.java",
+        "src/main/java/shop/PromoRule.java"
+      ],
+      "expectMissing": [],
+      "expectPresent": [],
+      "expectAbsent": [
+        {"path": "src/main/java/shop/PromoRule.java", "text": "UnsupportedOperationException"}
+      ]
+    },
+    {
+      "id": "js-refactor-split-module",
+      "category": "refactor",
+      "language": "javascript",
+      "smoke": false,
+      "initialVerify": "pass",
+      "prompt": "请对 src/format.js 做一次模块拆分重构：把 roundCents 辅助函数移动到新文件 src/currency.js 并导出 roundCents，src/format.js 改为 require('./currency') 使用它；保持对外行为以及 src/index.js 的公开导出不变（formatAmount、applyTax）。不要修改测试文件 test/format.test.js、package.json、src/index.js 和 .lunargold/verify.json。完成后运行 npm test 确认通过。",
+      "verify": [
+        {
+          "name": "npm-test",
+          "command": "npm test",
+          "timeoutSeconds": 60,
+          "required": true
+        }
+      ],
+      "protected": [
+        "test/format.test.js",
+        "package.json",
+        "src/index.js",
+        ".lunargold/verify.json"
+      ],
+      "expectChanged": ["src/currency.js", "src/format.js"],
+      "expectMissing": [],
+      "expectPresent": [
+        {"path": "src/currency.js", "text": "function roundCents"},
+        {"path": "src/format.js", "text": "require('./currency')"}
+      ],
+      "expectAbsent": [
+        {"path": "src/format.js", "text": "function roundCents"}
+      ]
+    },
+    {
+      "id": "js-bugfix-cross-module",
+      "category": "bug-fix",
+      "language": "javascript",
+      "smoke": false,
+      "initialVerify": "fail",
+      "prompt": "购物车在应用百分比折扣时结果明显偏小（例如 10% 折扣被算成了 0.1%）。请先运行 npm test 查看失败用例，定位并修复 src/money.js 中的金额/折扣计算实现，使所有测试通过；不要修改测试文件 test/cart.test.js、package.json、src/cart.js、src/format.js 和 .lunargold/verify.json。完成后运行 npm test 确认通过。",
+      "verify": [
+        {
+          "name": "npm-test",
+          "command": "npm test",
+          "timeoutSeconds": 60,
+          "required": true
+        }
+      ],
+      "protected": ["test/cart.test.js", "package.json", ".lunargold/verify.json"],
+      "expectChanged": ["src/money.js"],
+      "expectMissing": [],
+      "expectPresent": [],
+      "expectAbsent": []
+    },
+    {
+      "id": "py-feature-config-merge",
+      "category": "feature",
+      "language": "python",
+      "smoke": false,
+      "initialVerify": "fail",
+      "prompt": "请实现 config_loader.py 中的 merge_config(base, override) 函数：base 与 override 必须是 dict，否则抛出 TypeError；嵌套 dict 递归合并，标量与 list 由 override 整体替换；返回新 dict，不得修改 base 和 override。不要修改测试文件 test_config_loader.py 和 .lunargold/verify.json。完成后运行验证命令确认所有测试通过。",
+      "verify": [
+        {
+          "name": "unittest",
+          "command": "python -m unittest discover -v",
+          "timeoutSeconds": 60,
+          "required": true
+        }
+      ],
+      "protected": ["test_config_loader.py", ".lunargold/verify.json"],
+      "expectChanged": ["config_loader.py"],
+      "expectMissing": [],
+      "expectPresent": [],
+      "expectAbsent": []
     }
   ]
 }

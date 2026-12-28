@@ -46,17 +46,26 @@
   - `python -m py_compile eval/coding-bench/run_bench.py` 通过；
   - 脚本化 usage（含/不含 `cacheReadTokens`）断言通过，缺失时输出 `None` 而非 0；
   - `python eval/coding-bench/run_bench.py gate`：7/7 任务通过。
-- 验收：离线校验通过；改动尚未提交，待确认后另做 commit。
+- 验收：离线校验通过；已提交为 commit `737c498`（含本规划文档）。
 
 ### P2：扩充 coding-bench 任务（中风险，需先设计再写）
 
-- [ ] 先列 3-5 个候选任务（不同语言/任务类型：bug-fix、测试补齐、小重构、多文件改动、CLI/配置修复），说明每个任务的独立可核验工件与验证命令。
-- [ ] 每个任务补齐 fixture、gold、verify 配置，并先离线校验：
+- [x] 先列 3-5 个候选任务（不同语言/任务类型：bug-fix、测试补齐、小重构、多文件改动、CLI/配置修复），说明每个任务的独立可核验工件与验证命令。
+- [x] 每个任务补齐 fixture、gold、verify 配置，并先离线校验：
   - 初始状态 verify 按预期失败（或按任务设计失败）；
   - gold 应用后 verify 通过；
   - 不依赖网络、不依赖宿主专有环境。
 - [ ] 小样本跑通后再决定是否加入 baseline；不自动刷新旧任务数据。
 - 验收：新任务离线校验全过；不破坏已有任务与门禁。
+
+**本批实际新增（4 个，均 `smoke=false`）**
+
+- `java-feature-order-discount`（feature / java）：实现 `PromoRule` 参数校验、百分比折扣、满额免运费并接入 `OrderCalculator`。
+- `js-refactor-split-module`（refactor / javascript）：把 `roundCents` 拆到 `src/currency.js`，保持公共 API 不变。
+- `js-bugfix-cross-module`（bug-fix / javascript）：修复 `src/money.js` 中百分比折扣错误，跨模块定位。
+- `py-feature-config-merge`（feature / python）：实现 `merge_config(base, override)` 递归合并与类型校验。
+
+离线校验：`python eval/coding-bench/run_bench.py gate` → 11/11 全通过（原有 7 个 + 新增 4 个）。
 
 ### P3：小样本真实 A/B 消融（依赖网络与 token 成本，先确认）
 
