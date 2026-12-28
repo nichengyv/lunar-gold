@@ -65,13 +65,21 @@
 - `js-bugfix-cross-module`（bug-fix / javascript）：修复 `src/money.js` 中百分比折扣错误，跨模块定位。
 - `py-feature-config-merge`（feature / python）：实现 `merge_config(base, override)` 递归合并与类型校验。
 
-离线校验：`python eval/coding-bench/run_bench.py gate` → 11/11 全通过（原有 7 个 + 新增 4 个）。
+离线校验：`python eval/coding-bench/run_bench.py gate` → 11/11 全通过（原有 7 个 + 新增 4 个）。已提交为 commit `62c1e95`。
 
 ### P3：小样本真实 A/B 消融（依赖网络与 token 成本，先确认）
 
-- 确认 live provider 可达、key 有效后，先跑单个代表性任务（如 py-pricing-discount）：
-  - 记录优化前后 `promptTokens`、`completionTokens`、`cacheReadTokens`、`cacheHitRate`、`rounds`、`toolCalls`、pass/verify。
-- 再决定是否扩大样本；全量真实运行前先向用户确认成本。
+- [x] 确认 live provider 可达、key 有效：
+  - `GET https://maas.qianwenaiapi.com/compatible-mode/v1/models` → HTTP 200；
+  - 单任务 `py-pricing-discount` 使用基线模型 `deepseek-v4.1-flash-1214` 跑通并 PASS。
+- 首次 smoke 结果（当前优化后代码，2026-12-28 16:52，报告 `eval/coding-bench/reports/coding-bench-20261228-165209.json`）：
+  - PASS / COMPLETED / verifyPassed=true；rounds=5、toolCalls=8；
+  - promptTokens=43,081、completionTokens=1,179、totalTokens=44,260；
+  - cacheReadTokens=34,624、cacheHitRate=0.8037（80.37%）；按轮命中约 92%~97%（第 2~5 轮）；
+  - 与基线（4 轮 / 38,957 tokens / 6.3s）相比本轮多 1 轮导致总 token +13.6%，未触发 token 告警；耗时触发 +50% 告警（单样本噪声 + 多一轮），基线门禁 PASS。
+  - 首次尝试使用 `deepseek-v4.1-flash` 且未覆盖 blob 目录时失败（测试环境沙箱不允许写 `%APPDATA%\lunargold\blobs`），改为基线模型并设置 `AGENT_BLOB_DIR` 到工作区内后通过；非产品代码改动。
+- [ ] 优化前后 A/B（旧代码 vs v1，建议每边至少 2-3 次以抵消轮次抖动）待用户确认后再跑；全量真实运行前先确认成本。
+- [x] 顺带修复 `build_usage_history` 过滤零增量尾部 usage 事件（避免同轮重复 0 记录）。
 - 验收：产出对比数据与是否更新基线的建议；无网络则停在 P1/P2 并记录限制。
 
 ### P4：重写门面 README（低风险）

@@ -665,6 +665,8 @@ def build_usage_history(usage_events: list[dict]) -> list[dict]:
         prompt_delta = max(0, prompt - prev_prompt)
         completion_delta = max(0, completion - prev_completion)
         cache_delta = max(0, cache - prev_cache)
+        if prompt_delta == 0 and completion_delta == 0 and cache_delta == 0:
+            continue
         history.append(
             {
                 "round": int(event.get("round") or index),
