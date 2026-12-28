@@ -88,7 +88,12 @@
   - promptTokens=461,135、completionTokens=17,860、totalTokens=478,995；
   - cacheReadTokens=366,208、cacheHitRate=79.41%；平均 rounds=4.82、toolCalls=7.18；总耗时 145.4s；
   - 基线门禁 PASS（common=7，regressions=0），但有 1 条 warning：可比 7 题总 token 254,042 → 320,165（+26%）。主要因轮次波动：py-refactor-rename 4→8 轮、java-shipping-bug 3→9 轮；同轮次任务单轮 token 下降约 11%~12%（如 py-pricing 9,739→8,634、js-inventory 9,597→8,442），与 v1 固定块缩水方向一致；不更新基线。
-- [ ] 优化前后 A/B（旧代码 vs v1，建议每边至少 2-3 次以抵消轮次抖动）待用户确认后再跑；全量真实运行前先确认成本。
+- [x] 优化前后重复 A/B（2026-12-28 17:46，7 道原基线任务 × 每边 3 次，双后端并行、同模型 `deepseek-v4.1-flash-1214`）：
+  - 旧代码 `a723826`（3 次）vs v1 `1e109ee`（3 次）：每边 21/21 PASS、verify 全通过、无保护/意外改动；
+  - 固定块实测：每任务首轮 prompt tokens 均确定下降 **1,018 tokens**（7 任务均值 8,587 → 7,569，**-11.85%**）；
+  - 按轮归一化：prompt tokens/round 9,625.6 → 8,732.9（**-9.27%**），total tokens/round 9,902.7 → 9,012.0（**-9.0%**）；
+  - 3 次总 token 均值：326,789 → 306,407（-6.2%），但旧臂总轮次 99、新臂 102（新臂平均反而多一轮），轮次方差主导总量，故以首轮固定块和按轮归一化为主证据；
+  - 缓存命中率旧 78.4%、新 79.7%；报告 `eval/coding-bench/reports/ab-old-1..3.json`、`ab-new-1..3.json`；基线未更新。
 - [x] 顺带修复 `build_usage_history` 过滤零增量尾部 usage 事件（避免同轮重复 0 记录）。
 - 验收：产出对比数据与是否更新基线的建议；无网络则停在 P1/P2 并记录限制。
 
