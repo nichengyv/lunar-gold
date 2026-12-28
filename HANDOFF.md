@@ -11,7 +11,7 @@
 - 最近验证：版本 **0.1.8** 安装包 `release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名）；用户安装版（`D:\AgentKeyPack\lunar-gold`）已完成 4 轮真实模型验收（简单对话、read_file、附件读写、write_file 审批落盘，全部 SUCCEEDED）与异常退出“继续启动”恢复（SQLite 2 会话/8 消息/4 run/42 事件/1 附件/1 审批/1 pending 完整保留，sidecar 10.933s 起，无 SQLITE_BUSY），revert-run 撤回成功；旧 PG 文件已从桌面数据目录删除；自定义 BaseURL 需带版本前缀（前端输入提示已明确，后端不自动补 `/v1`）、`/api/meta` 版本默认值已改 0.1.8 且桌面侧车注入 `APP_VERSION=app.getVersion()`；未跑签名/自动更新。
 - 上轮验证：desktop profile jar 启动（Flyway V1 + validate + 15.097s）、dev profile + 不存在嵌套 `DB_PATH`（自动建目录 + 15.392s）、桌面 JS `node --check`；前端 Playwright 全量 **45 passed / 1 skipped / 0 failed**（前端未改，0.1.8 打包时重新 build 通过）。
 - 环境：后端 8080、前端 5173 当前均已停止。
-- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；`master` 最新 `4c2cd15`（E2E/上传提示修复）；当前分支 `feat/sqlite-migration`，已提交 SQLite 迁移 `94d24cc`、文档 `edc7b96`、版本 bump `8757939`（0.1.7 → 0.1.8），0.1.8 打包/验收完成，尚未合并 master 与打 tag。
+- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；`feat/sqlite-migration` 已合并入 `master`（`21ff007`）并推送 GitHub；后续 CI 修复：`e85e28d`（版本同步 + BaseURL 提示）、`92cf260`/`553d962`（Python 3.12 unittest 零测试退出码 5 兼容）、`9f1b780`（移除已删除 RAG 用例后的 EvalGate 基线）。GitHub Actions CI Run 42 全绿。
 
 ## 1. 近期完成（不要重做）
 
@@ -66,7 +66,7 @@
 
 1. ~~Playwright 11 个过期用例 + 附件上传 accept/提示文案~~：已于 2026-12-27 完成，Playwright 全量绿（45 passed / 1 skipped）。
 2. ~~RuntimeEvalGate 基线漂移~~：已确认「计划未完成提醒」导致 `runtime-plan-incomplete` 2→3 轮是预期行为，`runtime-baseline.json` 的 completion `avg_rounds` 已更新为 2.0，`RuntimeEvalGate` 全绿。
-3. **0.1.8 发布收尾**：SQLite 迁移 + 自动建库目录补漏 + 0.1.8 安装包（`LunarGold-Setup-0.1.8.exe`）已完成静默安装/启动/卸载验收；待人工在安装包上跑一轮真实模型对话（含附件/工具调用）并确认后，合并 `feat/sqlite-migration` → `master` 打 tag `v0.1.8` 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
+3. **0.1.8 发布收尾**：SQLite 迁移已合并 `master` 并推送，GitHub Actions CI 全绿；安装版已完成真实模型对话/工具/附件/审批/重启恢复验收；剩余：打 tag `v0.1.8` 触发 `release.yml` 发布（产物未签名，SignPath 流程按 CI 现配置）；随后可切入小任务 prompt tokens 排查优化与 coding-bench 消融。
 4. **可选：live benchmark 全量 7 题**：默认只对比 `baseline.json`，不要随意 `-UpdateBaseline`。
 5. **P2 增强项（未开始）**：MCP 工具生态与子智能体协作质量、联网搜索/抓取质量与配额、可选静态检查、IDE 式 hover/补全/格式化。
 
