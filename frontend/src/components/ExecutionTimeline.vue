@@ -1207,7 +1207,7 @@ function subtaskCost(task: SubtaskUpdate): string {
 }
 
 .exec-node.is-compaction.is-compaction-hint {
-  color: var(--warning, var(--text-secondary));
+  color: var(--warning);
 }
 
 .exec-node-toggle {
@@ -1237,7 +1237,7 @@ function subtaskCost(task: SubtaskUpdate): string {
 }
 
 .compaction-detail-item.is-compaction-hint {
-  color: var(--warning, var(--text-secondary));
+  color: var(--warning);
 }
 
 .exec-node-detail {
@@ -1289,7 +1289,7 @@ function subtaskCost(task: SubtaskUpdate): string {
 
   .file-list-item {
     display: block;
-    font-family: var(--mono, monospace);
+    font-family: monospace;
     font-size: 12px;
     line-height: 1.6;
   }

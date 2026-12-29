@@ -607,14 +607,14 @@ function errorText(error: unknown) {
   margin-top: 4px;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-empty {
   padding: 18px;
   border: 1px dashed var(--border);
   border-radius: 8px;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-server {
   display: flex;
@@ -645,7 +645,7 @@ function errorText(error: unknown) {
   border-radius: 999px;
   font-size: 11px;
   border: 1px solid var(--border);
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-state.up {
   color: #1a7f37;
@@ -659,20 +659,20 @@ function errorText(error: unknown) {
 }
 .mcp-tools {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-command {
   margin-top: 6px;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: 11px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   word-break: break-all;
 }
 .mcp-env {
   margin-top: 4px;
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-error {
   display: flex;
@@ -699,7 +699,7 @@ function errorText(error: unknown) {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 .mcp-icon-btn:hover:not(:disabled) {
@@ -733,11 +733,11 @@ function errorText(error: unknown) {
 }
 .mcp-field small {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-env-existing {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-warning {
   display: flex;
@@ -748,7 +748,7 @@ function errorText(error: unknown) {
   border-radius: 6px;
   font-size: 11px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   background: var(--surface-2);
 }
 .mcp-mode-switch {
@@ -759,7 +759,7 @@ function errorText(error: unknown) {
 }
 .mcp-mode-hint {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-json-error {
   display: flex;
@@ -788,7 +788,7 @@ function errorText(error: unknown) {
 }
 .mcp-tools-btn:hover,
 .mcp-tools-btn.open {
-  color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary);
 }
 .mcp-tool-list {
   display: flex;
@@ -808,15 +808,15 @@ function errorText(error: unknown) {
 }
 .mcp-tool-name {
   flex-shrink: 0;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   color: var(--text);
 }
 .mcp-tool-desc {
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-tool-empty {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-help-link {
   margin-left: 8px;
@@ -825,26 +825,26 @@ function errorText(error: unknown) {
   background: none;
   font-size: 11px;
   font-weight: 400;
-  color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary);
   cursor: pointer;
 }
 .mcp-help p {
   margin: 0 0 6px;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .mcp-help p:last-child {
   margin-bottom: 0;
 }
 .mcp-help a {
-  color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary);
   text-decoration: none;
 }
 .mcp-dialog-desc {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 </style>

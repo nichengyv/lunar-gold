@@ -997,32 +997,6 @@ async function onLogout() {
 
 .sidebar { transition: width 0.2s ease; }
 
-/* 侧栏同级切换：会话 / 文件 */
-.side-switch {
-    display: flex;
-    gap: 2px;
-    background: var(--surface-2);
-    border-radius: var(--radius-sm);
-    padding: 2px;
-}
-.side-switch-btn {
-    border: none;
-    background: none;
-    padding: 4px 12px;
-    border-radius: var(--radius-sm);
-    font-size: var(--fs-xs);
-    color: var(--text-secondary);
-    cursor: pointer;
-    transition: all var(--dur-fast, .15s);
-}
-.side-switch-btn:hover { color: var(--text); }
-.side-switch-btn.active {
-    background: var(--surface);
-    color: var(--primary);
-    font-weight: 600;
-    box-shadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.06));
-}
-
 /* 网页端没有工作区切换：只保留「会话」标题，外观对齐切换条高度 */
 .ws-section-plain {
     font-size: var(--fs-xs);
@@ -1048,70 +1022,6 @@ async function onLogout() {
     .sidebar.collapsed .nav-item,
     .sidebar.collapsed .new-session-btn { justify-content: center; padding-left: 0; padding-right: 0; }
     .sidebar.collapsed .sidebar-footer { justify-content: center; }
-}
-
-/* 第五十二批：MCP Servers 状态面板 */
-.mcp-loading, .mcp-empty {
-  font-size: 13px;
-  color: var(--text-secondary);
-  padding: 8px 0;
-}
-.mcp-empty code {
-  background: var(--bg-secondary);
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 12px;
-}
-.mcp-servers {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 4px;
-}
-.mcp-server-item {
-  background: var(--bg-secondary);
-  border-radius: 6px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.mcp-server-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.mcp-server-name {
-  font-weight: 500;
-  font-size: 13px;
-}
-.mcp-server-status {
-  font-size: 12px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-}
-.mcp-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 6px;
-  vertical-align: middle;
-}
-.mcp-dot.mcp-up { background: var(--success); }
-.mcp-dot.mcp-down { background: var(--danger); }
-.mcp-dot.mcp-unknown { background: var(--warning); }
-.mcp-server-error {
-  font-size: 12px;
-  color: var(--danger);
-  line-height: 1.4;
-}
-.mcp-server-fails {
-  font-size: 11px;
-  color: var(--text-secondary);
-  font-style: italic;
 }
 
 /* 任务详情侧边栏是 main 的兄弟节点：整列高度，直接把会话区顶窄 */

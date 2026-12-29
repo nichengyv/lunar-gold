@@ -58,7 +58,7 @@ const features = [
   align-items: center;
   justify-content: center;
   padding: 32px 20px;
-  background: var(--bg-secondary);
+  background: var(--surface-2);
 }
 
 .download-card {
@@ -104,7 +104,7 @@ const features = [
   list-style: none;
   margin: 0 0 20px;
   padding: 18px;
-  background: var(--bg-secondary);
+  background: var(--surface-2);
   border-radius: 10px;
   display: flex;
   flex-direction: column;

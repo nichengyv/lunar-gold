@@ -97,7 +97,7 @@ const current = computed(() => props.files.find(f => f.name === props.selectedNa
   width: 190px; flex-shrink: 0; padding: 6px;
   display: flex; flex-direction: column; gap: 2px;
   border-right: 1px solid var(--border);
-  background: var(--surface-2, var(--surface));
+  background: var(--surface-2);
   overflow-y: auto; max-height: 420px;
 }
 .rules-file-item {
@@ -107,7 +107,7 @@ const current = computed(() => props.files.find(f => f.name === props.selectedNa
   background: transparent; color: var(--text-secondary);
   font-family: monospace; font-size: 12px; text-align: left;
 }
-.rules-file-item:hover { background: var(--surface-3, rgba(0, 0, 0, 0.04)); }
+.rules-file-item:hover { background: var(--surface-3); }
 .rules-file-item.active { background: var(--primary); color: #fff; }
 .rules-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rules-file-chars { font-size: 10px; opacity: 0.7; flex-shrink: 0; }
@@ -130,7 +130,7 @@ const current = computed(() => props.files.find(f => f.name === props.selectedNa
   flex: 1; min-width: 0;
   font-size: 11px; font-family: monospace;
   color: var(--text-secondary);
-  background: var(--surface-3, rgba(0,0,0,0.04));
+  background: var(--surface-3);
   padding: 4px 8px; border-radius: 4px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
@@ -148,7 +148,7 @@ const current = computed(() => props.files.find(f => f.name === props.selectedNa
 }
 .rules-editor-actions { display: flex; gap: 8px; align-items: center; }
 .rules-editor-hint { font-size: 11px; color: var(--text-tertiary); }
-.rules-editor-hint.dirty { color: var(--warning, #d97706); }
+.rules-editor-hint.dirty { color: var(--warning); }
 .rules-save {
   font-size: 12px; padding: 5px 16px;
   border: none; border-radius: 6px; cursor: pointer;
@@ -160,5 +160,5 @@ const current = computed(() => props.files.find(f => f.name === props.selectedNa
   border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
   background: transparent; color: var(--text-secondary);
 }
-.rules-btn-danger:hover { border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); }
+.rules-btn-danger:hover { border-color: var(--danger); color: var(--danger); }
 </style>

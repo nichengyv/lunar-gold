@@ -2423,16 +2423,16 @@ function preventStrayFileDrop(e: DragEvent) {
     justify-content: center;
     border: 1px solid var(--border);
     border-radius: 50%;
-    background: var(--overlay-bg, var(--surface));
-    backdrop-filter: var(--overlay-blur, none);
+    background: var(--overlay-bg);
+    backdrop-filter: var(--overlay-blur);
     color: var(--text);
-    box-shadow: var(--shadow-overlay, 0 4px 12px rgba(0, 0, 0, 0.12));
+    box-shadow: var(--shadow-overlay);
     cursor: pointer;
     transition: transform 0.15s ease, background 0.15s ease;
 }
 
 .scroll-bottom-btn:hover {
-    background: var(--surface-hover, var(--surface));
+    background: var(--surface-hover);
     transform: translateY(-2px);
 }
 
@@ -2529,7 +2529,7 @@ function preventStrayFileDrop(e: DragEvent) {
     border: 1px solid var(--border);
     border-radius: 10px;
     background: var(--surface);
-    box-shadow: var(--shadow-overlay, 0 6px 20px rgba(0, 0, 0, 0.16));
+    box-shadow: var(--shadow-overlay);
     pointer-events: none;
 }
 
@@ -2619,7 +2619,7 @@ function preventStrayFileDrop(e: DragEvent) {
     content: '';
     position: absolute;
     right: -6px;
-    top: var(--bubble-tail-y, 50%);
+    top: var(--bubble-tail-y);
     width: 14px;
     height: 14px;
     border-radius: 2px;
@@ -2635,7 +2635,7 @@ function preventStrayFileDrop(e: DragEvent) {
 
 .composer-bubble.is-above::before {
     right: auto;
-    left: var(--bubble-tail-x, 50%);
+    left: var(--bubble-tail-x);
     top: auto;
     bottom: -6px;
     transform: translateX(-50%) rotate(45deg);
@@ -2967,7 +2967,7 @@ function preventStrayFileDrop(e: DragEvent) {
     border: 1px solid var(--border);
     border-radius: var(--radius);
     background: var(--surface);
-    box-shadow: var(--shadow-lg, 0 12px 32px rgb(0 0 0 / 18%));
+    box-shadow: var(--shadow-lg);
     color: var(--text);
     font-size: var(--fs-sm);
 }

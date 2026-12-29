@@ -152,13 +152,13 @@ function close() {
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
 }
 .sr-head { display: flex; justify-content: space-between; align-items: center; }
-.sr-title { font-size: 14px; font-weight: 600; color: var(--text-primary); }
+.sr-title { font-size: 14px; font-weight: 600; color: var(--text); }
 .sr-close {
   width: 24px; height: 24px; border: none; border-radius: 6px;
   background: transparent; color: var(--text-secondary);
   font-size: 16px; cursor: pointer; line-height: 1;
 }
-.sr-close:hover { background: var(--surface-3, rgba(0, 0, 0, 0.06)); }
+.sr-close:hover { background: var(--surface-3); }
 .sr-desc { font-size: 12px; color: var(--text-secondary); margin: 6px 0 12px; }
 
 .sr-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
@@ -170,7 +170,7 @@ function close() {
 }
 .sr-item:hover { border-color: var(--border); }
 .sr-item-body { flex: 1; min-width: 0; }
-.sr-item-name { font-size: 12px; font-weight: 600; color: var(--text-primary); }
+.sr-item-name { font-size: 12px; font-weight: 600; color: var(--text); }
 .sr-item-content {
   font-size: 12px; color: var(--text-secondary); margin-top: 2px;
   overflow: hidden; text-overflow: ellipsis; display: -webkit-box;
@@ -182,11 +182,11 @@ function close() {
   border: 1px solid var(--border); border-radius: 4px;
   background: transparent; color: var(--text-secondary); cursor: pointer;
 }
-.sr-del:hover { border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); }
+.sr-del:hover { border-color: var(--danger); color: var(--danger); }
 
 .rule-toggle {
   width: 32px; height: 18px; border-radius: 9px;
-  background: var(--surface-3, rgba(0, 0, 0, 0.12));
+  background: var(--surface-3);
   position: relative; cursor: pointer; flex-shrink: 0;
   border: none; padding: 0;
   transition: background 0.15s;
@@ -203,7 +203,7 @@ function close() {
 .sr-draft {
   width: 100%; box-sizing: border-box; resize: vertical;
   font-family: inherit; font-size: 12px; line-height: 1.5;
-  color: var(--text-primary);
+  color: var(--text);
   background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
   padding: 8px 10px;
 }

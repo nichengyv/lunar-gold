@@ -296,7 +296,7 @@ onBeforeUnmount(() => unsubscribe?.());
   align-items: center;
   gap: 8px;
   margin: 0;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: 13px;
   font-weight: 600;
 }
@@ -318,7 +318,7 @@ onBeforeUnmount(() => unsubscribe?.());
   font-size: 12px;
   cursor: pointer;
 }
-.diag-btn:hover { background: var(--surface-hover); color: var(--text-primary); }
+.diag-btn:hover { background: var(--surface-hover); color: var(--text); }
 .diag-btn:disabled { opacity: .55; cursor: default; }
 .diag-btn.danger { color: var(--danger); }
 .diag-btn.compact { flex-shrink: 0; padding: 4px 9px; }
@@ -336,7 +336,7 @@ onBeforeUnmount(() => unsubscribe?.());
   background: var(--surface-2);
 }
 .metric-label { color: var(--text-secondary); font-size: 11px; }
-.metric-value { color: var(--text-primary); font-size: 20px; font-weight: 650; line-height: 1.2; }
+.metric-value { color: var(--text); font-size: 20px; font-weight: 650; line-height: 1.2; }
 .metric-sample { color: var(--text-tertiary); font-size: 10px; line-height: 1.45; }
 .metrics-error { margin: 12px 0 0; color: var(--danger); font-size: 12px; }
 .entry-table { margin-top: 14px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }

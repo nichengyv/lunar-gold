@@ -484,7 +484,7 @@ function errorText(error: unknown) {
   min-width: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .lsp-header-actions {
   flex-shrink: 0;
@@ -500,7 +500,7 @@ function errorText(error: unknown) {
   border-radius: 6px;
   background: transparent;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 .lsp-refresh-btn:hover:not(:disabled) {
@@ -527,11 +527,11 @@ function errorText(error: unknown) {
   border-radius: 6px;
   font-size: 11px;
   line-height: 1.5;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   background: var(--surface-2);
 }
 .lsp-runtime-ok {
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .lsp-runtime-warn {
   display: inline-flex;
@@ -553,7 +553,7 @@ function errorText(error: unknown) {
   border: 1px dashed var(--border);
   border-radius: 8px;
   font-size: 12px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .lsp-server {
   display: flex;
@@ -588,7 +588,7 @@ function errorText(error: unknown) {
   line-height: 1.5;
   white-space: nowrap;
   border: 1px solid var(--border);
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .lsp-state.ok {
   color: #1a7f37;
@@ -601,7 +601,7 @@ function errorText(error: unknown) {
   background: #c2410c12;
 }
 .lsp-state.off {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   background: var(--surface-2);
 }
 .lsp-state.missing {
@@ -611,8 +611,8 @@ function errorText(error: unknown) {
 }
 .lsp-version {
   font-size: 11px;
-  font-family: var(--font-mono, ui-monospace, monospace);
-  color: var(--text-muted);
+  font-family: ui-monospace, monospace;
+  color: var(--text-secondary);
 }
 .lsp-update {
   font-size: 11px;
@@ -622,15 +622,15 @@ function errorText(error: unknown) {
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;
-  color: var(--el-color-primary, #409eff);
-  border: 1px solid var(--el-color-primary, #409eff55);
+  color: var(--el-color-primary);
+  border: 1px solid var(--el-color-primary);
 }
 .lsp-command {
   margin-top: 6px;
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: ui-monospace, monospace;
   font-size: 11px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   word-break: break-all;
 }
 .lsp-error {
@@ -657,7 +657,7 @@ function errorText(error: unknown) {
 }
 .lsp-job-text {
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .lsp-link-btn {
   padding: 0;
@@ -665,7 +665,7 @@ function errorText(error: unknown) {
   background: none;
   font-family: inherit;
   font-size: 11px;
-  color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary);
   cursor: pointer;
 }
 .lsp-link-btn:disabled {
@@ -688,7 +688,7 @@ function errorText(error: unknown) {
   border: 1px solid var(--border);
   border-radius: 6px;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
 }
 .lsp-icon-btn:hover:not(:disabled) {
@@ -707,7 +707,7 @@ function errorText(error: unknown) {
   margin: 0;
   font-size: 11px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .lsp-info {
   padding: 10px 12px;
@@ -715,7 +715,7 @@ function errorText(error: unknown) {
   border-radius: 6px;
   font-size: 11px;
   line-height: 1.7;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   background: var(--surface-2);
 }
 .lsp-info p {
@@ -730,7 +730,7 @@ function errorText(error: unknown) {
   margin: 0;
   font-size: 12px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .lsp-field {
   display: flex;
@@ -742,7 +742,7 @@ function errorText(error: unknown) {
 .lsp-field small {
   font-size: 11px;
   line-height: 1.5;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 .lsp-warning {
   display: flex;
@@ -753,7 +753,7 @@ function errorText(error: unknown) {
   border-radius: 6px;
   font-size: 11px;
   line-height: 1.6;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   background: var(--surface-2);
 }
 .lsp-dialog-footer {

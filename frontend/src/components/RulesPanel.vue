@@ -399,7 +399,7 @@ onMounted(async () => {
   display: flex; justify-content: space-between; align-items: baseline;
   margin-bottom: 8px;
 }
-.rules-block-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.rules-block-title { font-size: 13px; font-weight: 600; color: var(--text); }
 
 .rules-project-select { width: 260px; margin-bottom: 8px; }
 .rules-project-hint { font-size: 12px; color: var(--text-tertiary); margin-bottom: 8px; }

@@ -114,6 +114,6 @@ onBeforeUnmount(() => {
 }
 .cm-rule-host :deep(.cm-activeLine),
 .cm-rule-host :deep(.cm-activeLineGutter) {
-  background: var(--surface-hover, rgba(0, 0, 0, 0.03));
+  background: var(--surface-hover);
 }
 </style>

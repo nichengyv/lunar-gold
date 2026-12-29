@@ -580,8 +580,8 @@ body {
 .message.user {
     position: relative;
     align-self: flex-end;
-    max-width: min(76%, calc(var(--chat-text-width, 720px) * 0.76));
-    margin-right: calc((100% - min(var(--chat-text-width, 720px), 94%)) / 2);
+    max-width: min(76%, calc(var(--chat-text-width) * 0.76));
+    margin-right: calc((100% - min(var(--chat-text-width), 94%)) / 2);
     padding: 10px 16px;
     /* 与输入框（textarea）同色，不再用主色填充 */
     background: var(--surface);
@@ -851,7 +851,7 @@ body {
 /* 回答整体块：思考入口、正文、失败提示与操作栏共用同一宽度，左右边界一起移动 */
 .answer-block {
     position: relative;
-    width: min(var(--chat-text-width, 720px), 94%);
+    width: min(var(--chat-text-width), 94%);
     margin-inline: auto;
 }
 

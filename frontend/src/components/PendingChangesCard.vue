@@ -252,7 +252,7 @@ async function onContinueFix() {
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface);
-  box-shadow: var(--shadow-overlay, 0 6px 20px rgb(0 0 0 / 16%));
+  box-shadow: var(--shadow-overlay);
 }
 
 .pfc-drawer-head {

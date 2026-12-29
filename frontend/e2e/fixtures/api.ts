@@ -215,12 +215,152 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     if (/^\/api\/projects\/\d+\/workspace\/file$/.test(path) && method === 'GET') {
       return route.fulfill({ json: ok('const demo = 1;\n') });
     }
+    // 资源管理器文件树：返回最小多级目录，保证 V5 基线场景有可展开内容
+    if (/^\/api\/projects\/\d+\/workspace\/files$/.test(path) && method === 'GET') {
+      const dir = url.searchParams.get('path') ?? '';
+      const now = Date.now();
+      const file = (name: string, relativePath: string, size = 128, isDirectory = false) => ({
+        name,
+        isDirectory,
+        size,
+        modifiedTime: now,
+        relativePath
+      });
+      const tree: Record<string, unknown[]> = {
+        '': [file('src', 'src', 0, true), file('README.md', 'README.md', 256)],
+        src: [file('components', 'src/components', 0, true), file('App.vue', 'src/App.vue', 512)],
+        'src/components': [file('HelloWorld.vue', 'src/components/HelloWorld.vue', 256)]
+      };
+      return route.fulfill({ json: ok(tree[dir] ?? []) });
+    }
     if (path === '/api/settings/defaults') {
       return route.fulfill({ json: ok({ model: 'e2e-model', reasoningEffort: 'AUTO', permission: 'WRITE' }) });
     }
     if (path === '/api/settings/models') {
       return route.fulfill({
         json: ok([{ id: 'e2e-model', name: 'e2e-model', provider: 'DEEPSEEK', available: true }])
+      });
+    }
+    if (path === '/api/settings/providers' && method === 'GET') {
+      return route.fulfill({
+        json: ok([
+          {
+            provider: 'DEEPSEEK',
+            chatBaseUrl: 'https://api.deepseek.com/v1',
+            modelsUrl: 'https://api.deepseek.com/v1/models',
+            chatCompatible: true
+          }
+        ])
+      });
+    }
+    if (path === '/api/settings/web-search' && method === 'GET') {
+      return route.fulfill({ json: ok({ enabled: true, keyConfigured: true, ready: true }) });
+    }
+    if (path === '/api/keys' && method === 'GET') {
+      return route.fulfill({
+        json: ok([
+          {
+            id: 1,
+            provider: 'DEEPSEEK',
+            alias: '默认 DeepSeek',
+            baseUrl: '',
+            createTime: '2026-12-20T10:00:00'
+          }
+        ])
+      });
+    }
+    // 设置页 V7–V13 基线：规则文件 / MCP / LSP 至少各 1 条记录
+    if (path === '/api/agent/rules/global-files' && method === 'GET') {
+      const content = '# 全局指令\n\n- 回答保持简洁，先给结论。\n- 修改代码后说明验证方式。\n';
+      return route.fulfill({
+        json: ok([
+          { name: 'global.md', path: 'D:\\e2e-data\\rules\\global.md', content, chars: content.length }
+        ])
+      });
+    }
+    if (path === '/api/agent/rules/project-files' && method === 'GET') {
+      const content = '# 项目约定\n\n- 前端使用 Vue 3 + TypeScript。\n- 提交前运行构建与测试。\n';
+      return route.fulfill({
+        json: ok({
+          workspacePath: E2E_PROJECT.workspacePath,
+          files: [
+            { name: 'AGENTS.md', path: 'D:\\e2e-workspace\\AGENTS.md', content, chars: content.length }
+          ]
+        })
+      });
+    }
+    if (path === '/api/mcp/status' && method === 'GET') {
+      return route.fulfill({
+        json: ok({
+          enabled: true,
+          servers: {
+            filesystem: {
+              status: 'UP',
+              consecutiveFailures: 0,
+              lastCheckAt: '2026-12-28T10:00:00',
+              lastSuccessAt: '2026-12-28T10:00:00'
+            }
+          },
+          timestamp: '2026-12-28T10:00:00'
+        })
+      });
+    }
+    if (path === '/api/mcp/servers' && method === 'GET') {
+      return route.fulfill({
+        json: ok([
+          {
+            id: 1,
+            name: 'filesystem',
+            command: 'npx',
+            args: ['-y', '@modelcontextprotocol/server-filesystem', '.'],
+            envKeys: ['API_TOKEN'],
+            enabled: true,
+            connected: true,
+            toolCount: 3
+          }
+        ])
+      });
+    }
+    if (path === '/api/settings/lsp' && method === 'GET') {
+      return route.fulfill({
+        json: ok({
+          dataDir: 'D:\\e2e-data\\lsp',
+          node: {
+            available: true,
+            path: 'C:\\Program Files\\nodejs\\node.exe',
+            version: 'v22.11.0',
+            source: 'SYSTEM',
+            error: null
+          },
+          servers: [
+            {
+              id: 'typescript',
+              displayName: 'TypeScript',
+              languages: ['TypeScript', 'JavaScript'],
+              extensions: ['.ts', '.tsx', '.js', '.jsx'],
+              status: 'DETECTED',
+              statusLabel: '已探测',
+              source: 'SYSTEM',
+              sourceLabel: '系统安装',
+              version: '5.0.0',
+              path: 'C:\\Users\\e2e\\AppData\\Roaming\\npm\\tsc',
+              command: ['typescript-language-server', '--stdio'],
+              error: null,
+              enabled: true,
+              installed: true,
+              installedVersion: '5.0.0',
+              targetVersion: '5.0.0',
+              updateAvailable: false,
+              installSupported: false,
+              runtimeNote: '使用系统 Node.js',
+              runtimeAvailable: true,
+              officialSource: 'https://github.com/typescript-language-server/typescript-language-server',
+              installHint: '',
+              override: { command: '', args: [], extensions: ['.ts'] },
+              job: null
+            }
+          ]
+        })
       });
     }
     if (path === '/api/agent/metrics/experience' && method === 'GET') {

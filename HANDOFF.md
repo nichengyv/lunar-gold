@@ -4,16 +4,61 @@
 > 历史流水账见 [docs/worklog.md](docs/worklog.md)，详细方案/排障见 `docs/lessons/`，整理前的完整 HANDOFF 快照见 [docs/archive/handoff-pre-2026-12-24.md](docs/archive/handoff-pre-2026-12-24.md)。  
 > 原则：证据先于结论；一次只改一项；只做被要求的事；UI 改动必须浏览器验证；不改 Flyway 迁移文件内容（会破坏校验和）。
 
-## 0. 当前状态速览（2026-12-27）
+## 0. 当前状态速览（2026-12-29）
 
-- 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)。
+- 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- 最近验证：版本 **0.1.8** 安装包 `release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名）；用户安装版（`D:\AgentKeyPack\lunar-gold`）已完成 4 轮真实模型验收（简单对话、read_file、附件读写、write_file 审批落盘，全部 SUCCEEDED）与异常退出“继续启动”恢复（SQLite 2 会话/8 消息/4 run/42 事件/1 附件/1 审批/1 pending 完整保留，sidecar 10.933s 起，无 SQLITE_BUSY），revert-run 撤回成功；旧 PG 文件已从桌面数据目录删除；自定义 BaseURL 需带版本前缀（前端输入提示已明确，后端不自动补 `/v1`）、`/api/meta` 版本默认值已改 0.1.8 且桌面侧车注入 `APP_VERSION=app.getVersion()`；未跑签名/自动更新。
-- 上轮验证：desktop profile jar 启动（Flyway V1 + validate + 15.097s）、dev profile + 不存在嵌套 `DB_PATH`（自动建目录 + 15.392s）、桌面 JS `node --check`；前端 Playwright 全量 **45 passed / 1 skipped / 0 failed**（前端未改，0.1.8 打包时重新 build 通过）。
-- 环境：后端 8080、前端 5173 当前均已停止。
-- Git：回滚锚点 `0758492`（M0–M4 + 文档整理）；SQLite 迁移前锚点 `f8cc522`（截断落盘/回归用例/知识库剥离）；`feat/sqlite-migration` 已合并入 `master`（`21ff007`）并推送 GitHub；后续 CI 修复：`e85e28d`（版本同步 + BaseURL 提示）、`92cf260`/`553d962`（Python 3.12 unittest 零测试退出码 5 兼容）、`9f1b780`（移除已删除 RAG 用例后的 EvalGate 基线）。GitHub Actions CI Run 42 全绿。
+- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动，再进入重设计；B0 内容：未定义变量与 52 处 fallback 清理、AppLayout/SettingsView 死 CSS 删除、`tokens.css` 注释修正、新增 `styleGuard.test.ts` + `styleGuard.baseline.json`、新增 `e2e/visual-baseline.spec.ts`（V1–V13 × 暗/浅 26 张截图）及 `DESIGN.md` 更新。下一批：**B1 设计系统与 Element Plus 皮肤**。
+- **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
+- 最近验证：
+  - 后端 `mvn test`：**1324 tests / 0 failures / 0 errors / 14 skipped**（2026-12-28）；
+  - 前端 Vitest：**28 files / 187 passed**（2026-12-29 B0 门禁）；
+  - Playwright：**48 passed / 1 skipped / 0 failed**（2026-12-29 B0 全量；含 visual-baseline 暗/浅 2 用例）；
+  - `coding-bench` 离线 gate：**11/11 通过**；
+  - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
+  - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
+- 版本/发布：版本 **0.1.8** 安装包 `release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名）已构建；用户安装版（`D:\AgentKeyPack\lunar-gold`）已完成 4 轮真实模型验收与异常退出恢复；本地未见 `v0.1.8` tag，tag/release.yml 发布仍待确认。GitHub Actions CI Run 42（SQLite 合并后）曾全绿；**本轮 12-28 的新提交尚未推送**（按要求未自动 push）。
+- 环境：后端 8080、前端 5173 当前均已停止；临时 live 后端（18080/18081 等）也已停止。
+- Git：当前分支 `feat/ui-redesign`（基于 `master` `7c62c67`）。本轮主要提交：
+  - `1e109ee` perf: trim repeated fixed prompt context for agent loop
+  - `737c498` feat(eval): record prompt cache metrics in coding-bench reports
+  - `361bf2f` fix(eval): filter zero-delta usage events in bench history
+  - `62c1e95` feat(eval): add four offline coding-bench tasks
+  - `860ef57` / `141f95b` / `037a35d` docs: 记录新 4 题实测、全量 11 题、重复 A/B 结果
+  - `7c62c67` docs: rewrite README for desktop coding agent
+- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；B0 基线/清债/守卫/截图与两份计划文档随下一笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-29：UI 重设计 B0（分支 feat/ui-redesign）
+
+- **B0 基线与清债**：清理 `var(--x, 兜底值)` 52 处与未定义变量（`--text-primary`→`--text`、`--text-muted`→`--text-secondary`、`--bg-secondary`→`--surface-2`、`--bg-tertiary`→`--surface-3`、`--shadow-sm`→`--shadow`、`--bg-hover`→`--surface-hover`、`--brand`→`--primary`）；删除 `AppLayout.vue` / `SettingsView.vue` 模板未引用的死 CSS；修正 `tokens.css` 头注释（`--chat-font-size` 是唯一运行时覆盖变量）。
+- **守卫与基线**：新增 `frontend/src/styles/styleGuard.test.ts`（限制魔法数字只减不增 + 未定义变量引用 = 0，`UPDATE_STYLE_BASELINE=1` 生成）与 `styleGuard.baseline.json`（34 文件；hex / radius / font-size = **61 / 156 / 182**，B0 前 85 / 161 / 193）。
+- **截图基线**：新增 `frontend/e2e/visual-baseline.spec.ts`（V1–V13 × dark/light 共 26 张，输出 `frontend/test-results/visual/<dark|light>/`）；补齐 `e2e/fixtures/api.ts` 最小 mock（工作区文件树、API Key、规则、MCP、LSP、Provider、Web 搜索）。
+- **设计文档**：`DESIGN.md` 写入 §2 视觉设计系统更新稿，保留原聊天区 720px、待审查抽屉、思考链汇总、耗时条目约束。
+- **验证**：`npm run build` 通过；Vitest 28 files / 187 passed；Playwright 49 tests（48 passed / 1 skipped）；B0 验收通过。
+- 详情见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/lessons/2026-12-28-first-screen-pet-settings.md](docs/lessons/2026-12-28-first-screen-pet-settings.md)。
+
+### 2026-12-28：固定 prompt 开销 v1、cache 指标、coding-bench 扩题、A/B 与 README 重写
+
+- **Prompt 固定开销 v1（`1e109ee`）**：
+  - `ReActAgentService` 仅在存在可见 `mcp_*` 工具时注入 MCP 规则（无 MCP 时每轮省约 347 tokens）；
+  - 压缩 7 个工具类描述与其少量字段说明：`DelegateSubtasksTool`、`UpdatePlanTool`、`RunCommandTool`、`BackgroundCommandTool`、`EditFilesTool`、`AskUserQuestionSchemaTool`、`ReadFileTool`；
+  - 离线同构 4 轮探针：prompt 47,696→41,928（估算 -12.1%），行为/轮次/工具调用不变；真实 A/B 首轮固定块每任务恰好 **-1,018 tokens（-11.85%）**；
+  - 详情见 [docs/lessons/2026-12-28-prompt-token-overhead-optimization.md](docs/lessons/2026-12-28-prompt-token-overhead-optimization.md)。
+- **编码基准缓存可观测性（`737c498` + `361bf2f`）**：
+  - `eval/coding-bench/run_bench.py` 报告新增 `cacheReadTokens`、`cacheHitRate`、`usageHistory`；summary 新增 `cacheReportedTasks`、`totalCacheReadTokens`、`cacheHitRate`；缓存缺失输出 `null` 而非误报 0；过滤收尾零增量 usage 事件；
+  - 后端原本已在 SSE/AgentRun 支持 cacheReadTokens；P1 只是补齐报告消费。
+- **coding-bench 扩题（`62c1e95`）**：新增 4 个 `smoke=false` 任务，总 11 题：
+  - `java-feature-order-discount`（feature/java，多文件 + 新 `PromoRule` 类，初始验证失败）；
+  - `js-refactor-split-module`（refactor/javascript，拆分 `currency.js` 保持公共 API，初始验证通过）；
+  - `js-bugfix-cross-module`（bug-fix/javascript，修复 `money.js` 百分比折扣）；
+  - `py-feature-config-merge`（feature/python，`merge_config` 递归合并）。
+  - 离线 gate 11/11；新 4 题真实运行 4/4 PASS（记录于 `860ef57`）。
+- **全量 11 题真实运行（`141f95b`）**：见 §0 数据，报告 `eval/coding-bench/reports/coding-bench-20261228-173952.json`（reports 已 gitignore）；未更新基线。
+- **重复 A/B（`037a35d`）**：见 §0 数据，报告 `eval/coding-bench/reports/ab-old-1..3.json` / `ab-new-1..3.json`（已 gitignore）；旧 worktree 已移除，两个临时后端已停止。
+- **README 重写（`7c62c67`）**：中英文同步；新增核心特性、评测与工程数据、Mermaid 架构概览；清理 Web 版共用、知识库/向量服务商、Git 集成等过期表述；补充准确数据目录（`%USERPROFILE%\.lunargold\desktop`、`%APPDATA%\lunargold\blobs`、安装目录 `uploads/chat-attachments`）与自定义 Base URL 版本前缀提示；无真实界面截图，未放占位图。
+- **产品评审文档**：新增 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)，涵盖设计/功能/视觉不足、优先级路线与明确不建议事项（未实施）。
 
 ### 2026-12-27：SQLite 全量切换（分支 feat/sqlite-migration）
 
@@ -22,7 +67,7 @@
 - 移除 PG：pom 删除 `postgresql` / `flyway-database-postgresql` / `embedded-postgres` / `with-pg-runtime`，删除 `scripts/build-pg-runtime.ps1`；同步清理 desktop 主进程/侧车/诊断/升级/烟测、构建与合规脚本、docker-compose、NOTICE/README/PRIVACY、自述事实与评测关键点。
 - 测试：删除 `EmbeddedPgSupport` / `FlywayV18MigrationAcceptanceTest` / spike，新增 `FlywaySqliteBaselineAcceptanceTest` 与 `SqliteDataDirectoryInitializerTest`，重启恢复/多实例验收与 `DbLifecycleManagerTest` 改用临时 SQLite 文件；顺手修复既有 `RunDisconnectHttpAcceptanceTest` callback 参数下标 16→15。
 - 复核补漏：`SqliteDataDirectoryInitializer`（不限 profile，desktop 跳过）在 DataSource/Flyway 前自动创建 SQLite 父目录，解决默认 `./data` 或 dev `./build/dev-db` 不存在时启动失败。
-- 验证：全量后端 **1323 tests / 0 failures / 0 errors / 14 skipped**，BUILD SUCCESS；打包 jar 以 desktop 与 dev（父目录不存在）profile 实机启动均成功；未跑安装包构建、真实桌面 SSE 冒烟与 Playwright。
+- 验证：全量后端 1323 tests（当时）；打包 jar 以 desktop 与 dev（父目录不存在）profile 实机启动成功；未跑安装包构建、真实桌面 SSE 冒烟与 Playwright。
 - 详情见 [docs/lessons/2026-12-27-sqlite-full-switch.md](docs/lessons/2026-12-27-sqlite-full-switch.md)。
 
 ### 2026-12-27：SQLite 兼容性 spike（分支 feat/sqlite-migration）
@@ -64,11 +109,16 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. ~~Playwright 11 个过期用例 + 附件上传 accept/提示文案~~：已于 2026-12-27 完成，Playwright 全量绿（45 passed / 1 skipped）。
-2. ~~RuntimeEvalGate 基线漂移~~：已确认「计划未完成提醒」导致 `runtime-plan-incomplete` 2→3 轮是预期行为，`runtime-baseline.json` 的 completion `avg_rounds` 已更新为 2.0，`RuntimeEvalGate` 全绿。
-3. **0.1.8 发布收尾**：SQLite 迁移已合并 `master` 并推送，GitHub Actions CI 全绿；安装版已完成真实模型对话/工具/附件/审批/重启恢复验收；剩余：打 tag `v0.1.8` 触发 `release.yml` 发布（产物未签名，SignPath 流程按 CI 现配置）；随后可切入小任务 prompt tokens 排查优化与 coding-bench 消融。
-4. **可选：live benchmark 全量 7 题**：默认只对比 `baseline.json`，不要随意 `-UpdateBaseline`。
-5. **P2 增强项（未开始）**：MCP 工具生态与子智能体协作质量、联网搜索/抓取质量与配额、可选静态检查、IDE 式 hover/补全/格式化。
+1. **UI 重设计（分支 `feat/ui-redesign`）**：按 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 分批推进；B0 已验收，下一批 B1（设计系统与 Element Plus 皮肤），再 B2–B4b。
+2. **0.1.8 发布收尾**：本地未见 `v0.1.8` tag；本轮 12-28 新提交尚未 push。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
+3. **产品评审落地（[新文档](docs/plans/2026-12-28-product-review-and-recommendations.md)）**，建议顺序：
+   - P0：统一本地数据目录与附件写入位置（附件目前在 `user.dir/uploads/chat-attachments`，应迁入数据根目录）；冷启动专项优化（本机实测后端 Ready 约 12~13s）；同步 `docs/TESTING.md` 过期信息；
+   - P1：run 开始前静态工具子集 A/B（整个 run 内不改 schema，守住 KV Prefix Cache）；扩充真实仓库级 benchmark；Provider 配置错误可读性；回滚边界一次性说明 + 长任务时间线折叠；
+   - P2：真实界面截图/GIF 与截图级视觉审查（含 i18n/暗色/无障碍确认）；运行详情只读 token/缓存展示；签名分发。
+4. **不要随意更新 coding-bench baseline**：当前 `baseline.json` 仍是原 7 题基线，新增 4 题不在 baseline 中；后续若刷新需要先审查轮次波动与警告并得到用户确认，不要为了消除 warning 直接 `-UpdateBaseline`。
+5. **文档同步**：`docs/TESTING.md` 多处仍是旧口径（7 题、旧测试数量、旧机制说明如 §15 已实现 LLM 重试、SQLite 段落等），改动前先以当前代码和 HANDOFF 为准；后续统一更新。
+6. **P2 增强项（未开始）**：MCP 工具生态与子智能体协作质量、联网搜索/抓取质量与配额、可选静态检查、IDE 式 hover/补全/格式化。
+7. **截图与视觉审计**：B0 已建立 `frontend/test-results/visual/<dark|light>/` 26 张基线截图；做 UI 改动前遵守真实浏览器验证规则。
 
 ## 3. 当前环境、启动与常用命令
 
@@ -76,26 +126,36 @@
 - 启动前后端开发环境（当前已停止）：
   `powershell -ExecutionPolicy Bypass -File scripts\dev-desktop.ps1 -JavaHome "C:\Users\16680\.jdks\ms-21.0.11" -NoOpen`
   - 临时变量 `AGENT_CONTEXT_MODEL_WINDOW_TOKENS` 仅压测用，正常必须去掉；默认 128k 来自模型目录（deepseek* → 128k）。
-- live benchmark（先启动后端并加载凭据）：
+- 临时启动打包后端做真实 benchmark（本轮实测，路径在沙箱可写区）：
+  - 需要设置 `DESKTOP_DATA_DIR`、`AGENT_BLOB_DIR`（指向工作区内 `build/.../blobs`，避免沙箱写 `%APPDATA%\lunargold` 被拒）、`AES_MASTER_KEY`（每次临时生成）、`DESKTOP_SERVER_PORT`（如 18080/18081）、`DESKTOP_LOG_TOKEN=false`；
+  - 等 `/actuator/health` 返回 200 后，用 `local-token` 调 `POST /api/keys` 保存 live key；自定义端点的 `baseUrl` 要带版本前缀（本轮为 `https://maas.qianwenaiapi.com/compatible-mode/v1`）。
+  - 运行结束务必停止临时后端进程并清理测试数据目录。
+- live benchmark：
   ```powershell
   . .\.secrets\live-eval.ps1
   powershell -ExecutionPolicy Bypass -File scripts\run-coding-bench.ps1 -Mode live -Smoke
   ```
-  - 后端需在沙箱外/授权写 `%APPDATA%\lunargold`，否则会误报「保存旧内容快照失败，已拒绝写入」（见 §4）。
-  - 本地令牌文件：`build/dev-desktop-data/local-token`。
-- coding benchmark 离线门禁（0 成本）：`powershell -ExecutionPolicy Bypass -File scripts\run-coding-bench.ps1`
+  - 全量或指定任务可直接调用：
+    ```powershell
+    python eval/coding-bench/run_bench.py live --base-url http://127.0.0.1:18080 --token-file build/<run>/local-token
+    python eval/coding-bench/run_bench.py live --task py-pricing-discount --base-url http://127.0.0.1:18080 --token-file build/<run>/local-token
+    ```
+  - 模型以 `eval/coding-bench/manifest.json` 的 `defaults.model` 为准（当前 `deepseek-v4.1-flash-1214`）；勿用不存在的模型别名（如不带 `-1214`）导致 404；
+  - 后端需能写 `%APPDATA%\lunargold`（沙箱内会报「保存旧内容快照失败」；本地测试可用 `AGENT_BLOB_DIR` 覆盖，见上）。
+- coding benchmark 离线门禁（0 成本）：`python -B eval/coding-bench/run_bench.py gate`（或 `powershell -ExecutionPolicy Bypass -File scripts\run-coding-bench.ps1`）。
 - 后端全量回归：`mvn test`（审批测试已改为无超时路径，不再需要排除）
   - Runtime 运行时门禁：`mvn -Dtest=RuntimeEvalGate test`
   - 定向回归命令集合见 `docs/worklog.md` / `docs/TESTING.md`；SQLite 相关验收（`FlywaySqliteBaselineAcceptanceTest` / `RestartRecoveryAndMultiInstanceAcceptanceTest` / `DbLifecycleManagerTest`）全部使用临时 SQLite 文件，离线可跑，不再需要 `DESKTOP_PG_RUNTIME`。
-- 前端：`npm.cmd run test -- --run`、`npm.cmd run build`；Playwright 默认 Chromium 未装，需 `E2E_CHANNEL=chrome npx playwright test`。
+- 前端：`npm.cmd run test -- --run`、`npm.cmd run build`；Playwright：`E2E_CHANNEL=chrome npx playwright test`（当前 45 passed / 1 skipped）。
 
 ## 4. 关键约束与已知踩坑（仍生效）
 
 - **数据库（全环境 SQLite）**：默认 `./data/lunargold.db`（`DB_PATH` 覆盖，dev 用 `./build/dev-db/lunargold.db`），桌面端 `<data-dir>/db/lunargold.db`；非 desktop 由 `SqliteDataDirectoryInitializer` 启动前自动创建父目录；JDBC URL 参数 `journal_mode=WAL&busy_timeout=5000&foreign_keys=on`，连接池 4/1；SQLite 自增主键必须是 `INTEGER PRIMARY KEY`；Hibernate validate 需 `com.capsule.agentkey.config.SqliteDialect`（修正 BIGINT/INTEGER 等价误报）；Flyway 仅 `V1__init.sql` 基线，旧 PG V2~V40 与旧桌面 PG 数据不迁移；旧 trigram 索引已去掉，搜索走 LIKE。若并行子智能体/SSE 偶发 `SQLITE_BUSY_SNAPSHOT`，将连接池调为 1 或 URL 加 `transaction_mode=IMMEDIATE`。
 - **后端启动期**：`WorkspaceFileService.walService` 的 `@Lazy` 与 `FileBlobStore(@Value String)` 构造器的 `@Autowired` 是 Spring 启动必需，不要移除。
-- **沙箱**：Trae Shell 沙箱不允许写 `%APPDATA%\lunargold`；在沙箱内启动后端会导致 blob 保存失败并触发「保存旧内容快照失败」。真实运行需在沙箱外/授权目录。
+- **沙箱**：Trae Shell 沙箱不允许写 `%APPDATA%\lunargold`；在沙箱内启动后端会导致 blob 保存失败并触发「保存旧内容快照失败」。真实运行需在沙箱外/授权目录；本地临时评测可把 `AGENT_BLOB_DIR` 指向工作区内（仅测试旁路，不改产品默认）。
 - **WAL 文件保留**：正常完成后按设计保留 `<workspace>/.lunargold/wal/*.json` 审计文件（`FileWriteWalServiceTest` 明确断言）。benchmark 只忽略 `.lunargold/wal` 前缀，**不要整体忽略 `.lunargold`**（会漏掉受保护文件 `.lunargold/verify.json`）。
 - **blob 位置**：`%APPDATA%/lunargold/blobs`（其他系统 `~/.lunargold/blobs`，`agent.blob.dir` 可覆盖），不落工作区；按 workspace hash + SHA-256 前两位分桶；大于 256MB 不支持撤销。
+- **附件位置**：当前 `ChatAttachmentService` 使用 `user.dir/uploads/chat-attachments`（安装目录下）；与数据目录/`%APPDATA%` 三处分散是产品评审 P0 待改进项，迁移前不要假设它已迁走。
 - **上下文压缩**：`usableTokens = window - outputReserve(16k) - safetyMargin(2k)`；默认触发 80%、目标 55%、最少回收 20%。压测不要用 56k（物理上装不下多份 45KB 源码），至少 76k/80k，并同时看摘要次数与 L3 淘汰数。
 - **LoopGuard**：搜索预算 12 次软提示、25 次强提示、40 次且连续 8 轮无生产性动作停止；同文件重复读取 3/5/8 次分别软提示/强提示/停止；每次压缩丢失原文只宽恕紧接着的下一次读取；`maxRepeats <= 0` 时跳过同文件累计拦截（runtime eval 用 0 专测轮次上限）。
 - **`read_file`**：传入 `offset/limit` 时对所有文件大小只返回请求区间；整读按 path 去重、区间读取按 path+offset/limit 去重。绝对路径仅允许 toolSpillDir 内 `tool-*.txt` 只读回读（toRealPath 校验，禁止写/改/删）；工具结果超过分级 limit 即落盘，`run_command` / `background_command`（8k）预览尾重保留报错栈；启动清理 7 天前 `tool-*.txt`。
@@ -104,6 +164,10 @@
 - **CommandService**：子进程环境走 allowlist 并保留完整系统 PATH（Windows 注意 `Path`/`PATH` 大小写）；注入 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`；验证命令优先 `.lunargold/verify.json`；`unittest` 0 测试即使 exit=0 也判失败。
 - **前后端文案/测试硬约束**：`ContextCondenserTest`、`LoopGuardTest`、`ContextAssemblerTest`、`ScriptedAgentLoopTest`、`CommandServiceShellModeTest`、前端 `ChatMessage/ExecutionTimeline/executionTimeline` 等核心测试要保持通过；审批处保留一次短副作用提示，时间线不再重复长提示。
 - **代理/模型**：`deepseek-v4.1-flash-1214` 在模型目录中映射 128k；无手动推理强度入口，默认 AUTO/STANDARD；`AGENT_CONTEXT_MODEL_WINDOW_TOKENS` 只用于压测验收。
+- **Prompt 固定块 v1**：`ReActAgentService` 仅在暴露 `mcp_*` 工具时注入 MCP 规则；7 个工具描述已压缩，回退会丢失 -11.85% 首轮固定块收益，勿随手改回。
+- **coding-bench 缓存语义**：后端 SSE 仅在 `cacheReadTokens > 0` 时输出该字段；`run_bench.py` 报告层面缺字段写 `null`，不要改成 0；`promptTokens` 包含缓存命中，不等于真实费用；报告不做硬编码价格换算。
+- **运行中工具 schema 稳定性**：KV Prefix Cache 依赖 run 内稳定前缀；不要在同一 run 中途增删/改序工具 schema。候选优化是 run 开始前静态裁剪，须先消融并守住通过率。
+- **docs/TESTING.md 口径**：仍停留在 12-06 / 旧 7 题口径，且 §15 等旧机制说明（如称 LLM 无重试）可能已过时；接手时以代码、当前 HANDOFF 与本轮计划文档为准。
 
 ## 5. 仍生效的架构与设计结论
 
@@ -112,6 +176,9 @@
 - **blob GC**：存活集合 = 未过期 PENDING 记录的 `oldBlobHash` + pending WAL 的 `oldBlobHash`；记录超过 30 天视为过期；孤儿 blob 有 600s 宽限期防并发误删；启动与会话结束时触发。
 - **安全模型（P1-3）**：提示注入边界是软防护，硬边界是审批与工作区作用域；命令风险分类为确定性纯函数、不调用模型；脱敏分为 `redact`（日志/SSE/摘要）与 `redactSecrets`（命令输出保留路径）；保持进程级白名单/Shell 策略/`ProcessSandbox`，不恢复写入隔离；不新增 telemetry。
 - **编辑可靠性**：`edit_file`/`edit_files` 支持外部修改检测（mtime/hash）、失败回滚、多文件变更集与原子撤回；大文件流式编辑上限 16MB；单据写入路径统一走工作区 realpath/符号链接校验。
+- **Prompt/缓存设计**：v1 固定块瘦身已由重复 A/B 证实（首轮固定 prompt -1,018 tokens，-11.85%）；缓存读取走 provider 前缀缓存，同一 run 内保持工具与 system 前缀稳定；不做运行中工具增删。
+- **评测体系**：`coding-bench` 11 题（Python/JS/Java，5 类）支持离线 gate 与真实基线对比；缓存指标已接入报告；baseline 仍为原 7 题 1 次样本，不用于统计置信度结论；长会话评测与前端 E2E 保持分层。
+- **桌面数据布局（待改进）**：现状三处（data dir、APPDATA blobs、安装目录 uploads）已文档化，统一迁移列入产品评审 P0；改之前不要隐式改路径。
 
 ## 6. 历史归档与参考
 
@@ -119,4 +186,8 @@
 - 阶段/主题详细记录：[docs/lessons/](docs/lessons/)
 - 整理前 HANDOFF 全文快照：[docs/archive/handoff-pre-2026-12-24.md](docs/archive/handoff-pre-2026-12-24.md)
 - 阶段规划与验收：[docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)
-- 测试说明与完整命令：[docs/TESTING.md](docs/TESTING.md)
+- 本轮优化与评测计划：[docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)
+- 产品评审与改进建议（新）：[docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)
+- UI 重设计执行包与 B0 记录：[docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)
+- Prompt 固定开销优化记录：[docs/lessons/2026-12-28-prompt-token-overhead-optimization.md](docs/lessons/2026-12-28-prompt-token-overhead-optimization.md)
+- 测试说明与完整命令：[docs/TESTING.md](docs/TESTING.md)（部分口径待同步）

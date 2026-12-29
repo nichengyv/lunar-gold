@@ -401,7 +401,7 @@ async function relocate() {
 .fe-pane :deep(.cm-editor),
 .fe-pane :deep(.cm-scroller),
 .fe-pane :deep(.cm-gutters) {
-  background-color: var(--workbench-bg, var(--bg)) !important;
+  background-color: var(--workbench-bg) !important;
 }
 .fe-header {
   display: flex;

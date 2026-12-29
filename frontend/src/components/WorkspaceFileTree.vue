@@ -466,8 +466,8 @@ function formatSize(bytes: number): string {
     transition: background 120ms, color 120ms;
 }
 .ws-tree-path.clickable:hover {
-    background: var(--bg-hover);
-    color: var(--brand);
+    background: var(--surface-hover);
+    color: var(--primary);
 }
 .ws-tree-btn {
     width: 22px;

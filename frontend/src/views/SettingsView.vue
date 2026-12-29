@@ -726,14 +726,7 @@ async function onPasswordChange() {
   font-size: 13px;
   font-weight: 600;
   margin: 0 0 12px;
-  color: var(--text-primary);
-}
-
-.card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
+  color: var(--text);
 }
 
 /* 高级诊断：默认收起，避免把排障数据摊给普通用户 */
@@ -746,7 +739,7 @@ async function onPasswordChange() {
   padding: 14px 20px;
   border: none;
   background: none;
-  color: var(--text-primary);
+  color: var(--text);
   font-size: 13px;
   font-weight: 600;
   text-align: left;
@@ -765,8 +758,6 @@ async function onPasswordChange() {
   color: var(--text-secondary);
   cursor: pointer;
 }
-
-.card-head h3 { margin: 0; }
 
 .full-width { width: 100%; }
 
@@ -802,7 +793,7 @@ kbd {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 4px;
-  color: var(--text-primary);
+  color: var(--text);
   margin: 0 1px;
 }
 
@@ -821,51 +812,11 @@ kbd {
 
 .mcp-header h3 { margin: 0; }
 
-.refresh-btn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-}
-.refresh-btn:hover { background: var(--surface-hover); color: var(--text); }
-
-.mcp-list { display: flex; flex-direction: column; gap: 10px; }
-
-.mcp-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--surface-2);
-}
-
-.mcp-info { flex: 1; min-width: 0; }
-.mcp-name { font-weight: 600; font-size: 13px; }
-.mcp-status-text { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
-.fail-count { color: var(--warning); }
-.mcp-error { font-size: 11px; color: var(--danger); margin-top: 4px; width: 100%; }
-
-.mcp-dot {
-  width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex-shrink: 0;
-}
-.mcp-dot.mcp-up { background: var(--success); }
-.mcp-dot.mcp-down { background: var(--danger); }
-.mcp-dot.mcp-unknown { background: var(--warning); }
-
-.loading, .empty {
+.loading {
   text-align: center;
   padding: 24px;
   color: var(--text-tertiary);
 }
-.empty p { margin: 6px 0 0; font-size: 13px; color: var(--text-secondary); }
-.empty .hint { margin-top: 4px; }
 
 /* 外观：主题预览 */
 .theme-options {
@@ -929,14 +880,5 @@ kbd {
   font-size: 13px;
 }
 .about-label { color: var(--text-secondary); }
-.about-value { color: var(--text-primary); }
-
-.status-dot {
-  display: inline-block;
-  width: 8px; height: 8px; border-radius: 50%;
-  margin-right: 4px;
-  vertical-align: middle;
-}
-.status-dot.up { background: var(--success); }
-.status-dot.down { background: var(--danger); }
+.about-value { color: var(--text); }
 </style>

@@ -119,10 +119,10 @@ async function resolve(entry: FileWalEntry, action: FileWalResolveAction) {
   padding: 14px 16px;
   border: 1px solid #e6a23c;
   border-radius: 12px;
-  background: var(--surface, #fff);
+  background: var(--surface);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
   font-size: 13px;
-  color: var(--text, #1f2328);
+  color: var(--text);
 }
 
 .wal-head {
@@ -142,7 +142,7 @@ async function resolve(entry: FileWalEntry, action: FileWalResolveAction) {
 
 .wal-head p {
   margin: 2px 0 0;
-  color: var(--text-secondary, #667085);
+  color: var(--text-secondary);
   font-size: 12px;
 }
 
@@ -160,7 +160,7 @@ async function resolve(entry: FileWalEntry, action: FileWalResolveAction) {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 0;
-  border-top: 1px solid var(--border, #eaecf0);
+  border-top: 1px solid var(--border);
 }
 
 .wal-info {
@@ -191,7 +191,7 @@ async function resolve(entry: FileWalEntry, action: FileWalResolveAction) {
 
 .wal-meta {
   margin-top: 2px;
-  color: var(--text-secondary, #667085);
+  color: var(--text-secondary);
   font-size: 11px;
 }
 
@@ -203,17 +203,17 @@ async function resolve(entry: FileWalEntry, action: FileWalResolveAction) {
 
 .wal-btn {
   padding: 4px 10px;
-  border: 1px solid var(--border, #d0d5dd);
+  border: 1px solid var(--border);
   border-radius: 6px;
   background: transparent;
-  color: var(--text, #1f2328);
+  color: var(--text);
   font: inherit;
   cursor: pointer;
 }
 
 .wal-btn:hover:not(:disabled) {
-  border-color: var(--primary, #4f6ef7);
-  color: var(--primary, #4f6ef7);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .wal-btn:disabled {
@@ -227,13 +227,13 @@ async function resolve(entry: FileWalEntry, action: FileWalResolveAction) {
 }
 
 .wal-btn.primary {
-  border-color: var(--primary, #4f6ef7);
-  color: var(--primary, #4f6ef7);
+  border-color: var(--primary);
+  color: var(--primary);
 }
 
 .wal-hint {
   margin: 8px 0 0;
-  color: var(--text-secondary, #667085);
+  color: var(--text-secondary);
   font-size: 11px;
 }
 </style>
