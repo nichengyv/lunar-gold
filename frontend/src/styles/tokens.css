@@ -105,19 +105,19 @@
 }
 
 [data-theme="dark"] {
-    /* ---- 基础色（暗色） ---- */
-    --bg-app: #0f0f11;
-    --bg: #121214;
-    --input-bg: #121214;
+    /* ---- 基础色（暗色：灰色外壳 + 深黑内容面板） ---- */
+    --bg-app: #18181b;
+    --bg: #131316;
+    --input-bg: #161618;
     --bg-overlay: #1f1f22;
-    --surface: #161618;
+    --surface: #0f0f11;
     --surface-hover: rgba(255, 255, 255, .045);
     --surface-active: rgba(255, 255, 255, .08);
-    --surface-2: #1c1c1f;
-    --surface-3: #242428;
-    --border-subtle: #212124;
-    --border: #2a2a2e;
-    --border-strong: #3a3a3f;
+    --surface-2: #161618;
+    --surface-3: #222226;
+    --border-subtle: #242428;
+    --border: #2e2e33;
+    --border-strong: #3e3e44;
 
     /* ---- 品牌与语义色（暗色，逐项对应亮色） ---- */
     --primary: #f28a3c;
