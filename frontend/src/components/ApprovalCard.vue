@@ -320,7 +320,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   min-width: min(320px, 100%);
   padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   background: var(--surface);
   box-shadow: var(--shadow-pop);
   flex-shrink: 0;

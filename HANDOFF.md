@@ -8,12 +8,12 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动，再进入重设计；B0 内容：未定义变量与 52 处 fallback 清理、AppLayout/SettingsView 死 CSS 删除、`tokens.css` 注释修正、新增 `styleGuard.test.ts` + `styleGuard.baseline.json`、新增 `e2e/visual-baseline.spec.ts`（V1–V13 × 暗/浅 26 张截图）及 `DESIGN.md` 更新。下一批：**B1 设计系统与 Element Plus 皮肤**。
+- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）与 B1（设计系统与 Element Plus 皮肤）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动；B0 `7731189` 清理未定义变量与 52 处 fallback、删除死 CSS、建立 styleGuard 与视觉基线；B1 重建 token 层级与对比度校验、将 Element Plus 皮肤独立到 `element-theme.css`、同步桌面壳暗色底色为 `#0f0f11`。下一批：**B2 外壳 + 侧栏**。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
   - 后端 `mvn test`：**1324 tests / 0 failures / 0 errors / 14 skipped**（2026-12-28）；
-  - 前端 Vitest：**28 files / 187 passed**（2026-12-29 B0 门禁）；
-  - Playwright：**48 passed / 1 skipped / 0 failed**（2026-12-29 B0 全量；含 visual-baseline 暗/浅 2 用例）；
+  - 前端 Vitest：**29 files / 205 passed**（2026-12-29 B1 门禁）；
+  - Playwright：**48 passed / 1 skipped / 0 failed**（2026-12-29 B1 全量；含 visual-baseline 暗/浅 2 用例）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -26,9 +26,17 @@
   - `62c1e95` feat(eval): add four offline coding-bench tasks
   - `860ef57` / `141f95b` / `037a35d` docs: 记录新 4 题实测、全量 11 题、重复 A/B 结果
   - `7c62c67` docs: rewrite README for desktop coding agent
-- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；B0 基线/清债/守卫/截图与两份计划文档随下一笔提交落盘。
+- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；B1 设计系统与 Element Plus 皮肤随本笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-29：UI 重设计 B1（分支 feat/ui-redesign）
+
+- **设计 token**：`tokens.css` 重建外壳/面板/文字/强调色层级（暗色外壳 `#0f0f11`、面板 `#161618`，橙色强调 `#f28a3c` / `#c2410c`），新增 `--surface-active`、`--font-ui` / `--font-mono` 与 4 档圆角，删除 `--workbench-bg`、`--radius` 及零引用 token。
+- **Element Plus 皮肤**：EP 变量映射与 popper/dialog/drawer 覆写迁入 `frontend/src/styles/element-theme.css`，通过 `color-mix` 派生浅深色阶；主按钮映射 `--primary-strong` / `--on-primary`。
+- **桌面壳**：`desktop/main.js` 4 处暗色底 `#101012`→`#0f0f11`（overlay 高度仍 36，B2 改 40）；标题栏同步 `theme.ts` 改读 `--bg-app`。
+- **门禁**：新增 `tokens.contrast.test.ts`（暗/浅 18 tests）；`styleGuard` 基线 hex/radius/font-size **61 / 156 / 182 → 61 / 155 / 182**；仅改写 `changeset-delivery.spec.ts` 一处颜色断言；`responsive.spec.ts` 未改全绿；26 张视觉截图重生成并附真实 Electron 标题栏截图。
+- 详情见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。
 
 ### 2026-12-29：UI 重设计 B0（分支 feat/ui-redesign）
 
@@ -109,7 +117,7 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. **UI 重设计（分支 `feat/ui-redesign`）**：按 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 分批推进；B0 已验收，下一批 B1（设计系统与 Element Plus 皮肤），再 B2–B4b。
+1. **UI 重设计（分支 `feat/ui-redesign`）**：按 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 分批推进；B0、B1 已验收，下一批 B2（外壳 + 侧栏），再 B3–B4b。
 2. **0.1.8 发布收尾**：本地未见 `v0.1.8` tag；本轮 12-28 新提交尚未 push。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
 3. **产品评审落地（[新文档](docs/plans/2026-12-28-product-review-and-recommendations.md)）**，建议顺序：
    - P0：统一本地数据目录与附件写入位置（附件目前在 `user.dir/uploads/chat-attachments`，应迁入数据根目录）；冷启动专项优化（本机实测后端 Ready 约 12~13s）；同步 `docs/TESTING.md` 过期信息；

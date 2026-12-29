@@ -66,7 +66,7 @@ const features = [
   max-width: 560px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   padding: 36px 32px 28px;
 }

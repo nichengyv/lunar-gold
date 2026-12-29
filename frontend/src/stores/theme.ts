@@ -30,7 +30,7 @@ function applyTheme(isDark: boolean) {
 
 /**
  * 右上角最小化/最大化/关闭由系统绘制在页面之上，颜色只能在主进程改。
- * 取当前主题的 --surface / --text 传给桌面壳，让按钮区和顶栏完全同色；
+ * 取当前主题的 --bg-app / --text 传给桌面壳，让按钮区和顶栏完全同色；
  * 浏览器或无该桥接的环境直接跳过。
  */
 function syncTitleBarOverlay() {
@@ -39,7 +39,7 @@ function syncTitleBarOverlay() {
   }).lunarWin;
   if (!bridge || typeof bridge.setTitleBarOverlay !== 'function') return;
   const styles = getComputedStyle(document.documentElement);
-  const color = styles.getPropertyValue('--surface').trim();
+  const color = styles.getPropertyValue('--bg-app').trim();
   const symbolColor = styles.getPropertyValue('--text').trim();
   if (!color || !symbolColor) return;
   void bridge.setTitleBarOverlay({ color, symbolColor });

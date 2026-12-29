@@ -397,11 +397,11 @@ async function relocate() {
   background: transparent;
   overflow: hidden;
 }
-/* oneDark 主题自带 #282c34 底色，这里强制与侧栏/工作台同色 */
+/* oneDark 主题自带 #282c34 底色，这里强制与编辑器背景同色 */
 .fe-pane :deep(.cm-editor),
 .fe-pane :deep(.cm-scroller),
 .fe-pane :deep(.cm-gutters) {
-  background-color: var(--workbench-bg) !important;
+  background-color: var(--bg) !important;
 }
 .fe-header {
   display: flex;

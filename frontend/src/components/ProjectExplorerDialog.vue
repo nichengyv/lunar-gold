@@ -141,7 +141,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   padding: 8px 10px;
   border-bottom: 1px solid var(--border);
-  background: var(--surface-hover);
+  background: var(--surface-2);
   cursor: grab;
   user-select: none;
   flex-shrink: 0;

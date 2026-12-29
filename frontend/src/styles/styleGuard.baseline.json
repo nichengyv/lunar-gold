@@ -136,7 +136,7 @@
   },
   "styles/style.css": {
     "hex": 1,
-    "radius": 59,
+    "radius": 58,
     "fontSize": 17
   },
   "views/ChatView.vue": {

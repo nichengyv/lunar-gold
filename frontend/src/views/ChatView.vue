@@ -2965,7 +2965,7 @@ function preventStrayFileDrop(e: DragEvent) {
     width: min(380px, 90vw);
     padding: 14px 16px 10px;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     background: var(--surface);
     box-shadow: var(--shadow-lg);
     color: var(--text);

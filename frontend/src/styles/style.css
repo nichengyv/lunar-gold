@@ -22,9 +22,9 @@ html[data-motion="reduce"] *::after {
 }
 
 body {
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    font-family: var(--font-ui);
     font-size: var(--fs-base);
-    background: var(--bg);
+    background: var(--bg-app);
     color: var(--text);
     height: 100vh;
     overflow: hidden;
@@ -46,7 +46,7 @@ body {
 
 .auth-card {
     background: var(--surface);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     padding: 40px 36px;
     width: 100%; max-width: 420px;
     box-shadow: var(--shadow-lg);
@@ -107,17 +107,17 @@ body {
 }
 
 /* ========== 布局框架 ========== */
-/* 底色取顶层色：区域之间的留白与顶栏、主导航同色，三者连成一体，顶层因此不被竖缝切断 */
+/* 外壳统一用 --bg-app：区域之间的留白与顶栏、主导航同色，三者连成一体，顶层因此不被竖缝切断 */
 /* titleBarStyle:'hidden' 下用 sidebar-header 兼作自绘标题栏：
    - 全窗口顶部 36px 高 absolute 覆盖
    - 设 -webkit-app-region: drag 让原生拖动行为生效
    - 右 140px 留给 titleBarOverlay 自绘的系统窗口按钮 */
-.app { display: flex; height: 100vh; background: var(--surface); padding-top: 36px; }
+.app { display: flex; height: 100vh; background: var(--bg-app); padding-top: 36px; }
 
 /* 主导航：与顶层同色，右边缘的 8px 留白也同色，所以看上去没有分界线 */
 .sidebar {
     width: var(--sidebar-width);
-    background: var(--surface);
+    background: var(--bg-app);
     /* 区域之间用背景留白分隔，不画贯穿顶栏的竖线 */
     margin-right: 8px;
     display: flex;
@@ -135,8 +135,8 @@ body {
     display: flex; align-items: center;
     padding: 0 20px;
     -webkit-app-region: drag;
-    /* 与 var(--surface) 同色，与右侧 main 背景融为一体 */
-    background: var(--surface);
+    /* 与 var(--bg-app) 同色，与右侧 main 背景融为一体 */
+    background: var(--bg-app);
     font-size: 14px;
     font-weight: 600;
     gap: 10px;
@@ -469,7 +469,7 @@ body {
     align-items: center;
     justify-content: space-between;
     padding: 0 20px;
-    background: var(--surface);
+    background: var(--bg-app);
     flex-shrink: 0;
 }
 
@@ -1349,7 +1349,7 @@ body {
 .card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     padding: 24px;
     margin-bottom: 16px;
     box-shadow: var(--shadow);
@@ -1760,30 +1760,7 @@ input[type="file"]:hover { border-color: var(--primary); }
 /* 对话页容器 */
 .chat-page { position: relative; }
 
-/* ========== 视觉细节：毛玻璃浮层 / 超椭圆圆角 ========== */
-/* Element Plus 的下拉、弹窗、抽屉统一成半透明 + 背景模糊；
-   箭头的底色与弹层同源变量，改一处即可整体衔接 */
-.el-popper.is-light {
-    --el-popper-bg-color-light: var(--overlay-bg);
-    box-shadow: var(--shadow-overlay);
-    backdrop-filter: var(--overlay-blur);
-    -webkit-backdrop-filter: var(--overlay-blur);
-}
-
-.el-dialog {
-    --el-dialog-bg-color: var(--overlay-bg);
-    border-radius: 18px;
-    box-shadow: var(--shadow-overlay);
-    backdrop-filter: var(--overlay-blur);
-    -webkit-backdrop-filter: var(--overlay-blur);
-}
-
-.el-drawer {
-    --el-drawer-bg-color: var(--overlay-bg);
-    backdrop-filter: var(--overlay-blur);
-    -webkit-backdrop-filter: var(--overlay-blur);
-}
-
+/* ========== 视觉细节：超椭圆圆角 ========== */
 /* 超椭圆（squircle）圆角：支持的浏览器（Chrome 139+）曲率更连续、更接近 Harness；
    不支持的浏览器直接忽略该声明，保持原圆角 */
 .messages .message,

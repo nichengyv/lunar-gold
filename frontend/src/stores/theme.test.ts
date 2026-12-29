@@ -12,11 +12,11 @@ describe('theme store 窗口按钮配色', () => {
     vi.unstubAllGlobals();
   });
 
-  it('切换主题时把 --surface / --text 同步给桌面壳', async () => {
+  it('切换主题时把 --bg-app / --text 同步给桌面壳', async () => {
     const calls: Array<{ color: string; symbolColor: string }> = [];
     vi.stubGlobal('lunarWin', { setTitleBarOverlay: (options: { color: string; symbolColor: string }) => calls.push(options) });
     vi.stubGlobal('getComputedStyle', () => ({
-      getPropertyValue: (name: string) => (name === '--surface' ? '#ffffff' : '#202124')
+      getPropertyValue: (name: string) => (name === '--bg-app' ? '#ffffff' : '#202124')
     }));
 
     const { useThemeStore } = await import('./theme');

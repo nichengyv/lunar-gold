@@ -91,12 +91,24 @@ test('展开只列文件，点整行在工作台打开并显示路径', async ({
     return { dock, pane };
   });
   expect(Math.abs(widths.dock - widths.pane)).toBeLessThan(2);
-  // 编辑器底色与工作台一致，不再出现一块更亮的“抽屉”
-  const colors = await page.evaluate(() => ({
-    dock: getComputedStyle(document.querySelector('.workbench') as Element).backgroundColor,
-    editor: getComputedStyle(document.querySelector('.cm-editor') as Element).backgroundColor
-  }));
-  expect(colors.editor).toBe(colors.dock);
+  // 编辑器底色走凹陷区 --bg，工作台面板走 --surface，不再出现 oneDark 更亮的“抽屉”
+  const colors = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    document.body.appendChild(probe);
+    probe.style.backgroundColor = 'var(--surface)';
+    const dockToken = getComputedStyle(probe).backgroundColor;
+    probe.style.backgroundColor = 'var(--bg)';
+    const editorToken = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return {
+      dock: getComputedStyle(document.querySelector('.workbench') as Element).backgroundColor,
+      editor: getComputedStyle(document.querySelector('.cm-editor') as Element).backgroundColor,
+      dockToken,
+      editorToken
+    };
+  });
+  expect(colors.editor).toBe(colors.editorToken);
+  expect(colors.dock).toBe(colors.dockToken);
 });
 
 test('保留后编辑器不再标绿，只剩可读内容', async ({ page }) => {
