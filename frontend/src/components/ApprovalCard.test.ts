@@ -51,31 +51,35 @@ describe('ApprovalCard', () => {
     copyMock.mockResolvedValue(undefined);
   });
 
-  it('渲染风险、文件名与操作按钮', () => {
+  it('渲染风险、文件名与操作按钮，默认不展开详情', () => {
     const wrapper = mountCard();
-    expect(wrapper.text()).toContain('需要你确认');
-    expect(wrapper.text()).toContain('写入文件');
+    expect(wrapper.find('.approval-action').text()).toBe('写入文件');
     expect(wrapper.find('.file-name').text()).toBe('demo.ts');
-    expect(wrapper.findAll('.approval-btn').map((b) => b.text())).toEqual(['拒绝D', '允许A']);
+    expect(wrapper.findAll('.approval-btn').map((b) => b.text())).toEqual(['拒绝', '允许']);
     expect(wrapper.find('.approval-more-btn').exists()).toBe(true);
+    expect(wrapper.find('.approval-details').exists()).toBe(false);
   });
 
-  it('命令审批展示风险并复制完整命令，不触发展开', async () => {
+  it('命令审批默认只显示单行摘要，展开详情后才能复制完整命令', async () => {
     const command = 'npm run build && npm run test';
     const wrapper = mountCard({
       ...baseApproval,
       tool: 'run_command',
       risk: 'EXECUTE',
-      preview: { kind: 'command', command }
+      preview: { kind: 'command', command, note: 'Shell 模式 · 默认超时 120 秒' }
     } as PendingApproval);
 
-    expect(wrapper.text()).toContain('执行命令');
-    expect(wrapper.find('.approval-cmd').text()).toContain(command);
+    expect(wrapper.find('.approval-action').text()).toBe('执行命令');
+    expect(wrapper.find('.approval-cmd').text()).toBe(command);
+    expect(wrapper.find('.approval-side-effect-note').exists()).toBe(false);
+
+    await wrapper.find('.approval-detail-toggle').trigger('click');
+    expect(wrapper.find('.approval-cmd-full').text()).toBe(command);
+    expect(wrapper.find('.approval-note').text()).toContain('Shell 模式');
     await wrapper.find('.approval-copy-btn').trigger('click');
 
     expect(copyMock).toHaveBeenCalledWith(command);
     expect(wrapper.find('.approval-copy-btn').text()).toBe('已复制');
-    expect(wrapper.find('.approval-cmd').classes()).not.toContain('wrapped');
   });
 
   it('点击允许与拒绝提交对应决策', async () => {

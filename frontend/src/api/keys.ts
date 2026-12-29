@@ -13,6 +13,10 @@ export function testKey(body: { provider: string; apiKey: string; baseUrl?: stri
   return http.post<never, ApiResponse<void>>('/api/keys/test', body).then(unwrap);
 }
 
+export function testSavedKey(id: number): Promise<void> {
+  return http.post<never, ApiResponse<void>>(`/api/keys/${id}/test`).then(unwrap);
+}
+
 export function deleteKey(id: number): Promise<void> {
   return http.delete<never, ApiResponse<void>>(`/api/keys/${id}`).then(unwrap);
 }

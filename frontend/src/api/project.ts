@@ -9,6 +9,13 @@ export function createProject(name: string, description?: string): Promise<Proje
   return http.post<never, ApiResponse<ProjectInfo>>('/api/projects', { name, description }).then(unwrap);
 }
 
+/** 重命名工作区（首次打开项目文件夹时会把默认项目改成文件夹名） */
+export function renameProject(id: number, name: string): Promise<ProjectInfo> {
+  return http
+    .patch<never, ApiResponse<ProjectInfo>>(`/api/projects/${id}`, { name })
+    .then(unwrap);
+}
+
 /** 更新项目自定义指令（空字符串 = 清空） */
 export function updateProjectInstruction(id: number, instruction: string): Promise<ProjectInfo> {
   return http

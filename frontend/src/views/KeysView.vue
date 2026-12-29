@@ -1,12 +1,123 @@
 <template>
-  <div class="page">
-    <div class="page-container">
-      <div class="card">
-        <h3><Icon name="globe" :size="16" /> 联网搜索</h3>
-        <div class="web-search-row">
+  <div class="keys-page">
+    <div class="keys-stack">
+      <section class="card">
+        <div class="card-head">
           <div>
-            <div class="web-search-title">使用 Tavily 检索最新信息</div>
-            <div class="web-search-desc">默认关闭。开启后，模型在需要最新信息时会先检索，并在回答中附来源。</div>
+            <h3><Icon name="key" :size="16" /> API Key 管理</h3>
+            <p class="card-sub">已保存的服务会出现在对话页的模型选择里</p>
+          </div>
+          <span v-if="keys.length" class="count-badge">{{ keys.length }} 个</span>
+        </div>
+
+        <div v-if="loadError" class="inline-alert is-error">加载失败：{{ loadError }}</div>
+        <div v-else-if="keys.length === 0" class="keys-empty">
+          <p class="keys-empty-title">还没有配置 API Key</p>
+          <p class="keys-empty-desc">在下方添加第一个模型服务。DeepSeek、硅基流动等内置服务只需粘贴 Key。</p>
+        </div>
+        <ul v-else class="key-list">
+          <li v-for="k in keys" :key="k.id" class="key-item">
+            <div class="key-item-main">
+              <span class="key-provider">{{ k.provider }}</span>
+              <div class="key-meta">
+                <span class="key-alias">{{ k.alias || k.provider }}</span>
+                <span class="key-url" :title="k.baseUrl || '内置地址'">{{ k.baseUrl || '内置地址' }}</span>
+              </div>
+              <span class="key-time">{{ formatDateTime(k.createTime) }}</span>
+              <div class="key-actions">
+                <el-button
+                  size="small"
+                  :loading="testingId === k.id"
+                  :disabled="testingId !== null || deletingId !== null"
+                  @click="onTestSaved(k)"
+                >测试连接</el-button>
+                <el-button
+                  size="small"
+                  type="danger"
+                  plain
+                  :loading="deletingId === k.id"
+                  :disabled="testingId !== null || deletingId !== null"
+                  @click="onDelete(k.id)"
+                >删除</el-button>
+              </div>
+            </div>
+            <div
+              v-if="rowFeedback && rowFeedback.id === k.id"
+              class="inline-alert key-feedback"
+              :class="rowFeedback.error ? 'is-error' : 'is-success'"
+            >{{ rowFeedback.text }}</div>
+          </li>
+        </ul>
+      </section>
+
+      <section ref="formEl" class="card">
+        <div class="card-head">
+          <div>
+            <h3><Icon name="plus" :size="15" /> 添加新 Key</h3>
+            <p class="card-sub">支持内置服务商与任意 OpenAI 兼容接口</p>
+          </div>
+        </div>
+
+        <div class="key-form">
+          <div class="form-field">
+            <label for="key-provider">服务商</label>
+            <el-select
+              id="key-provider"
+              v-model="provider"
+              filterable
+              allow-create
+              default-first-option
+              class="full-width"
+              placeholder="选择或输入服务商名称"
+            >
+              <el-option v-for="p in providerOptions" :key="p" :label="p" :value="p" />
+            </el-select>
+            <p class="field-hint">可自由输入服务商名称；保存后可在对话页选择它已配置模型里可用的模型。</p>
+          </div>
+
+          <div class="form-field">
+            <label for="key-api-key">API Key</label>
+            <el-input
+              id="key-api-key"
+              v-model.trim="apiKey"
+              type="password"
+              show-password
+              placeholder="sk-..."
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="form-field">
+            <label for="key-base-url">Base URL <span class="optional">可选</span></label>
+            <el-input
+              id="key-base-url"
+              v-model.trim="baseUrl"
+              type="text"
+              placeholder="https://api.example.com/v1"
+            />
+            <p class="field-hint">
+              代理网关 / 私有化部署 / 任意 OpenAI 兼容服务填这里；必须包含版本路径前缀（如 /v1 或 /api/paas/v4），不会自动补全；DeepSeek 等内置厂商可留空。
+            </p>
+          </div>
+
+          <div class="form-field">
+            <label for="key-alias">别名 <span class="optional">可选</span></label>
+            <el-input v-model.trim="alias" id="key-alias" type="text" placeholder="例如：个人账号 / 公司代理" />
+          </div>
+
+          <div class="form-actions">
+            <el-button :loading="testing" :disabled="saving" @click="onTest">测试连接</el-button>
+            <el-button type="primary" :loading="saving" :disabled="testing" @click="onSave">保存 Key</el-button>
+            <span v-if="status" class="form-status" :class="{ 'is-error': statusIsError }">{{ status }}</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <div>
+            <h3><Icon name="globe" :size="16" /> 联网搜索</h3>
+            <p class="card-sub">使用 Tavily 检索最新信息，默认关闭</p>
           </div>
           <el-switch
             v-model="webSearchEnabled"
@@ -18,82 +129,9 @@
         <div class="web-search-status" :class="{ 'is-ready': webSearch.ready }">{{ webSearchStatus }}</div>
         <div class="web-search-actions">
           <a href="https://app.tavily.com" target="_blank" rel="noopener">获取 Tavily Key</a>
-          <button v-if="!webSearch.keyConfigured" class="btn-small" @click="focusTavily">去配置</button>
+          <button v-if="!webSearch.keyConfigured" class="link-btn" @click="focusTavily">去下方添加</button>
         </div>
-      </div>
-
-      <div class="card">
-        <h3><Icon name="key" :size="16" /> API Key 管理</h3>
-        <div v-if="loadError" class="empty-state" style="color: var(--danger)">加载失败: {{ loadError }}</div>
-        <div v-else-if="keys.length === 0" class="empty-state">
-          <div class="empty-state-icon"><Icon name="lock" :size="32" /></div>
-          <div>暂无 API Key</div>
-        </div>
-        <table v-else class="keys-table">
-          <thead>
-            <tr>
-              <th>提供商</th>
-              <th>Base URL</th>
-              <th>别名</th>
-              <th>创建时间</th>
-              <th style="width: 80px">操作</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="k in keys" :key="k.id">
-              <td><span class="key-badge">{{ k.provider }}</span></td>
-              <td class="base-url-cell">{{ k.baseUrl || '内置地址' }}</td>
-              <td>{{ k.alias || '-' }}</td>
-              <td>{{ formatDateTime(k.createTime) }}</td>
-              <td>
-                <button class="btn-small btn-small-danger delete-key-btn" style="padding: 4px 10px; font-size: 12px" @click="onDelete(k.id)">删除</button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="card">
-        <h3><Icon name="plus" :size="15" /> 添加新 Key</h3>
-        <div class="form-row">
-          <label>提供商</label>
-          <input
-            ref="providerInput"
-            v-model.trim="provider"
-            type="text"
-            placeholder="DEEPSEEK / SILICONFLOW / TAVILY / 自定义名称"
-            list="provider-suggestions"
-          >
-          <datalist id="provider-suggestions">
-            <option v-for="p in providerOptions" :key="p" :value="p"></option>
-          </datalist>
-          <small style="color: var(--text-muted); display: block; margin-top: 4px">
-            可自由输入 provider 名称；保存后在「对话」页可从该 provider 已存 Key 对应的可用模型里选择
-          </small>
-        </div>
-        <div class="form-row">
-          <label>Base URL（可选）</label>
-          <input
-            v-model.trim="baseUrl"
-            type="text"
-            placeholder="https://.../v1 或 https://.../compatible-mode/v1（留空使用内置地址）"
-          >
-          <small style="color: var(--text-muted); display: block; margin-top: 4px">
-            代理网关 / 私有化部署 / 任意 OpenAI 兼容服务填这里；需包含版本路径前缀（如 https://.../v1 或 https://.../compatible-mode/v1），不要只填域名；DeepSeek 等内置厂商可留空
-          </small>
-        </div>
-        <div class="form-row">
-          <label>API Key</label>
-          <input v-model.trim="apiKey" type="password" placeholder="sk-...">
-        </div>
-        <div class="form-row">
-          <label>别名（可选）</label>
-          <input v-model.trim="alias" type="text" placeholder="默认Key">
-        </div>
-        <button class="btn-small" style="margin-right: 8px" :disabled="testing" @click="onTest">测试连接</button>
-        <button class="btn-small btn-small-primary" :disabled="saving" @click="onSave">保存 Key</button>
-        <span class="status-text" :class="{ error: statusIsError }">{{ status }}</span>
-      </div>
+      </section>
     </div>
   </div>
 </template>
@@ -110,7 +148,7 @@ import Icon from '../components/Icon.vue';
 
 const keys = ref<KeyInfo[]>([]);
 const loadError = ref('');
-const providerInput = ref<HTMLInputElement | null>(null);
+const formEl = ref<HTMLElement | null>(null);
 const provider = ref('DEEPSEEK');
 const baseUrl = ref('');
 /** provider 建议来自后端内置目录，避免前后端各维护一份名单 */
@@ -121,6 +159,9 @@ const status = ref('');
 const statusIsError = ref(false);
 const saving = ref(false);
 const testing = ref(false);
+const testingId = ref<number | null>(null);
+const deletingId = ref<number | null>(null);
+const rowFeedback = ref<{ id: number; text: string; error: boolean } | null>(null);
 const webSearch = ref<WebSearchState>({ enabled: false, keyConfigured: false, ready: false });
 const webSearchEnabled = ref(false);
 const webSearchLoading = ref(false);
@@ -153,7 +194,7 @@ async function loadKeys() {
     keys.value = await keysApi.listKeys();
     loadError.value = '';
   } catch (e) {
-    loadError.value = (e as Error).message;
+    loadError.value = describeError(e);
   }
 }
 
@@ -175,7 +216,7 @@ async function onToggleWebSearch(value: string | number | boolean) {
     ElMessage.success(webSearch.value.ready ? '已开启联网搜索' : '已关闭联网搜索');
   } catch (e) {
     webSearchEnabled.value = !enabled;
-    ElMessage.error((e as Error).message);
+    ElMessage.error(describeError(e));
   } finally {
     webSearchLoading.value = false;
   }
@@ -184,8 +225,20 @@ async function onToggleWebSearch(value: string | number | boolean) {
 async function focusTavily() {
   provider.value = 'TAVILY';
   await nextTick();
-  providerInput.value?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  providerInput.value?.focus();
+  formEl.value?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  document.getElementById('key-api-key')?.focus();
+}
+
+/** 把后端/网络错误整理成用户能直接照做的说明 */
+function describeError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/Network Error|Failed to fetch|ECONNREFUSED/i.test(msg)) {
+    return '连接失败：无法访问该服务，请检查网络与 Base URL 是否正确';
+  }
+  if (/timeout/i.test(msg)) {
+    return '连接超时：请检查网络或稍后重试';
+  }
+  return msg || '请求失败，请稍后重试';
 }
 
 function setStatus(msg: string, isError = false) {
@@ -206,13 +259,13 @@ async function onSave() {
       alias: alias.value || provider.value,
       baseUrl: baseUrl.value || undefined
     });
-    setStatus('保存成功');
+    setStatus('保存成功，已加入上方列表');
     apiKey.value = '';
     alias.value = '';
     baseUrl.value = '';
     await Promise.all([loadKeys(), loadWebSearch()]);
   } catch (e) {
-    setStatus((e as Error).message, true);
+    setStatus(describeError(e), true);
   } finally {
     saving.value = false;
   }
@@ -223,15 +276,28 @@ async function onTest() {
     setStatus('Key 不能为空', true);
     return;
   }
-  setStatus('正在测试...');
+  setStatus('正在测试连接…');
   testing.value = true;
   try {
     await keysApi.testKey({ provider: provider.value, apiKey: apiKey.value, baseUrl: baseUrl.value || undefined });
     setStatus('连接成功，Key 可用');
   } catch (e) {
-    setStatus((e as Error).message, true);
+    setStatus(describeError(e), true);
   } finally {
     testing.value = false;
+  }
+}
+
+async function onTestSaved(k: KeyInfo) {
+  testingId.value = k.id;
+  rowFeedback.value = null;
+  try {
+    await keysApi.testSavedKey(k.id);
+    rowFeedback.value = { id: k.id, text: '连接成功，Key 可用', error: false };
+  } catch (e) {
+    rowFeedback.value = { id: k.id, text: describeError(e), error: true };
+  } finally {
+    testingId.value = null;
   }
 }
 
@@ -241,63 +307,299 @@ async function onDelete(id: number) {
   } catch {
     return;
   }
+  deletingId.value = id;
+  if (rowFeedback.value?.id === id) rowFeedback.value = null;
   try {
     await keysApi.deleteKey(id);
     await Promise.all([loadKeys(), loadWebSearch()]);
   } catch (e) {
-    ElMessage.error('删除失败: ' + (e as Error).message);
+    ElMessage.error('删除失败: ' + describeError(e));
+  } finally {
+    deletingId.value = null;
   }
 }
 </script>
 
 <style scoped>
-.web-search-row {
+.keys-page {
+  width: 100%;
+}
+
+.keys-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+}
+
+.card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.card-head h3 {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 8px;
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
 }
 
-.web-search-title {
-  font-size: 13px;
-  color: var(--text-primary);
+.card-sub {
+  margin: 4px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  line-height: 1.5;
 }
 
-.web-search-desc {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--text-muted);
+.count-badge {
+  flex-shrink: 0;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.keys-empty {
+  padding: 16px 14px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  text-align: center;
+}
+
+.keys-empty-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.keys-empty-desc {
+  margin: 4px 0 0;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.key-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.key-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.key-item-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.key-provider {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+.key-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.key-alias {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key-url {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key-time {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.key-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.key-feedback {
+  margin: 0 12px 10px;
+}
+
+.inline-alert {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.inline-alert.is-error {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.inline-alert.is-success {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.key-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.form-field label {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.optional {
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+.full-width {
+  width: 100%;
+}
+
+.field-hint {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  line-height: 1.55;
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.form-status {
+  font-size: var(--fs-xs);
+  color: var(--success);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.form-status.is-error {
+  flex-basis: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 
 .web-search-status {
-  margin-top: 12px;
-  font-size: 12px;
-  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  line-height: 1.5;
 }
 
 .web-search-status.is-ready {
-  color: var(--success, #22c55e);
+  color: var(--success);
 }
 
 .web-search-actions {
   display: flex;
   align-items: center;
   gap: 12px;
-  margin-top: 10px;
-  font-size: 12px;
+  margin-top: 8px;
+  font-size: var(--fs-xs);
 }
 
 .web-search-actions a {
-  color: var(--accent, #3b82f6);
+  color: var(--primary);
   text-decoration: none;
 }
 
-.base-url-cell {
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  color: var(--text-muted);
+.web-search-actions a:hover {
+  text-decoration: underline;
+}
+
+.link-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 720px) {
+  .key-item-main {
+    flex-wrap: wrap;
+  }
+
+  .key-time {
+    margin-left: auto;
+  }
+
+  .key-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 </style>

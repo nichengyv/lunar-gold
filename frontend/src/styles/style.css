@@ -1651,6 +1651,24 @@ input[type="file"]:hover { border-color: var(--primary); }
     border-radius: 6px;
     border: 1px solid var(--border);
 }
+/* 权限模式下拉：每一项带一行说明，避免三档风险边界不透明 */
+.permission-option {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    line-height: 1.35;
+    padding: 2px 0;
+}
+.permission-option-title {
+    font-size: var(--fs-sm);
+    color: var(--text);
+    font-weight: 600;
+}
+.permission-option-desc {
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    white-space: normal;
+}
 .attachment-chip .chip-name {
     max-width: 180px;
     overflow: hidden;

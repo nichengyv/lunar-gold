@@ -50,6 +50,16 @@ public class ProjectController {
         return ApiResponse.success(null);
     }
 
+    /** 重命名工作区（首次打开项目文件夹时会把默认项目改成文件夹名） */
+    @PatchMapping("/{id}")
+    public ApiResponse<ProjectSummary> rename(@PathVariable Long id, @RequestBody RenameRequest request) {
+        Project project = projectService.rename(CurrentUser.requireId(), id, request == null ? null : request.name());
+        return ApiResponse.success(ProjectSummary.from(project));
+    }
+
+    public record RenameRequest(String name) {
+    }
+
     /** 更新项目自定义指令：空字符串 = 清空 */
     @PatchMapping("/{id}/instruction")
     public ApiResponse<ProjectSummary> updateInstruction(@PathVariable Long id,

@@ -308,6 +308,22 @@ public class ApiKeyService {
         testConnection(provider, plainKey, null);
     }
 
+    /** 用已保存的 Key 测试连接：解密只发生在内存里，不回传给前端 */
+    public void testSavedKey(Long userId, Long keyId) {
+        UserApiKey key = repo.findById(keyId)
+                .filter((k) -> userId != null && userId.equals(k.getUserId()))
+                .orElseThrow(() -> new BusinessException("API Key 不存在"));
+        try {
+            String plainKey = aesUtil.decrypt(key.getEncryptedKey());
+            testConnection(key.getProvider(), plainKey, key.getBaseUrl());
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("已保存 Key 测试连接失败 [keyId={}, provider={}]: {}", keyId, key.getProvider(), e.getMessage());
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "连接失败: " + e.getMessage());
+        }
+    }
+
     /**
      * 测试连接（支持自定义 base-url）。
      *
@@ -346,9 +362,29 @@ public class ApiKeyService {
         try (okhttp3.Response resp = newOkhttp().newCall(builder.build()).execute()) {
             if (!resp.isSuccessful()) {
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                        provider + " 鉴权失败（HTTP " + resp.code() + "），请检查 Key 与 base-url 是否正确");
+                        describeOpenAiCompatFailure(provider, resp.code()));
             }
         }
+    }
+
+    /** 把 HTTP 状态码翻译成用户能直接照做的排查提示，避免所有错误都只说“鉴权失败” */
+    private String describeOpenAiCompatFailure(String provider, int statusCode) {
+        if (statusCode == 401 || statusCode == 403) {
+            return provider + " 鉴权失败（HTTP " + statusCode + "）：API Key 无效或已过期，请重新复制完整 Key";
+        }
+        if (statusCode == 402) {
+            return provider + " 账户余额不足（HTTP 402）：请到服务商控制台充值，或更换一个可用 Key";
+        }
+        if (statusCode == 404) {
+            return provider + " 接口地址不存在（HTTP 404）：请检查 Base URL 是否包含版本前缀（如 /v1 或 /api/paas/v4）";
+        }
+        if (statusCode == 429) {
+            return provider + " 请求被限流或额度不足（HTTP 429）：请稍后重试，并检查账户余额与限流策略";
+        }
+        if (statusCode >= 500) {
+            return provider + " 服务暂时不可用（HTTP " + statusCode + "）：请稍后重试，或检查服务端状态页";
+        }
+        return provider + " 测试失败（HTTP " + statusCode + "）：请检查 Key、Base URL 与模型服务配置";
     }
 
     /** Tavily：发一次最简 search */

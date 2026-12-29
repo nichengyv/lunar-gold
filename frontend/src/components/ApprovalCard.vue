@@ -2,9 +2,9 @@
 /**
  * 危险工具审批卡片。
  *
- * 参考主流 Agent（Trae / Cursor / Claude Code）的做法：审批提示只回答三件事
- * 「做什么、动哪个文件、改了多少行」，内容默认不展开——需要细看时再点「查看改动」，
- * 避免把整段源码塞进审批卡片。
+ * 参考 Claude Code / Cursor 的单行确认条：默认只回答「做什么、动哪个目标」，
+ * 右侧直接给「拒绝 / 允许 / 更多」；完整命令、diff、沙箱说明与可撤回边界全部收进详情，
+ * 需要细看时再展开，避免审批卡片本身变成一块横幅。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
@@ -25,7 +25,7 @@ const chat = useChatStore();
 
 /** 详情默认折叠：卡片上只给摘要 */
 const expanded = ref(false);
-/** 更多操作菜单：默认收起，避免三个按钮并排堆叠 */
+/** 更多操作菜单：默认收起，避免按钮并排堆叠 */
 const moreOpen = ref(false);
 const moreRef = ref<HTMLElement | null>(null);
 const commandCopied = ref(false);
@@ -51,6 +51,10 @@ const pathParts = computed(() => {
 });
 
 const hasStats = computed(() => (preview.value?.additions ?? 0) > 0 || (preview.value?.deletions ?? 0) > 0);
+const isFilePreview = computed(
+  () => preview.value?.kind === 'write' || preview.value?.kind === 'edit' || preview.value?.kind === 'delete'
+);
+const canExpand = computed(() => !isResolved.value && !!preview.value);
 
 /** P5-10-4：读屏名称只保留动作与目标，不把整段 diff 读出来 */
 const cardLabel = computed(() => {
@@ -106,10 +110,18 @@ function respondRemember() {
   respond('APPROVE', true);
 }
 
+function toggleExpanded() {
+  if (!canExpand.value) return;
+  expanded.value = !expanded.value;
+}
+
 watch(
   () => props.approval.resolved,
   (val) => {
-    if (val !== undefined) scheduleAutoDismiss();
+    if (val !== undefined) {
+      expanded.value = false;
+      scheduleAutoDismiss();
+    }
   }
 );
 
@@ -177,69 +189,61 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 <template>
   <div
     class="approval-card"
-    :class="{ resolved: isResolved, selected: selected && !isResolved }"
+    :class="{ resolved: isResolved, selected: selected && !isResolved, expanded }"
     role="group"
     :aria-label="cardLabel"
     @click="emit('select')"
   >
-    <div class="approval-head">
+    <div class="approval-row">
       <Icon
         :name="isResolved ? (approval.resolved === 'APPROVE' ? 'check-circle' : 'x-circle') : 'shield'"
-        :size="13"
+        :size="14"
         class="approval-icon"
+        :class="{ 'is-destructive': !isResolved && approval.risk === 'DESTRUCTIVE' }"
       />
-      <span class="approval-title">{{ isResolved ? resultLabel : '需要你确认' }}</span>
-      <button class="approval-close" title="关闭" aria-label="关闭审批卡片" @click="close">×</button>
-    </div>
+      <span class="approval-action">{{ riskLabel }}</span>
 
-    <div v-if="!isResolved" class="approval-body">
-      <!-- 命令：先标明动作，再展示完整命令；复制不会触发展开 -->
-      <template v-if="preview?.kind === 'command'">
-        <div class="approval-command-meta">
-          <span class="approval-action">{{ riskLabel }}</span>
-          <button class="link-btn approval-copy-btn" :disabled="!preview.command" @click.stop="copyCommand">
-            {{ commandCopied ? '已复制' : '复制完整命令' }}
-          </button>
-        </div>
-        <div class="approval-cmd" :class="{ wrapped: expanded }" @click="expanded = !expanded">
-          <span class="cmd-prefix">$</span>{{ preview.command || '（空命令）' }}
-        </div>
-        <div v-if="preview.note" class="approval-note">{{ preview.note }}</div>
-        <!-- 不可撤回边界只在真正做决策的审批处提示一次，时间线不再每条命令重复 -->
-        <div class="approval-side-effect-note">仅工作区文本文件改动可撤回，其他副作用不可撤回</div>
-      </template>
+      <!-- 命令：单行摘要，点击或在详情里看完整命令 -->
+      <button
+        v-if="preview?.kind === 'command'"
+        type="button"
+        class="approval-target approval-cmd"
+        :title="preview.command || '空命令'"
+        @click.stop="toggleExpanded"
+      >
+        {{ preview.command || '（空命令）' }}
+      </button>
 
-      <!-- 文件类：摘要一行；内容默认折叠，点「查看改动」才展开 -->
-      <template v-else-if="preview?.kind === 'write' || preview?.kind === 'edit' || preview?.kind === 'delete'">
-        <div class="approval-file">
-          <span class="approval-action">{{ riskLabel }}</span>
-          <span class="meta-sep">·</span>
-          <Icon :name="preview.kind === 'delete' ? 'trash' : 'file'" :size="12" class="file-icon" />
-          <span v-if="pathParts.dir" class="file-dir" :title="preview.path">{{ pathParts.dir }}/</span>
-          <span class="file-name">{{ pathParts.name || '（未提供路径）' }}</span>
-          <span v-if="preview.newFile" class="badge new">新建</span>
-          <span v-if="hasStats" class="badge add">+{{ preview.additions ?? 0 }}</span>
-          <span v-if="hasStats" class="badge del">−{{ preview.deletions ?? 0 }}</span>
-          <button v-if="diffLines.length" class="link-btn" @click="expanded = !expanded">
-            {{ expanded ? '收起' : preview.kind === 'delete' ? '查看将删除的内容' : '查看改动' }}
-          </button>
-        </div>
-        <div v-if="expanded && diffLines.length" class="approval-diff">
-          <div v-for="(line, i) in diffLines" :key="i" class="diff-line" :class="line.type">{{ line.text }}</div>
-        </div>
-      </template>
+      <!-- 文件：目录 + 文件名 + 增删行数；完整路径与 diff 在详情里 -->
+      <button
+        v-else-if="isFilePreview"
+        type="button"
+        class="approval-target approval-file"
+        :title="preview?.path || ''"
+        @click.stop="toggleExpanded"
+      >
+        <Icon :name="preview?.kind === 'delete' ? 'trash' : 'file'" :size="12" class="file-icon" />
+        <span v-if="pathParts.dir" class="file-dir">{{ pathParts.dir }}/</span>
+        <span class="file-name">{{ pathParts.name || '（未提供路径）' }}</span>
+        <span v-if="preview?.newFile" class="badge new">新建</span>
+        <span v-if="hasStats" class="badge add">+{{ preview?.additions ?? 0 }}</span>
+        <span v-if="hasStats" class="badge del">−{{ preview?.deletions ?? 0 }}</span>
+      </button>
 
-      <template v-else>
-        <div class="approval-note">{{ preview?.note || '工具参数无法解析' }}</div>
-      </template>
-    </div>
+      <span v-else class="approval-target is-plain">{{ preview?.note || '工具参数无法解析' }}</span>
 
-    <div class="approval-actions">
+      <span class="approval-fill"></span>
+
       <template v-if="!isResolved">
-        <button class="approval-btn" @click="respond('REJECT')">拒绝<span class="approval-kbd">D</span></button>
-        <button class="approval-btn primary" @click="respond('APPROVE')">允许<span class="approval-kbd">A</span></button>
+        <button type="button" class="approval-btn" title="拒绝（快捷键 D）" @click.stop="respond('REJECT')">
+          拒绝
+        </button>
+        <button type="button" class="approval-btn primary" title="允许（快捷键 A）" @click.stop="respond('APPROVE')">
+          允许
+        </button>
         <div ref="moreRef" class="approval-more">
           <button
+            type="button"
             class="approval-more-btn"
             title="更多选项"
             aria-label="更多审批选项"
@@ -250,78 +254,145 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
             ⋯
           </button>
           <div v-if="moreOpen" class="approval-menu" role="menu">
-            <button class="approval-menu-item" role="menuitem" @click.stop="respondRemember">本会话总是允许</button>
+            <button type="button" class="approval-menu-item" role="menuitem" @click.stop="respondRemember">
+              本会话总是允许
+            </button>
           </div>
         </div>
+        <button
+          v-if="preview"
+          type="button"
+          class="approval-icon-btn approval-detail-toggle"
+          :title="expanded ? '收起详情' : '查看详情'"
+          :aria-label="expanded ? '收起审批详情' : '查看审批详情'"
+          :aria-expanded="expanded"
+          @click.stop="toggleExpanded"
+        >
+          <Icon name="chevron-down" :size="14" />
+        </button>
+        <button type="button" class="approval-close" title="关闭" aria-label="关闭审批卡片" @click.stop="close">
+          ×
+        </button>
       </template>
-      <button v-else class="approval-btn" :disabled="true">{{ resultLabel }}</button>
+      <button v-else type="button" class="approval-btn resolved-btn" disabled>{{ resultLabel }}</button>
+    </div>
+
+    <div v-if="!isResolved && expanded" class="approval-details">
+      <template v-if="preview?.kind === 'command'">
+        <div class="approval-detail-head">
+          <span class="approval-detail-label">完整命令</span>
+          <button
+            type="button"
+            class="link-btn approval-copy-btn"
+            :disabled="!preview.command"
+            @click.stop="copyCommand"
+          >
+            {{ commandCopied ? '已复制' : '复制完整命令' }}
+          </button>
+        </div>
+        <pre class="approval-cmd-full">{{ preview.command || '（空命令）' }}</pre>
+        <div v-if="preview.note" class="approval-note">{{ preview.note }}</div>
+        <div class="approval-side-effect-note">仅工作区文本文件改动可撤回，其他副作用不可撤回</div>
+      </template>
+
+      <template v-else-if="isFilePreview">
+        <div class="approval-detail-head">
+          <span class="approval-full-path">{{ preview?.path || '（未提供路径）' }}</span>
+        </div>
+        <div v-if="diffLines.length" class="approval-diff">
+          <div v-for="(line, i) in diffLines" :key="i" class="diff-line" :class="line.type">{{ line.text }}</div>
+        </div>
+        <div class="approval-side-effect-note">仅工作区文本文件改动可撤回，其他副作用不可撤回</div>
+      </template>
+
+      <template v-else>
+        <div class="approval-note">{{ preview?.note || '工具参数无法解析' }}</div>
+      </template>
     </div>
   </div>
 </template>
 
 <style scoped>
 .approval-card {
-  background: var(--surface-2);
-  border: 1px solid var(--warning);
-  border-radius: var(--radius-sm);
-  margin: 0 20px 6px;
-  padding: 8px 10px;
+  box-sizing: border-box;
+  width: 440px;
+  max-width: 100%;
+  min-width: min(320px, 100%);
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
   flex-shrink: 0;
   transition: opacity .2s, border-color .2s, background .2s, box-shadow .2s;
 }
 /* P5-10-2：当前选中项用主色描边，亮暗主题都保持可读 */
 .approval-card.selected {
   border-color: var(--primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 30%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent), var(--shadow-pop);
 }
 .approval-card.resolved {
   border-color: var(--border);
-  background: var(--surface);
+  box-shadow: var(--shadow);
   opacity: 0.7;
 }
-.approval-card.resolved .approval-title {
-  text-decoration: line-through;
-  color: var(--text-secondary);
-}
-.approval-head {
+
+.approval-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--fs-sm);
+  min-height: 30px;
+  min-width: 0;
 }
-.approval-icon { color: var(--warning); }
+.approval-icon {
+  flex-shrink: 0;
+  color: var(--warning);
+}
+.approval-icon.is-destructive { color: var(--danger); }
 .approval-card.resolved .approval-icon { color: var(--text-tertiary); }
-.approval-title { font-weight: 600; color: var(--text); }
-.approval-action { color: var(--text-secondary); flex-shrink: 0; }
-.meta-sep { color: var(--text-tertiary); flex-shrink: 0; }
-.approval-close {
-  margin-left: auto;
-  background: none;
-  border: none;
-  color: var(--text-tertiary);
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 0 2px;
-  opacity: 0;
-  transition: opacity .15s, color .15s;
+.approval-action {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
 }
-.approval-card:hover .approval-close,
-.approval-card.resolved .approval-close { opacity: 1; }
-.approval-close:hover { color: var(--danger); }
 
-.approval-body { margin: 7px 0 8px; }
-
-.approval-file {
-  display: flex;
+.approval-target {
+  display: inline-flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  font-size: var(--fs-xs);
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+button.approval-target:hover { color: var(--primary); }
+.approval-cmd {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.approval-target.is-plain {
+  color: var(--text-secondary);
+  font-family: inherit;
+  cursor: default;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.approval-file {
+  overflow: hidden;
+  white-space: nowrap;
 }
 .file-icon { color: var(--text-tertiary); flex-shrink: 0; }
 .file-dir {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--text-tertiary);
   direction: rtl;
   text-align: left;
@@ -332,78 +403,173 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   flex-shrink: 1;
 }
 .file-name {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--text);
   white-space: nowrap;
   flex-shrink: 0;
 }
+button.approval-file:hover .file-name { color: var(--primary); }
 .badge {
   flex-shrink: 0;
   border-radius: 4px;
-  padding: 0 5px;
-  font-size: 11px;
+  padding: 0 4px;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
 .badge.new { background: color-mix(in srgb, var(--primary) 14%, transparent); color: var(--primary); }
 .badge.add { background: color-mix(in srgb, var(--success) 14%, transparent); color: var(--success); }
 .badge.del { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
 
+.approval-fill {
+  flex: 1;
+  min-width: 4px;
+}
+
+.approval-btn {
+  flex-shrink: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .15s, color .15s;
+}
+.approval-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.approval-btn.primary {
+  padding: 0 14px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 500;
+}
+.approval-btn.primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  color: var(--on-primary);
+}
+.approval-btn:disabled {
+  cursor: default;
+  opacity: 0.7;
+  text-decoration: line-through;
+}
+
+.approval-icon-btn {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.approval-icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+.approval-detail-toggle :deep(svg) {
+  transition: transform .15s;
+}
+.approval-card.expanded .approval-detail-toggle :deep(svg) {
+  transform: rotate(180deg);
+}
+
+.approval-close {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity .15s, color .15s, background .15s;
+}
+.approval-card:hover .approval-close,
+.approval-card.resolved .approval-close { opacity: 1; }
+.approval-close:hover { color: var(--danger); background: var(--surface-hover); }
+
+.approval-details {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.approval-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.approval-detail-label {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+.approval-full-path {
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-xs);
+  word-break: break-all;
+}
 .link-btn {
-  margin-left: auto;
   flex-shrink: 0;
   background: none;
   border: none;
   padding: 0 2px;
   color: var(--primary);
-  font-size: 11px;
+  font-family: inherit;
+  font-size: var(--fs-xs);
   cursor: pointer;
 }
 .link-btn:hover { text-decoration: underline; }
-
-.approval-command-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 5px;
-  font-size: var(--fs-xs);
-}
-.approval-copy-btn:disabled {
+.link-btn:disabled {
   color: var(--text-tertiary);
   cursor: default;
   text-decoration: none;
 }
 
-.approval-cmd {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+.approval-cmd-full {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
   color: var(--text);
-  background: var(--surface);
-  border-radius: 5px;
-  padding: 6px 8px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  cursor: pointer;
-}
-.approval-cmd.wrapped {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-xs);
+  line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-all;
-  cursor: default;
-}
-.cmd-prefix {
-  color: var(--text-tertiary);
-  margin-right: 5px;
 }
 
 .approval-diff {
-  margin-top: 7px;
-  background: var(--surface);
-  border-radius: 5px;
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
   padding: 5px 0;
   max-height: 160px;
   overflow-y: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: var(--fs-xs);
   line-height: 1.55;
 }
 .diff-line {
@@ -412,97 +578,58 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
   word-break: break-all;
   color: var(--text-secondary);
 }
-.diff-line.add { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
-.diff-line.del { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.diff-line.add { background: var(--diff-add-bg); color: var(--success); }
+.diff-line.del { background: var(--diff-del-bg); color: var(--danger); }
 .diff-line.hunk { color: var(--text-tertiary); }
 .diff-line.note { color: var(--text-tertiary); font-style: italic; }
 
-.approval-note {
-  margin-top: 5px;
-  font-size: 11px;
-  color: var(--text-tertiary);
-}
-
+.approval-note,
 .approval-side-effect-note {
-  margin-top: 4px;
-  font-size: 11px;
   color: var(--text-tertiary);
-  line-height: 1.4;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
 }
 
-.approval-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-}
-.approval-btn {
-  padding: 3px 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  border-radius: 5px;
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  cursor: pointer;
-}
-.approval-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
-.approval-btn:disabled {
-  cursor: default;
-  opacity: 0.6;
-  text-decoration: line-through;
-}
-.approval-btn.primary {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--on-primary);
-}
-.approval-btn.primary:hover { opacity: 0.9; color: var(--on-primary); }
-/* P5-10：按钮上的键位提示，弱化显示不抢视觉 */
-.approval-kbd {
-  margin-left: 5px;
-  padding: 0 4px;
-  border: 1px solid currentColor;
-  border-radius: 3px;
-  font-size: 10px;
-  line-height: 14px;
-  opacity: 0.55;
-}
 /* 更多选项：低频操作收进菜单，不占主操作位 */
-.approval-more { position: relative; display: flex; }
+.approval-more { position: relative; display: flex; flex-shrink: 0; }
 .approval-more-btn {
-  padding: 3px 7px;
-  border: 1px solid transparent;
-  background: none;
-  border-radius: 5px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-sm);
   color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  line-height: 1.4;
+  font-size: var(--fs-sm);
+  line-height: 1;
   cursor: pointer;
 }
-.approval-more-btn:hover { border-color: var(--border); color: var(--text); }
+.approval-more-btn:hover { background: var(--surface-hover); color: var(--text); }
 .approval-menu {
   position: absolute;
   right: 0;
-  bottom: calc(100% + 4px);
-  min-width: 132px;
+  bottom: calc(100% + 6px);
+  min-width: 140px;
   padding: 4px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, .18);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
   z-index: 20;
 }
 .approval-menu-item {
   display: block;
   width: 100%;
-  padding: 5px 8px;
+  padding: 6px 8px;
   border: none;
   border-radius: 4px;
   background: none;
   color: var(--text);
+  font-family: inherit;
   font-size: var(--fs-xs);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
 }
-.approval-menu-item:hover { background: var(--surface-2); }
+.approval-menu-item:hover { background: var(--surface-hover); }
 </style>

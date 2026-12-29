@@ -70,6 +70,44 @@ test('圆脸切换输入气泡，保留草稿和全部控制按钮', async ({ pa
   await expect(input).toBeFocused();
 });
 
+test('桌宠可拖动：拖动时气泡收起，松手展开并记住位置', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockApi(page);
+  await page.goto('/chat');
+
+  const face = page.locator('.composer-face');
+  const bubble = page.locator('.composer-bubble');
+  await expect(bubble).toBeVisible();
+  const before = (await face.boundingBox())!;
+  const startX = before.x + before.width / 2;
+  const startY = before.y + before.height / 2;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX - 260, startY - 160, { steps: 6 });
+  await expect(bubble).toHaveCount(0);
+  await expect(face).toHaveClass(/is-dragging/);
+  await page.mouse.up();
+  await expect(bubble).toBeVisible();
+  await expect(face).not.toHaveClass(/is-dragging/);
+  expect(await face.getAttribute('aria-label')).toBe('收起输入框');
+
+  await page.waitForTimeout(300);
+  const after = (await face.boundingBox())!;
+  expect(after.x).toBeLessThan(before.x - 200);
+  expect(after.y).toBeLessThan(before.y - 100);
+
+  // 位置持久化：刷新后桌宠仍在拖动后的位置，输入气泡贴在新锚点旁
+  await page.reload();
+  await expect(bubble).toBeVisible();
+  await page.waitForTimeout(500);
+  const reloadedFace = (await face.boundingBox())!;
+  expect(Math.abs(reloadedFace.x - after.x)).toBeLessThanOrEqual(2);
+  expect(Math.abs(reloadedFace.y - after.y)).toBeLessThanOrEqual(2);
+  const reloadedBubble = (await bubble.boundingBox())!;
+  expect(reloadedBubble.x + reloadedBubble.width).toBeLessThanOrEqual(reloadedFace.x);
+  expect(reloadedBubble.x).toBeGreaterThanOrEqual(0);
+});
+
 test('气泡宽度不随会话区域缩放变化', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockApi(page);

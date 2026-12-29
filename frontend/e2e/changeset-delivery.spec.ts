@@ -62,7 +62,7 @@ test('展开只列文件，点整行在工作台打开并显示路径', async ({
   const drawer = card.locator('.pfc-drawer');
   const drawerBox = await drawer.boundingBox();
   const expandedHeaderBox = await card.locator('.pfc-header').boundingBox();
-  const composerBox = await page.locator('.composer-dock').boundingBox();
+  const composerBox = await page.locator('.composer-bubble').boundingBox();
   expect(drawerBox!.x).toBeGreaterThan(expandedHeaderBox!.x + expandedHeaderBox!.width);
   expect(drawerBox!.x + drawerBox!.width).toBeLessThanOrEqual(composerBox!.x + 1);
   await page.screenshot({ path: 'test-results/review-drawer-desktop.png', fullPage: true });

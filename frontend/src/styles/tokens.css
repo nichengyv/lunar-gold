@@ -80,6 +80,13 @@
     --warning-bg: #fff4e0;
     --accent: #6366f1;
 
+    /* ---- 金月桌宠（品牌金，明暗主题共用） ---- */
+    --brand-gold: #f5c451;
+    --brand-gold-face: #f5b940;
+    --brand-gold-hover: #f8c65a;
+    --brand-gold-active: #e8a92a;
+    --brand-gold-ink: #3c2b16;
+
     /* ---- 代码 / diff / 骨架屏 ---- */
     --code-bg: #f6f8fa;
     --code-border: #e5e7eb;

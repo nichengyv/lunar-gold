@@ -65,4 +65,11 @@ public class ApiKeyController {
         apiKeyService.testConnection(body.get("provider"), body.get("apiKey"), body.get("baseUrl"));
         return ApiResponse.success(null);
     }
+
+    /** 测试已保存的 Key 是否仍可用（不重新输入明文 Key） */
+    @PostMapping("/{id}/test")
+    public ApiResponse<Void> testSavedKey(@PathVariable Long id) {
+        apiKeyService.testSavedKey(CurrentUser.requireId(), id);
+        return ApiResponse.success(null);
+    }
 }

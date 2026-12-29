@@ -29,15 +29,6 @@
         <div class="ws-section-header">
           <span class="ws-section-plain">任务</span>
           <div class="ws-section-actions">
-            <button
-              v-if="hasLocalWorkspace"
-              class="ws-action"
-              title="项目资源管理器"
-              aria-label="项目资源管理器"
-              @click="explorerOpen = true"
-            >
-              <Icon name="folder" :size="14" />
-            </button>
             <button class="ws-action" title="搜索工作区/任务" aria-label="搜索工作区或任务" @click="wsSearchOpen = !wsSearchOpen">
               <Icon name="search" :size="14" />
             </button>
@@ -748,13 +739,29 @@ async function closeEditorBeforeProjectSwitch(): Promise<boolean> {
   return true;
 }
 
+/** 当前任务生成中时，给用户一条明确出路：停止当前任务并继续切换/新建 */
+async function stopAndProceed(actionLabel: string): Promise<boolean> {
+  try {
+    await ElMessageBox.confirm(
+      `当前任务还在生成中。停止当前任务并${actionLabel}？未完成的生成内容会保留在会话里。`,
+      '停止当前任务',
+      {
+        type: 'warning',
+        confirmButtonText: `停止并${actionLabel}`,
+        cancelButtonText: '取消'
+      }
+    );
+  } catch {
+    return false;
+  }
+  chat.stopGenerating();
+  return true;
+}
+
 /** 点击工作区行：切换为当前工作区并展开/收起其会话 */
 async function onWorkspaceClick(p: ProjectInfo) {
-  if (chat.isProcessing && p.id !== project.currentProjectId) {
-    ElMessage.warning('当前回答还在生成中，请稍后再切换工作区');
-    return;
-  }
   if (p.id !== project.currentProjectId) {
+    if (chat.isProcessing && !(await stopAndProceed('切换工作区'))) return;
     if (!(await closeEditorBeforeProjectSwitch())) return;
     project.setCurrent(p.id);
     chat.onProjectChanged();
@@ -770,10 +777,7 @@ async function onWorkspaceCommand(command: string, p: ProjectInfo) {
   if (command === 'settings') {
     // 设置针对当前工作区：不是当前工作区时先切过去，保证弹窗里的内容对得上
     if (p.id !== project.currentProjectId) {
-      if (chat.isProcessing) {
-        ElMessage.warning('当前回答还在生成中，请稍后再切换工作区');
-        return;
-      }
+      if (chat.isProcessing && !(await stopAndProceed('切换工作区'))) return;
       if (!(await closeEditorBeforeProjectSwitch())) return;
       project.setCurrent(p.id);
       chat.onProjectChanged();
@@ -793,10 +797,7 @@ function onSessionCommand(command: string, id: number, title?: string) {
 
 /** 在指定工作区下新建会话（先切到该工作区，避免会话落到别的项目里） */
 async function onNewSessionIn(p: ProjectInfo) {
-  if (chat.isProcessing) {
-    ElMessage.warning('当前回答还在生成中，请稍后再新建任务');
-    return;
-  }
+  if (chat.isProcessing && !(await stopAndProceed('新建任务'))) return;
   if (p.id !== project.currentProjectId) {
     if (!(await closeEditorBeforeProjectSwitch())) return;
     project.setCurrent(p.id);
@@ -837,10 +838,7 @@ async function pickFolderFor(target: 'new' | 'settings') {
 }
 
 async function onCreateWorkspace() {
-  if (chat.isProcessing) {
-    ElMessage.warning('当前回答还在生成中，请稍后再新建工作区');
-    return;
-  }
+  if (chat.isProcessing && !(await stopAndProceed('新建工作区'))) return;
   openWorkspaceDialog();
 }
 
@@ -885,10 +883,7 @@ function onNewSession() {
 async function onSwitchSession(id: number, p?: ProjectInfo) {
   // 侧栏可以点开任意工作区下的会话，先把工作区切过去，避免上下文串味
   if (p && p.id !== project.currentProjectId) {
-    if (chat.isProcessing) {
-      ElMessage.warning('当前回答还在生成中，请稍后再切换任务');
-      return;
-    }
+    if (chat.isProcessing && !(await stopAndProceed('切换任务'))) return;
     if (!(await closeEditorBeforeProjectSwitch())) return;
     project.setCurrent(p.id);
     chat.onProjectChanged();
@@ -901,10 +896,7 @@ async function onSwitchSession(id: number, p?: ProjectInfo) {
 
 /** 正文命中项：切到对应工作区/会话，并滚动到命中的那条消息 */
 async function onOpenContentHit(hit: MessageSearchHit) {
-  if (chat.isProcessing) {
-    ElMessage.warning('当前回答还在生成中，请稍后再打开其他任务');
-    return;
-  }
+  if (chat.isProcessing && !(await stopAndProceed('打开其他任务'))) return;
   const p = project.projects.find((x) => x.id === hit.projectId);
   await onSwitchSession(hit.sessionId, p);
   // 放到切换完成之后设置：ChatView 收到定位目标时消息已经加载好，才能滚动到具体那一条

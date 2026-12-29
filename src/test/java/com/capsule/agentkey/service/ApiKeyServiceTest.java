@@ -62,6 +62,15 @@ class ApiKeyServiceTest {
     }
 
     @Test
+    void 测试已保存Key时越权或不存在的Key直接拒绝() {
+        UserApiKey other = key("DEEPSEEK", null);
+        other.setId(9L);
+        when(repo.findById(9L)).thenReturn(Optional.of(other));
+        assertThrows(BusinessException.class, () -> service.testSavedKey(2L, 9L));
+        assertThrows(BusinessException.class, () -> service.testSavedKey(1L, 404L));
+    }
+
+    @Test
     void 请求未指定provider时有DeepSeekKey优先DeepSeek() {
         when(repo.findByUserId(1L)).thenReturn(List.of(
                 key("SILICONFLOW", null), key("DEEPSEEK", null)));

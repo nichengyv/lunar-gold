@@ -1,23 +1,26 @@
 <template>
   <div class="page settings-page">
     <div class="settings-layout">
-      <!-- 左侧 tab 导航 -->
-      <nav class="settings-nav">
-        <button
-          v-for="tab in tabs"
-          :key="tab.id"
-          class="nav-item"
-          :class="{ active: activeTab === tab.id }"
-          @click="activeTab = tab.id"
-        >
-          <Icon :name="tab.icon" :size="15" />
-          <span>{{ tab.label }}</span>
-        </button>
-        <div class="nav-spacer"></div>
-        <div class="nav-version">Lunar Gold {{ displayVersion }}</div>
-      </nav>
+      <!-- 单列布局：设置分类横向排列，不再嵌套第二列侧栏 -->
+      <header class="settings-header">
+        <div class="settings-heading-row">
+          <h1 class="settings-heading">设置</h1>
+          <span class="settings-version">Lunar Gold {{ displayVersion }}</span>
+        </div>
+        <nav class="settings-nav" aria-label="设置分类">
+          <button
+            v-for="tab in tabs"
+            :key="tab.id"
+            class="nav-item"
+            :class="{ active: activeTab === tab.id }"
+            @click="activeTab = tab.id"
+          >
+            <Icon :name="tab.icon" :size="14" />
+            <span>{{ tab.label }}</span>
+          </button>
+        </nav>
+      </header>
 
-      <!-- 右侧内容区 -->
       <div class="settings-content">
 
         <!-- ============ tab: 对话默认 ============ -->
@@ -594,40 +597,70 @@ async function onPasswordChange() {
 </script>
 
 <style scoped>
-.settings-page { padding: 0; }
-
-.settings-layout {
-  display: flex;
-  min-height: 100%;
-  max-width: 1000px;
+.settings-page {
+  padding: 0;
+  overflow-y: auto;
 }
 
-/* 左侧 tab 导航 */
-.settings-nav {
-  width: 200px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--border);
-  padding: 16px 8px;
+.settings-layout {
+  width: 100%;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 22px 28px 36px;
+  box-sizing: border-box;
+}
+
+.settings-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin: -22px -28px 20px;
+  padding: 18px 28px 12px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.settings-heading-row {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: var(--surface);
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.settings-heading {
+  margin: 0;
+  font-size: var(--fs-xl);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.settings-version {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+/* 设置分类：内容区顶部横向 tab */
+.settings-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .nav-item {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 8px;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-family: inherit;
   cursor: pointer;
   text-align: left;
-  transition: all 0.15s;
+  transition: background var(--dur-fast), color var(--dur-fast);
 }
 
 .nav-item:hover {
@@ -641,23 +674,17 @@ async function onPasswordChange() {
   font-weight: 600;
 }
 
-.nav-spacer { flex: 1; }
-
-.nav-version {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  padding: 4px 12px;
+.nav-item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
-/* 右侧内容区 */
 .settings-content {
-  flex: 1;
-  padding: 24px 28px;
-  overflow-y: auto;
+  min-width: 0;
 }
 
 .section {
-  max-width: 720px;
+  max-width: 760px;
 }
 
 /* 模型服务直接复用 KeysView：去掉它页面级的内边距/滚动，避免在设置页里出现双层容器 */

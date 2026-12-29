@@ -18,7 +18,7 @@ async function triggerApproval(page: Parameters<typeof mockApi>[0]) {
 
 test('允许审批后提交 APPROVE 并移除卡片', async ({ page }) => {
   const card = await triggerApproval(page);
-  await expect(card.getByText('需要你确认')).toBeVisible();
+  await expect(card.locator('.approval-action')).toHaveText('写入文件');
   await expect(card).toContainText('写入文件');
 
   const submitted = page.waitForRequest(
@@ -80,8 +80,9 @@ test('J/K 在当前审批队列移动，A/D 只处理选中项', async ({ page }
   await page.keyboard.press('a');
   expect((await approved).postDataJSON()).toMatchObject({ decision: 'APPROVE' });
 
-  // 选中项被处理后收口到剩余项
-  await expect(selected).toContainText('first.ts');
+  // 选中项被处理后只剩一张卡：不再显示选中态，但 A/D 快捷键仍作用于它
+  await expect(page.locator('[data-approval-id="ap-1"]')).toContainText('first.ts');
+  await expect(selected).toHaveCount(0);
   const rejected = page.waitForRequest(
     (req) => req.url().includes('/api/agent/approvals/ap-1') && req.method() === 'POST'
   );
@@ -123,13 +124,16 @@ test('命令审批展示风险并复制完整命令', async ({ page }) => {
   await triggerMultiApproval(page, [{ id: 'ap-command', tool: 'run_command', risk: 'EXECUTE', command }]);
 
   const card = page.locator('.approval-card');
-  await expect(card).toContainText('执行命令');
+  await expect(card.locator('.approval-action')).toHaveText('执行命令');
   await expect(card.locator('.approval-cmd')).toContainText(command);
+  await expect(card.locator('.approval-cmd-full')).toHaveCount(0);
+
+  await card.getByRole('button', { name: '查看审批详情' }).click();
+  await expect(card.locator('.approval-cmd-full')).toContainText(command);
   await card.getByRole('button', { name: '复制完整命令' }).click();
 
   await expect(card.getByRole('button', { name: '已复制' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
-  await expect(card.locator('.approval-cmd')).not.toHaveClass(/wrapped/);
   expect(runtimeErrors).toEqual([]);
   await page.screenshot({ path: 'test-results/p3-command-approval.png', fullPage: true });
 });

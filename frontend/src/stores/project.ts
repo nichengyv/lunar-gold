@@ -51,6 +51,14 @@ export const useProjectStore = defineStore('project', {
       return created;
     },
 
+    /** 重命名工作区并同步本地缓存 */
+    async rename(id: number, name: string) {
+      const updated = await projectApi.renameProject(id, name);
+      const idx = this.projects.findIndex((p) => p.id === updated.id);
+      if (idx >= 0) this.projects[idx] = updated;
+      return updated;
+    },
+
     /** 保存当前项目的自定义指令；空字符串 = 清空 */
     async updateInstruction(instruction: string) {
       if (!this.currentProjectId) return;
