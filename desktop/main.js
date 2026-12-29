@@ -69,7 +69,7 @@ ipcMain.handle('win:set-titlebar-overlay', (_e, options) => {
   const isCssColor = (value) => /^#([0-9a-f]{3,8})$/i.test(value) || /^rgba?\([\d\s.,%]+\)$/i.test(value);
   if (!isCssColor(color) || !isCssColor(symbolColor)) return false;
   try {
-    mainWindow.setTitleBarOverlay({ color, symbolColor, height: 36 });
+    mainWindow.setTitleBarOverlay({ color, symbolColor, height: 40 });
     return true;
   } catch (err) {
     // 开发态没有 titleBarOverlay，忽略即可
@@ -414,7 +414,7 @@ function createWindow() {
     backgroundColor: '#0f0f11',
     // 开发态先用原生标题栏，打包再开 titleBarStyle:'hidden'
     // 避免开发调试时 preload / titleBarOverlay 问题阻塞
-    ...(DEV_MODE ? {} : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0f0f11', symbolColor: '#e6e6e8', height: 36 } }),
+    ...(DEV_MODE ? {} : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#0f0f11', symbolColor: '#e6e6e8', height: 40 } }),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

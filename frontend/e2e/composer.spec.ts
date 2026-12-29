@@ -5,6 +5,8 @@ test('圆脸切换输入气泡，保留草稿和全部控制按钮', async ({ pa
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockApi(page);
   await page.goto('/chat');
+  // 等路由入场动画（.page fadeIn .2s）结束再量桌宠位置，避免把动画位移当成布局偏移
+  await page.locator('.page').first().evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 
   const face = page.locator('.composer-face');
   const bubble = page.locator('.composer-bubble');

@@ -62,9 +62,13 @@ test('展开只列文件，点整行在工作台打开并显示路径', async ({
   const drawer = card.locator('.pfc-drawer');
   const drawerBox = await drawer.boundingBox();
   const expandedHeaderBox = await card.locator('.pfc-header').boundingBox();
-  const composerBox = await page.locator('.composer-bubble').boundingBox();
   expect(drawerBox!.x).toBeGreaterThan(expandedHeaderBox!.x + expandedHeaderBox!.width);
-  expect(drawerBox!.x + drawerBox!.width).toBeLessThanOrEqual(composerBox!.x + 1);
+  // 展开抽屉后输入气泡会按可用宽度收窄让位，等布局收敛后再断言两者不重叠
+  await expect.poll(async () => {
+    const d = await drawer.boundingBox();
+    const c = await page.locator('.composer-bubble').boundingBox();
+    return Math.round((d?.x ?? 0) + (d?.width ?? 0) - ((c?.x ?? 0) + 1));
+  }).toBeLessThanOrEqual(0);
   await page.screenshot({ path: 'test-results/review-drawer-desktop.png', fullPage: true });
 
   const row = card.locator('.pfc-item').first();

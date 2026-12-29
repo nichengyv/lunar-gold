@@ -9,7 +9,7 @@
 :root {
     /* ---- 布局 ---- */
     --sidebar-width: 252px;
-    --header-height: 46px;
+    --titlebar-height: 40px;
 
     /* ---- 消息密度（P5-09）：舒适为默认，紧凑在下方覆盖 ---- */
     --density-row: 32px;

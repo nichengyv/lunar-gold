@@ -8,12 +8,12 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）与 B1（设计系统与 Element Plus 皮肤）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动；B0 `7731189` 清理未定义变量与 52 处 fallback、删除死 CSS、建立 styleGuard 与视觉基线；B1 重建 token 层级与对比度校验、将 Element Plus 皮肤独立到 `element-theme.css`、同步桌面壳暗色底色为 `#0f0f11`。下一批：**B2 外壳 + 侧栏**。
+- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）、B1（设计系统与 Element Plus 皮肤）、B2（外壳 + 侧栏）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动；B0 `7731189` 清理未定义变量与 52 处 fallback、删除死 CSS、建立 styleGuard 与视觉基线；B1 `2d4cedd` 重建 token 层级与对比度校验、将 Element Plus 皮肤独立到 `element-theme.css`、同步桌面壳暗色底色为 `#0f0f11`；B2 合并单层 40px 标题栏、浮起面板 8px 间隔、侧栏重构与 56px 收起轨、overlay 高度 40。下一批：**B3 资源管理器并入侧栏**。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
   - 后端 `mvn test`：**1324 tests / 0 failures / 0 errors / 14 skipped**（2026-12-28）；
-  - 前端 Vitest：**29 files / 205 passed**（2026-12-29 B1 门禁）；
-  - Playwright：**48 passed / 1 skipped / 0 failed**（2026-12-29 B1 全量；含 visual-baseline 暗/浅 2 用例）；
+  - 前端 Vitest：**29 files / 205 passed**（2026-12-29 B2 门禁）；
+  - Playwright：**48 passed / 1 skipped / 0 failed / 0 flaky**（2026-12-29 B2 全量 `--retries=0`；含 visual-baseline 暗/浅 2 用例）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -26,9 +26,17 @@
   - `62c1e95` feat(eval): add four offline coding-bench tasks
   - `860ef57` / `141f95b` / `037a35d` docs: 记录新 4 题实测、全量 11 题、重复 A/B 结果
   - `7c62c67` docs: rewrite README for desktop coding agent
-- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；B1 设计系统与 Element Plus 皮肤随本笔提交落盘。
+- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；B2 外壳 + 侧栏随本笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-29：UI 重设计 B2（分支 feat/ui-redesign）
+
+- **单层 40px 标题栏**：删除 `.topbar`，原右侧按钮（项目资源管理器 / 任务详情侧边栏 / 主题）移入 40px 标题栏并加 `no-drag`；中间面包屑「工作区 / 当前会话」，最右预留 140px 给系统窗口按钮；`desktop/main.js` 两处 `titleBarOverlay` 高度 `36 → 40`；`tokens.css` 以 `--titlebar-height: 40px` 替代 `--header-height`（`WorkbenchDock.vue` 同步 1 行引用）。
+- **浮起内容面板**：`.main` 与 `.workbench` 统一 `--surface` / `--radius-lg` / `--border-subtle`，与外壳、彼此及底部间隔 8px；`≤768px` 窄屏内容面板贴边铺满以保留 480px 审查入口与输入气泡并排。
+- **侧栏重构**：去掉「对话」导航项，「设置」固定底部；顶部为「新建任务」→ 常驻搜索 → 「工作区 ＋」；工作区行仅加粗，会话选中态为 `--surface-active` + 左侧 2px `--primary` 指示条，时间 `--text-tertiary` / 12px / tabular-nums；行内操作统一收进 hover 显示的 `⋯` 菜单（删除仅放菜单）；收起态为 56px 图标轨（新建任务 / 搜索 / 任务 / 设置）。未新增快捷键。
+- **测试迁移**：`responsive.spec.ts` 最后一条改写为工作台与对话面板顶部对齐、间距 8px；`changeset-delivery.spec.ts` 一条不重叠断言改 `expect.poll` 等动态收窄收敛；`composer.spec.ts` 等 `.page` 入场动画结束再量桌宠位置，消除既有动画抖动。`styleGuard` 基线 **61 / 155 / 182 → 61 / 139 / 177**（`AppLayout.vue` radius 1→0，`style.css` radius 58→43 / font-size 17→12）。
+- **验证**：`npm run build` 通过；Vitest **29 files / 205 passed**；Playwright 全量 **48 passed / 1 skipped / 0 failed / 0 flaky**（`--retries=0`）；26 张暗/浅截图重生成，附真实 Electron 标题栏截图（Windows 125% 缩放，标题栏背景 `#0f0f11`）。B2 验收通过。
 
 ### 2026-12-29：UI 重设计 B1（分支 feat/ui-redesign）
 
@@ -117,7 +125,7 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. **UI 重设计（分支 `feat/ui-redesign`）**：按 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 分批推进；B0、B1 已验收，下一批 B2（外壳 + 侧栏），再 B3–B4b。
+1. **UI 重设计（分支 `feat/ui-redesign`）**：按 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 分批推进；B0、B1、B2 已验收，下一批 B3（资源管理器并入侧栏），再 B4–B4b。
 2. **0.1.8 发布收尾**：本地未见 `v0.1.8` tag；本轮 12-28 新提交尚未 push。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
 3. **产品评审落地（[新文档](docs/plans/2026-12-28-product-review-and-recommendations.md)）**，建议顺序：
    - P0：统一本地数据目录与附件写入位置（附件目前在 `user.dir/uploads/chat-attachments`，应迁入数据根目录）；冷启动专项优化（本机实测后端 Ready 约 12~13s）；同步 `docs/TESTING.md` 过期信息；

@@ -131,13 +131,13 @@
   },
   "layouts/AppLayout.vue": {
     "hex": 0,
-    "radius": 1,
+    "radius": 0,
     "fontSize": 0
   },
   "styles/style.css": {
     "hex": 1,
-    "radius": 58,
-    "fontSize": 17
+    "radius": 43,
+    "fontSize": 12
   },
   "views/ChatView.vue": {
     "hex": 0,

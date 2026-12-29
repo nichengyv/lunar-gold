@@ -958,7 +958,7 @@ async function closeTab(path: string) {
 
 /* 头部与顶栏同高同色：标签按钮和顶栏按钮处在同一条顶层，不画横线 */
 .wb-header {
-    height: var(--header-height);
+    height: var(--titlebar-height);
     box-sizing: border-box;
     display: flex;
     align-items: center;
