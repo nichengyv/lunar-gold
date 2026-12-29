@@ -76,6 +76,27 @@
       </nav>
 
       <div class="sidebar-body">
+        <!-- 设置页：侧栏接管分类导航（← 返回对话 + 当前模式可见分类），tab 与 URL ?tab= 同步 -->
+        <template v-if="isSettingsRoute">
+          <button type="button" class="settings-back" @click="router.push('/chat')">
+            <Icon name="chevrons-left" :size="14" /><span>返回对话</span>
+          </button>
+          <nav class="settings-nav" aria-label="设置分类">
+            <button
+              v-for="tab in settingsTabs"
+              :key="tab.id"
+              type="button"
+              class="nav-item"
+              :class="{ active: settingsTab === tab.id }"
+              :aria-current="settingsTab === tab.id ? 'page' : undefined"
+              @click="onSelectSettingsTab(tab.id)"
+            >
+              <Icon :name="tab.icon" :size="14" /><span>{{ tab.label }}</span>
+            </button>
+          </nav>
+        </template>
+
+        <template v-else>
         <el-button class="new-session-btn" title="新建任务" aria-label="新建任务" @click="onNewSession">
           <Icon name="plus" :size="14" /><span class="new-session-text">新建任务</span>
         </el-button>
@@ -285,6 +306,7 @@
           </span>
           <a href="#" class="footer-text" @click.prevent="onLogout">退出</a>
         </div>
+        </template>
       </div>
     </aside>
 
@@ -436,6 +458,42 @@ const theme = useThemeStore();
 
 /** 网页端（cloud）不提供本地工作区，文件树、工作区管理与文件类入口全部隐藏 */
 const hasLocalWorkspace = computed(() => meta.has('LOCAL_WORKSPACE'));
+
+// ——— 设置页侧栏分类导航：与 SettingsView 的 activeTab 保持一致，状态走 URL ?tab= ———
+const SETTINGS_TABS = [
+  { id: 'chat', label: '对话默认', icon: 'cpu' },
+  { id: 'models', label: '模型服务', icon: 'key' },
+  { id: 'rules', label: 'Agent 指令', icon: 'file-text' },
+  { id: 'mcp', label: '插件管理', icon: 'cpu' },
+  { id: 'lsp', label: '语言服务', icon: 'code' },
+  { id: 'appearance', label: '外观', icon: 'palette' },
+  { id: 'account', label: '账号安全', icon: 'user' },
+  { id: 'about', label: '应用信息', icon: 'info' }
+] as const;
+type SettingsTabId = typeof SETTINGS_TABS[number]['id'];
+
+const isSettingsRoute = computed(() => route.name === 'settings');
+
+/** 能力决定分类可见性：MCP 仅桌面端、LSP 看能力、网页端才有账号安全 */
+const settingsTabs = computed(() =>
+  SETTINGS_TABS.filter((tab) => {
+    if (tab.id === 'mcp') return meta.has('MCP_READ');
+    if (tab.id === 'lsp') return meta.has('LSP');
+    if (tab.id === 'account') return meta.mode !== 'DESKTOP';
+    return true;
+  })
+);
+
+const settingsTab = computed<SettingsTabId>(() => {
+  const value = route.query.tab;
+  const id = typeof value === 'string' ? value : '';
+  return settingsTabs.value.some((tab) => tab.id === id) ? id as SettingsTabId : 'chat';
+});
+
+function onSelectSettingsTab(id: SettingsTabId) {
+  router.push({ name: 'settings', query: { tab: id } });
+  closeSidebarOnMobile();
+}
 
 // ——— 任务详情侧边栏（右侧工作台）———
 // 与 main 同级、整列顶开会话区；宽屏内联占宽，<1024px 浮层
@@ -1109,6 +1167,53 @@ async function onLogout() {
 
 <style scoped>
 .sidebar { transition: width .2s ease; }
+
+/* 设置页：侧栏接管分类导航 */
+.settings-back {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px var(--space-2) var(--space-2);
+    height: 32px;
+    padding: 0 8px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    transition: background var(--dur-fast), color var(--dur-fast);
+}
+.settings-back:hover { background: var(--surface-hover); color: var(--text); }
+.settings-nav {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 var(--space-2);
+}
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 4px 8px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--dur-fast), color var(--dur-fast);
+}
+.nav-item:hover { background: var(--surface-hover); color: var(--text); }
+.nav-item.active { background: var(--surface-active); color: var(--primary); font-weight: 600; }
+.nav-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 /* 侧栏「任务 | 文件」分段切换：中性轨道 + 选中块，不填主色 */
 .sidebar-switch {

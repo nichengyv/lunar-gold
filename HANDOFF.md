@@ -8,7 +8,7 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）、B1（设计系统与 Element Plus 皮肤）、B2（外壳 + 侧栏）、B3（资源管理器并入侧栏）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动；B0 `7731189` 清理未定义变量与 52 处 fallback、删除死 CSS、建立 styleGuard 与视觉基线；B1 `2d4cedd` 重建 token 层级与对比度校验、将 Element Plus 皮肤独立到 `element-theme.css`、同步桌面壳暗色底色为 `#0f0f11`；B2 `4862585` 合并单层 40px 标题栏、浮起面板 8px 间隔、侧栏重构与 56px 收起轨、overlay 高度 40；B3 删除资源管理器浮窗与重复编辑器、侧栏「任务 | 文件」切换与文件树接入、定向简报迁移到 `stores/brief.ts` + 追问条。下一批：**暗色层级微调 → B4a 设置页框架 + 基础设置**。
+- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）、B1（设计系统与 Element Plus 皮肤）、B2（外壳 + 侧栏）、B3（资源管理器并入侧栏）、暗色层级微调、B4a（设置页框架 + 基础设置）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动；B0 `7731189` 清理未定义变量与 52 处 fallback、删除死 CSS、建立 styleGuard 与视觉基线；B1 `2d4cedd` 重建 token 层级与对比度校验、将 Element Plus 皮肤独立到 `element-theme.css`、同步桌面壳暗色底色为 `#0f0f11`；B2 `4862585` 合并单层 40px 标题栏、浮起面板 8px 间隔、侧栏重构与 56px 收起轨、overlay 高度 40；B3 `c79e46b` 删除资源管理器浮窗与重复编辑器、侧栏「任务 | 文件」切换与文件树接入、定向简报迁移到 `stores/brief.ts` + 追问条；暗色层级微调 `efe35e2` 将暗色外壳改灰（`--bg-app #18181b`）、内容面板改深黑（`--surface #0f0f11`），浅色不变；B4a 侧栏接管设置分类导航（`?tab=` 同步）、设置页 720px 两栏行布局，重排对话默认 / 模型服务 / 外观 / 应用信息，魔法数字基线下调。下一批：**桌宠发言气泡底色微调 → B4b（Agent 指令 / 扩展工具 / 语言服务）**。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
   - 后端 `mvn test`：**1324 tests / 0 failures / 0 errors / 14 skipped**（2026-12-28）；
@@ -26,9 +26,17 @@
   - `62c1e95` feat(eval): add four offline coding-bench tasks
   - `860ef57` / `141f95b` / `037a35d` docs: 记录新 4 题实测、全量 11 题、重复 A/B 结果
   - `7c62c67` docs: rewrite README for desktop coding agent
-- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；B3 资源管理器并入侧栏随本笔提交落盘。
+- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；B4a 设置页框架 + 基础设置随本笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-29：UI 重设计 B4a（分支 feat/ui-redesign）
+
+- **侧栏接管设置导航**：`route.name === 'settings'` 时侧栏切换为「← 返回对话」+ 当前模式可见分类（桌面态 7 项：`chat` / `models` / `rules` / `mcp` / `lsp` / `appearance` / `about`，Web 额外 `account`），当前 tab 通过 URL `?tab=` 同步；移除 `SettingsView.vue` 旧横向 `.settings-nav` 与顶层 `h1 设置`。
+- **内容区规范与四页重排**：表单区 `max-width: 720px`、靠左、内边距 32px；每页仅 1 个标题，简单设置改「左标签 + 一行说明 / 右控件（≥240px）」两栏行；`chat` 默认模型/工作权限/快捷键、`models`（`KeysView.vue` API Key 改分隔线列表、去框套框、短字段限宽、长说明 tooltip、仅保存 Key 为 primary）、`appearance` 主题/字号/密度/减少动效、`about` 应用版本 + 高级诊断；`rules` / `mcp` / `lsp` 保留在新外壳内正常渲染，待 B4b 重排。
+- **暗色层级微调（`efe35e2`）**：`tokens.css` 暗色 `--bg-app #18181b`、`--surface #0f0f11`、`--bg #131316`、`--input-bg/--surface-2 #161618`、`--surface-3 #222226`、`--border-subtle #242428`、`--border #2e2e33`、`--border-strong #3e3e44`；`desktop/main.js` 4 处暗色初始底与 `titleBarOverlay.color` → `#18181b`；`DESIGN.md` 层级说明更新，浅色主题不变。
+- **测试迁移**：`diagnostics.spec.ts` `.settings-nav` 迁至 `.sidebar .settings-nav`；`reasoning-effort.spec.ts` `.card` 改 `.settings-row`；`visual-baseline.spec.ts` 无需修改。
+- **验证**：`npm run build` 通过；Vitest **30 files / 213 passed**（含对比度 18、styleGuard 2）；Playwright 全量 **48 passed / 1 skipped / 0 failed / 0 flaky**（`--retries=0`）；26 张暗/浅截图重生成，V7/V8/V12/V13 人工核对；`styleGuard` 基线 **61 / 125 / 174 → 61 / 120 / 160**（`SettingsView.vue` radius 5→0、font-size 14→0，KeysView 保持 0/0/0）。B4a 验收通过。
 
 ### 2026-12-29：UI 重设计 B3（分支 feat/ui-redesign）
 

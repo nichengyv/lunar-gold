@@ -1,66 +1,60 @@
 <template>
   <div class="keys-page">
-    <div class="keys-stack">
-      <section class="card">
-        <div class="card-head">
-          <div>
-            <h3><Icon name="key" :size="16" /> API Key 管理</h3>
-            <p class="card-sub">已保存的服务会出现在对话页的模型选择里</p>
-          </div>
-          <span v-if="keys.length" class="count-badge">{{ keys.length }} 个</span>
-        </div>
+    <section class="keys-block">
+      <div class="block-head">
+        <h3 class="block-title">已配置的 Key</h3>
+        <span v-if="keys.length" class="count-badge">{{ keys.length }} 个</span>
+      </div>
 
-        <div v-if="loadError" class="inline-alert is-error">加载失败：{{ loadError }}</div>
-        <div v-else-if="keys.length === 0" class="keys-empty">
-          <p class="keys-empty-title">还没有配置 API Key</p>
-          <p class="keys-empty-desc">在下方添加第一个模型服务。DeepSeek、硅基流动等内置服务只需粘贴 Key。</p>
-        </div>
-        <ul v-else class="key-list">
-          <li v-for="k in keys" :key="k.id" class="key-item">
-            <div class="key-item-main">
-              <span class="key-provider">{{ k.provider }}</span>
-              <div class="key-meta">
-                <span class="key-alias">{{ k.alias || k.provider }}</span>
-                <span class="key-url" :title="k.baseUrl || '内置地址'">{{ k.baseUrl || '内置地址' }}</span>
-              </div>
-              <span class="key-time">{{ formatDateTime(k.createTime) }}</span>
-              <div class="key-actions">
-                <el-button
-                  size="small"
-                  :loading="testingId === k.id"
-                  :disabled="testingId !== null || deletingId !== null"
-                  @click="onTestSaved(k)"
-                >测试连接</el-button>
-                <el-button
-                  size="small"
-                  type="danger"
-                  plain
-                  :loading="deletingId === k.id"
-                  :disabled="testingId !== null || deletingId !== null"
-                  @click="onDelete(k.id)"
-                >删除</el-button>
-              </div>
+      <div v-if="loadError" class="inline-alert is-error">加载失败：{{ loadError }}</div>
+      <div v-else-if="keys.length === 0" class="keys-empty">
+        <p class="keys-empty-title">还没有配置 API Key</p>
+        <p class="keys-empty-desc">在下方添加第一个模型服务。DeepSeek、硅基流动等内置服务只需粘贴 Key。</p>
+      </div>
+      <ul v-else class="key-list">
+        <li v-for="k in keys" :key="k.id" class="key-item">
+          <div class="key-row">
+            <span class="key-provider">{{ k.provider }}</span>
+            <div class="key-meta">
+              <span class="key-alias">{{ k.alias || k.provider }}</span>
+              <span class="key-url" :title="k.baseUrl || '内置地址'">{{ k.baseUrl || '内置地址' }}</span>
             </div>
-            <div
-              v-if="rowFeedback && rowFeedback.id === k.id"
-              class="inline-alert key-feedback"
-              :class="rowFeedback.error ? 'is-error' : 'is-success'"
-            >{{ rowFeedback.text }}</div>
-          </li>
-        </ul>
-      </section>
-
-      <section ref="formEl" class="card">
-        <div class="card-head">
-          <div>
-            <h3><Icon name="plus" :size="15" /> 添加新 Key</h3>
-            <p class="card-sub">支持内置服务商与任意 OpenAI 兼容接口</p>
+            <span class="key-time">{{ formatDateTime(k.createTime) }}</span>
+            <div class="key-actions">
+              <el-button
+                size="small"
+                :loading="testingId === k.id"
+                :disabled="testingId !== null || deletingId !== null"
+                @click="onTestSaved(k)"
+              >测试连接</el-button>
+              <el-button
+                size="small"
+                type="danger"
+                text
+                :loading="deletingId === k.id"
+                :disabled="testingId !== null || deletingId !== null"
+                @click="onDelete(k.id)"
+              >删除</el-button>
+            </div>
           </div>
-        </div>
+          <div
+            v-if="rowFeedback && rowFeedback.id === k.id"
+            class="inline-alert key-feedback"
+            :class="rowFeedback.error ? 'is-error' : 'is-success'"
+          >{{ rowFeedback.text }}</div>
+        </li>
+      </ul>
+    </section>
 
-        <div class="key-form">
-          <div class="form-field">
-            <label for="key-provider">服务商</label>
+    <section ref="formEl" class="keys-block">
+      <h3 class="block-title">添加新 Key</h3>
+      <div class="key-form">
+        <div class="key-row-field">
+          <div class="field-info">
+            <label class="field-label" for="key-provider">服务商</label>
+            <p class="field-hint">选择或输入服务商名称</p>
+          </div>
+          <div class="field-control field-control-short">
             <el-select
               id="key-provider"
               v-model="provider"
@@ -72,11 +66,15 @@
             >
               <el-option v-for="p in providerOptions" :key="p" :label="p" :value="p" />
             </el-select>
-            <p class="field-hint">可自由输入服务商名称；保存后可在对话页选择它已配置模型里可用的模型。</p>
           </div>
+        </div>
 
-          <div class="form-field">
-            <label for="key-api-key">API Key</label>
+        <div class="key-row-field">
+          <div class="field-info">
+            <label class="field-label" for="key-api-key">API Key</label>
+            <p class="field-hint">只保存在本机配置中，不会上传到外部服务</p>
+          </div>
+          <div class="field-control">
             <el-input
               id="key-api-key"
               v-model.trim="apiKey"
@@ -86,53 +84,66 @@
               autocomplete="off"
             />
           </div>
+        </div>
 
-          <div class="form-field">
-            <label for="key-base-url">Base URL <span class="optional">可选</span></label>
+        <div class="key-row-field">
+          <div class="field-info">
+            <label class="field-label" for="key-base-url">
+              Base URL <span class="optional">可选</span>
+              <span
+                class="info-tip"
+                title="代理网关 / 私有化部署 / 任意 OpenAI 兼容服务填这里；必须包含版本路径前缀（如 /v1 或 /api/paas/v4），不会自动补全；DeepSeek 等内置厂商可留空。"
+              >?</span>
+            </label>
+            <p class="field-hint">必须包含 /v1 等版本前缀，不会自动补全</p>
+          </div>
+          <div class="field-control">
             <el-input
               id="key-base-url"
               v-model.trim="baseUrl"
               type="text"
               placeholder="https://api.example.com/v1"
             />
-            <p class="field-hint">
-              代理网关 / 私有化部署 / 任意 OpenAI 兼容服务填这里；必须包含版本路径前缀（如 /v1 或 /api/paas/v4），不会自动补全；DeepSeek 等内置厂商可留空。
-            </p>
           </div>
+        </div>
 
-          <div class="form-field">
-            <label for="key-alias">别名 <span class="optional">可选</span></label>
+        <div class="key-row-field">
+          <div class="field-info">
+            <label class="field-label" for="key-alias">别名 <span class="optional">可选</span></label>
+            <p class="field-hint">用于在对话页区分多个 Key</p>
+          </div>
+          <div class="field-control field-control-short">
             <el-input v-model.trim="alias" id="key-alias" type="text" placeholder="例如：个人账号 / 公司代理" />
           </div>
+        </div>
 
-          <div class="form-actions">
-            <el-button :loading="testing" :disabled="saving" @click="onTest">测试连接</el-button>
-            <el-button type="primary" :loading="saving" :disabled="testing" @click="onSave">保存 Key</el-button>
-            <span v-if="status" class="form-status" :class="{ 'is-error': statusIsError }">{{ status }}</span>
-          </div>
+        <div class="form-actions">
+          <el-button :loading="testing" :disabled="saving" @click="onTest">测试连接</el-button>
+          <el-button type="primary" :loading="saving" :disabled="testing" @click="onSave">保存 Key</el-button>
+          <span v-if="status" class="form-status" :class="{ 'is-error': statusIsError }">{{ status }}</span>
         </div>
-      </section>
+      </div>
+    </section>
 
-      <section class="card">
-        <div class="card-head">
-          <div>
-            <h3><Icon name="globe" :size="16" /> 联网搜索</h3>
-            <p class="card-sub">使用 Tavily 检索最新信息，默认关闭</p>
-          </div>
-          <el-switch
-            v-model="webSearchEnabled"
-            :disabled="!webSearch.keyConfigured || webSearchLoading"
-            :loading="webSearchLoading"
-            @change="onToggleWebSearch"
-          />
+    <section class="keys-block">
+      <div class="block-head">
+        <div>
+          <h3 class="block-title">联网搜索</h3>
+          <p class="block-desc">使用 Tavily 检索最新信息，默认关闭</p>
         </div>
-        <div class="web-search-status" :class="{ 'is-ready': webSearch.ready }">{{ webSearchStatus }}</div>
-        <div class="web-search-actions">
-          <a href="https://app.tavily.com" target="_blank" rel="noopener">获取 Tavily Key</a>
-          <button v-if="!webSearch.keyConfigured" class="link-btn" @click="focusTavily">去下方添加</button>
-        </div>
-      </section>
-    </div>
+        <el-switch
+          v-model="webSearchEnabled"
+          :disabled="!webSearch.keyConfigured || webSearchLoading"
+          :loading="webSearchLoading"
+          @change="onToggleWebSearch"
+        />
+      </div>
+      <div class="web-search-status" :class="{ 'is-ready': webSearch.ready }">{{ webSearchStatus }}</div>
+      <div class="web-search-actions">
+        <a href="https://app.tavily.com" target="_blank" rel="noopener">获取 Tavily Key</a>
+        <button v-if="!webSearch.keyConfigured" class="link-btn" @click="focusTavily">去添加</button>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -144,7 +155,6 @@ import * as settingsApi from '../api/settings';
 import type { WebSearchState } from '../api/settings';
 import type { KeyInfo } from '../types/api';
 import { formatDateTime } from '../utils/format';
-import Icon from '../components/Icon.vue';
 
 const keys = ref<KeyInfo[]>([]);
 const loadError = ref('');
@@ -323,40 +333,37 @@ async function onDelete(id: number) {
 <style scoped>
 .keys-page {
   width: 100%;
-}
-
-.keys-stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
 }
 
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 16px 18px;
+/* 分区之间只用分隔线，不套卡片边框 */
+.keys-block {
+  padding: 20px 0;
+  border-top: 1px solid var(--border-subtle);
 }
 
-.card-head {
+.keys-block:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.block-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-3);
   margin-bottom: 12px;
 }
 
-.card-head h3 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.block-title {
   margin: 0;
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text);
 }
 
-.card-sub {
+.block-desc {
   margin: 4px 0 0;
   font-size: var(--fs-xs);
   color: var(--text-secondary);
@@ -368,18 +375,12 @@ async function onDelete(id: number) {
   padding: 1px 8px;
   border-radius: var(--radius-pill);
   background: var(--surface-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
   font-size: var(--fs-xs);
 }
 
-.keys-empty {
-  padding: 16px 14px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  text-align: center;
-}
+.keys-empty { padding: 4px 0; }
 
 .keys-empty-title {
   margin: 0;
@@ -395,27 +396,24 @@ async function onDelete(id: number) {
   line-height: 1.5;
 }
 
+/* API Key 分隔线列表：行间只用细线分隔，不再每项套一个框 */
 .key-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .key-item {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  overflow: hidden;
+  border-top: 1px solid var(--border-subtle);
 }
 
-.key-item-main {
+.key-item:first-child { border-top: none; }
+
+.key-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 10px 0;
 }
 
 .key-provider {
@@ -468,9 +466,7 @@ async function onDelete(id: number) {
   gap: 4px;
 }
 
-.key-feedback {
-  margin: 0 12px 10px;
-}
+.key-feedback { margin: 0 0 10px; }
 
 .inline-alert {
   padding: 8px 10px;
@@ -490,46 +486,73 @@ async function onDelete(id: number) {
   color: var(--success);
 }
 
+/* 表单：左标签 + 单行说明，右控件；短字段限宽 */
 .key-form {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
 }
 
-.form-field {
+.key-row-field {
   display: flex;
-  flex-direction: column;
-  gap: 5px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
 }
 
-.form-field label {
+.field-info { flex: 1; min-width: 0; }
+
+.field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--text);
+}
+
+.field-hint {
+  margin: 4px 0 0;
   font-size: var(--fs-xs);
-  font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
+  line-height: 1.5;
 }
 
 .optional {
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--text-tertiary);
 }
 
-.full-width {
-  width: 100%;
+.info-tip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-3);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1;
+  cursor: help;
 }
 
-.field-hint {
-  margin: 0;
-  font-size: var(--fs-xs);
-  color: var(--text-tertiary);
-  line-height: 1.55;
+.field-control {
+  flex-shrink: 0;
+  width: 320px;
+  min-width: 240px;
+  max-width: 100%;
 }
+
+.field-control-short { width: 240px; }
+.full-width { width: 100%; }
 
 .form-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 2px;
 }
 
 .form-status {
@@ -553,9 +576,7 @@ async function onDelete(id: number) {
   line-height: 1.5;
 }
 
-.web-search-status.is-ready {
-  color: var(--success);
-}
+.web-search-status.is-ready { color: var(--success); }
 
 .web-search-actions {
   display: flex;
@@ -570,9 +591,7 @@ async function onDelete(id: number) {
   text-decoration: none;
 }
 
-.web-search-actions a:hover {
-  text-decoration: underline;
-}
+.web-search-actions a:hover { text-decoration: underline; }
 
 .link-btn {
   padding: 0;
@@ -584,19 +603,22 @@ async function onDelete(id: number) {
   cursor: pointer;
 }
 
-.link-btn:hover {
-  text-decoration: underline;
-}
+.link-btn:hover { text-decoration: underline; }
 
 @media (max-width: 720px) {
-  .key-item-main {
-    flex-wrap: wrap;
+  .key-row-field {
+    flex-direction: column;
+    gap: 6px;
   }
 
-  .key-time {
-    margin-left: auto;
+  .field-control,
+  .field-control-short {
+    width: 100%;
+    min-width: 0;
   }
 
+  .key-row { flex-wrap: wrap; }
+  .key-time { margin-left: auto; }
   .key-actions {
     width: 100%;
     justify-content: flex-end;

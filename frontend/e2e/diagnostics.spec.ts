@@ -37,7 +37,7 @@ const experienceMetrics = {
 test('体验诊断展示白名单异常与后端指标，支持停用、导出和清除', async ({ page }) => {
   await mockApi(page, { experienceMetrics });
   await page.goto('/settings');
-  await page.locator('.settings-nav').getByRole('button', { name: '应用信息' }).click();
+  await page.locator('.sidebar .settings-nav').getByRole('button', { name: '应用信息' }).click();
   await page.getByRole('button', { name: /高级诊断/ }).click();
   await page.getByRole('checkbox').check();
 

@@ -156,7 +156,7 @@
   },
   "views/SettingsView.vue": {
     "hex": 6,
-    "radius": 5,
-    "fontSize": 14
+    "radius": 0,
+    "fontSize": 0
   }
 }

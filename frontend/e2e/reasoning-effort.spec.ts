@@ -34,9 +34,9 @@ test('设置页隐藏默认推理强度，默认工作权限仍可保存并持�
   }));
 
   await page.goto('/settings');
-  await expect(page.locator('.card', { hasText: '默认推理强度' })).toHaveCount(0);
+  await expect(page.locator('.settings-row', { hasText: '默认推理强度' })).toHaveCount(0);
 
-  const permissionCard = page.locator('.card', { hasText: '默认工作权限' });
+  const permissionCard = page.locator('.settings-row', { hasText: '默认工作权限' });
   // Element Plus 的 input 被 .el-radio__inner 遮住，点外层 label 更贴近真实操作
   await permissionCard.locator('.el-radio', { hasText: '自动审批' }).click();
   await expect(page.getByText('默认值已保存')).toBeVisible();
@@ -45,9 +45,9 @@ test('设置页隐藏默认推理强度，默认工作权限仍可保存并持�
 
   await page.reload();
   await expect(
-    page.locator('.card', { hasText: '默认工作权限' }).getByRole('radio', { name: '自动审批' })
+    page.locator('.settings-row', { hasText: '默认工作权限' }).getByRole('radio', { name: '自动审批' })
   ).toBeChecked();
-  await expect(page.locator('.card', { hasText: '默认推理强度' })).toHaveCount(0);
+  await expect(page.locator('.settings-row', { hasText: '默认推理强度' })).toHaveCount(0);
 });
 
 test('聊天页不再暴露推理强度与执行预算，请求按默认 AUTO 下发', async ({ page }) => {
