@@ -54,6 +54,8 @@
     </div>
 
     <div class="wb-body">
+      <!-- 简报追问条：仅当当前打开的文件正是简报 md 时显示 -->
+      <BriefFollowBar />
       <!-- 资料：本轮附件 + 会话已发送附件，随时回看 -->
       <template v-if="chat.dockTab === 'docs'">
         <div v-if="attachments.length" class="wb-list">
@@ -426,6 +428,7 @@ import type { McpStatusResponse } from '../api/mcp';
 import type { FileChange, SessionStats } from '../types/api';
 import type { ApprovalHistoryItem } from '../types/chat';
 import Icon from './Icon.vue';
+import BriefFollowBar from './BriefFollowBar.vue';
 import FileEditorPane from './FileEditorPane.vue';
 
 defineProps<{
@@ -1040,7 +1043,7 @@ async function closeTab(path: string) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 3px;
+    border-radius: var(--radius-xs);
     color: var(--text-secondary);
     opacity: .55;
 }
@@ -1186,7 +1189,7 @@ async function closeTab(path: string) {
 .trace-details > summary::-webkit-details-marker { display: none; }
 .trace-details > summary::before {
   content: '›';
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1;
   transition: transform .15s;
 }
@@ -1252,7 +1255,7 @@ async function closeTab(path: string) {
 .trace-meta-pill {
   font-size: 10px;
   padding: 2px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-pill);
   font-weight: 600;
   letter-spacing: 0.02em;
   background: var(--surface-hover);
@@ -1263,7 +1266,7 @@ async function closeTab(path: string) {
 .trace-meta-pill.perm-execute { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
 
 .trace-card-val {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 700;
   color: var(--primary);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -1293,7 +1296,7 @@ async function closeTab(path: string) {
 .trace-breakdown-track {
   display: flex;
   height: 10px;
-  border-radius: 5px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   background: var(--surface-2);
   gap: 1px;
@@ -1399,7 +1402,7 @@ async function closeTab(path: string) {
 .trace-history-source { color: var(--text-secondary); }
 .trace-history-remember {
   padding: 0 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--primary);
   background: color-mix(in srgb, var(--primary) 12%, transparent);
 }
@@ -1487,7 +1490,7 @@ async function closeTab(path: string) {
   font-size: 9px;
   font-weight: 600;
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--warning);
   background: color-mix(in srgb, var(--warning) 16%, transparent);
 }
@@ -1508,7 +1511,7 @@ async function closeTab(path: string) {
   flex-shrink: 0;
   font-size: 9px;
   padding: 1px 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   font-weight: 600;
   letter-spacing: 0.03em;
 }
@@ -1582,7 +1585,7 @@ async function closeTab(path: string) {
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   padding: 0 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--surface-2);
 }
 .trace-toolstat-rate.bad { color: var(--danger); background: rgba(245, 108, 108, 0.1); }
@@ -1647,9 +1650,9 @@ async function closeTab(path: string) {
   margin-left: auto;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   padding: 0 3px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 .trace-diff-close:hover { background: var(--danger); color: var(--on-primary); }
 .trace-diff-code {
@@ -1664,7 +1667,7 @@ async function closeTab(path: string) {
   margin: 0 0 6px;
   padding: 4px;
   background: var(--bg);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 .trace-diff-open {
   width: 100%;
@@ -1702,7 +1705,7 @@ async function closeTab(path: string) {
   height: 18px;
   border: none;
   background: none;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--text-secondary);
   cursor: pointer;
 }
@@ -1742,7 +1745,7 @@ async function closeTab(path: string) {
   flex-shrink: 0;
   font-size: 10px;
   padding: 0 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   font-weight: 600;
 }
 .mcp-server-status.mcp-up { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }

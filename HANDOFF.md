@@ -8,12 +8,12 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）、B1（设计系统与 Element Plus 皮肤）、B2（外壳 + 侧栏）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动；B0 `7731189` 清理未定义变量与 52 处 fallback、删除死 CSS、建立 styleGuard 与视觉基线；B1 `2d4cedd` 重建 token 层级与对比度校验、将 Element Plus 皮肤独立到 `element-theme.css`、同步桌面壳暗色底色为 `#0f0f11`；B2 合并单层 40px 标题栏、浮起面板 8px 间隔、侧栏重构与 56px 收起轨、overlay 高度 40。下一批：**B3 资源管理器并入侧栏**。
+- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）、B1（设计系统与 Element Plus 皮肤）、B2（外壳 + 侧栏）、B3（资源管理器并入侧栏）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动；B0 `7731189` 清理未定义变量与 52 处 fallback、删除死 CSS、建立 styleGuard 与视觉基线；B1 `2d4cedd` 重建 token 层级与对比度校验、将 Element Plus 皮肤独立到 `element-theme.css`、同步桌面壳暗色底色为 `#0f0f11`；B2 `4862585` 合并单层 40px 标题栏、浮起面板 8px 间隔、侧栏重构与 56px 收起轨、overlay 高度 40；B3 删除资源管理器浮窗与重复编辑器、侧栏「任务 | 文件」切换与文件树接入、定向简报迁移到 `stores/brief.ts` + 追问条。下一批：**暗色层级微调 → B4a 设置页框架 + 基础设置**。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
   - 后端 `mvn test`：**1324 tests / 0 failures / 0 errors / 14 skipped**（2026-12-28）；
-  - 前端 Vitest：**29 files / 205 passed**（2026-12-29 B2 门禁）；
-  - Playwright：**48 passed / 1 skipped / 0 failed / 0 flaky**（2026-12-29 B2 全量 `--retries=0`；含 visual-baseline 暗/浅 2 用例）；
+  - 前端 Vitest：**30 files / 213 passed**（2026-12-29 B3 门禁）；
+  - Playwright：**48 passed / 1 skipped / 0 failed / 0 flaky**（2026-12-29 B3 全量 `--retries=0`；含 visual-baseline 暗/浅 2 用例）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -26,9 +26,17 @@
   - `62c1e95` feat(eval): add four offline coding-bench tasks
   - `860ef57` / `141f95b` / `037a35d` docs: 记录新 4 题实测、全量 11 题、重复 A/B 结果
   - `7c62c67` docs: rewrite README for desktop coding agent
-- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；B2 外壳 + 侧栏随本笔提交落盘。
+- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；B3 资源管理器并入侧栏随本笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-29：UI 重设计 B3（分支 feat/ui-redesign）
+
+- **删除浮窗与重复编辑器**：删除 `ProjectExplorerDialog.vue` / `ProjectExplorerPanel.vue` / `ProjectExplorerPanel.test.ts`，移除标题栏旧「项目资源管理器」按钮与弹窗挂载；`frontend/` 下无残留引用。
+- **侧栏「任务 | 文件」**：侧栏顶部新增分段切换，56px 收起轨补「文件」入口；文件视图直接渲染 `WorkspaceFileTree.vue`，单击文件调用 `chat.openFile(path)` 并切到 `/chat`，全站只保留右侧工作台一套编辑器；文件树工具栏去掉路径原文（tooltip 保留路径、点击仍打开工作区设置），行高 24px，文件大小只放 tooltip，选中态改 `--surface-active` 中性底。
+- **定向简报迁移**：新增 `stores/brief.ts` 接管 `cardId` / `filePath` 与生命周期（新生成、点「结束」、切换工作区释放，后端 TTL 兜底）；入口 1 右键菜单「生成简报」直接以该路径为目标，入口 2 工具栏 `✦` 小浮层支持输入路径或 https 链接；工作台文件 tab 顶部新增 `BriefFollowBar.vue`，仅当打开文件等于简报 `filePath` 时显示追问输入 + 追问 + 结束，追问后通知工作台重新读取。
+- **测试迁移**：原 4 个简报核心行为迁移到 `stores/brief.test.ts`（5 tests）+ `components/BriefFollowBar.test.ts`（4 tests）；`WorkspaceFileTree.test.ts` 增加右键简报目标、工具栏浮层、行内无大小 3 条；`visual-baseline.spec.ts` V5 改为侧栏「文件」视图（展开多级目录、验证 `✦` 浮层开关、单击文件在右侧工作台打开）。
+- **验证**：`npm run build` 通过；Vitest **30 files / 213 passed**；Playwright 全量 **48 passed / 1 skipped / 0 failed / 0 flaky**（`--retries=0`）；26 张暗/浅截图重生成，V5 暗/浅人工核对通过；`styleGuard` 基线 **61 / 139 / 177 → 61 / 125 / 174**（删除旧浮窗 2 文件、`WorkspaceFileTree` radius 2→0、`WorkbenchDock` radius 11→0 / font-size 24→21）。B3 验收通过。
 
 ### 2026-12-29：UI 重设计 B2（分支 feat/ui-redesign）
 
@@ -125,7 +133,7 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. **UI 重设计（分支 `feat/ui-redesign`）**：按 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 分批推进；B0、B1、B2 已验收，下一批 B3（资源管理器并入侧栏），再 B4–B4b。
+1. **UI 重设计（分支 `feat/ui-redesign`）**：按 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 分批推进；B0、B1、B2、B3 已验收；下一批先落地暗色层级微调（外壳灰 `#18181b` / 内容面板深黑 `#0f0f11`），再推进 B4a（设置页框架 + 基础设置）。
 2. **0.1.8 发布收尾**：本地未见 `v0.1.8` tag；本轮 12-28 新提交尚未 push。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
 3. **产品评审落地（[新文档](docs/plans/2026-12-28-product-review-and-recommendations.md)）**，建议顺序：
    - P0：统一本地数据目录与附件写入位置（附件目前在 `user.dir/uploads/chat-attachments`，应迁入数据根目录）；冷启动专项优化（本机实测后端 Ready 约 12~13s）；同步 `docs/TESTING.md` 过期信息；

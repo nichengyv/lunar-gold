@@ -74,15 +74,28 @@ for (const theme of THEMES) {
     await expect(page.locator('.chat-empty')).toBeVisible();
     await snap(page, testInfo, theme, 'V4-chat-900x700');
 
-    // V5 资源管理器打开
+    // V5 侧栏「文件」视图：展开多级目录，工具栏提供简报入口，单击文件在右侧工作台打开
     await boot(page, theme, VIEWPORTS.desktop);
-    await page.getByRole('button', { name: '项目资源管理器' }).click();
-    const explorer = page.locator('.explorer-modal');
-    await expect(explorer).toBeVisible();
-    await expect(explorer.locator('.ws-row', { hasText: 'src' })).toBeVisible();
-    await explorer.locator('.ws-row', { hasText: 'src' }).click();
-    await expect(explorer.locator('.ws-row', { hasText: 'components' })).toBeVisible();
+    await page.getByRole('tab', { name: '文件' }).click();
+    const fileSidebar = page.locator('.sidebar');
+    await expect(fileSidebar.locator('.ws-tree-wrap')).toBeVisible();
+    await expect(fileSidebar.locator('.ws-row', { hasText: 'src' })).toBeVisible();
+    await fileSidebar.locator('.ws-row', { hasText: 'src' }).click();
+    await expect(fileSidebar.locator('.ws-row', { hasText: 'components' })).toBeVisible();
+    await fileSidebar.locator('.ws-row', { hasText: 'components' }).click();
+    await expect(fileSidebar.locator('.ws-row', { hasText: 'HelloWorld.vue' })).toBeVisible();
+
+    // 工具栏 ✦ 打开定向简报小浮层，Esc 关闭后再截图保留干净的多级目录
+    await fileSidebar.getByRole('button', { name: '生成定向简报' }).click();
+    await expect(page.locator('.ws-brief-pop')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.ws-brief-pop')).toHaveCount(0);
     await snap(page, testInfo, theme, 'V5-explorer');
+
+    // 单击文件：在右侧工作台文件 tab 打开（全站唯一编辑器）
+    await fileSidebar.locator('.ws-row', { hasText: 'HelloWorld.vue' }).click();
+    await expect(page.locator('.workbench .wb-tab-file', { hasText: 'HelloWorld.vue' })).toBeVisible();
+    await expect(page.locator('.wb-file')).toBeVisible();
 
     // V6 侧栏工作区 ⋯ 菜单 + 工作区设置对话框
     await page.goto('/chat');

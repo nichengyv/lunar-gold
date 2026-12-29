@@ -19,16 +19,6 @@
         <span class="crumb-session">{{ currentPageLabel }}</span>
       </div>
       <div class="titlebar-actions">
-        <!-- 项目资源管理器：独立悬浮窗，文件树、预览与链路都在里面 -->
-        <button
-          v-if="hasLocalWorkspace"
-          class="icon-btn"
-          title="项目资源管理器"
-          aria-label="项目资源管理器"
-          @click="explorerOpen = true"
-        >
-          <Icon name="folder" :size="16" />
-        </button>
         <!-- 任务详情侧边栏：打开/收起右侧工作台 -->
         <button
           v-if="route.name === 'chat'"
@@ -54,8 +44,24 @@
         <button class="rail-btn" title="搜索工作区/任务" aria-label="搜索工作区或任务" @click="openSidebarSearch">
           <Icon name="search" :size="16" />
         </button>
-        <button class="rail-btn" :class="{ active: route.name === 'chat' }" title="任务" aria-label="任务" @click="openSidebarTasks">
+        <button
+          class="rail-btn"
+          :class="{ active: route.name === 'chat' && sidebarView === 'tasks' }"
+          title="任务"
+          aria-label="任务"
+          @click="openSidebarTasks"
+        >
           <Icon name="chat" :size="16" />
+        </button>
+        <button
+          v-if="hasLocalWorkspace"
+          class="rail-btn"
+          :class="{ active: sidebarView === 'files' }"
+          title="文件"
+          aria-label="文件"
+          @click="openSidebarFiles"
+        >
+          <Icon name="folder" :size="16" />
         </button>
         <router-link
           to="/settings"
@@ -74,6 +80,27 @@
           <Icon name="plus" :size="14" /><span class="new-session-text">新建任务</span>
         </el-button>
 
+        <!-- 侧栏「任务 | 文件」分段切换：文件视图直接承载工作区文件树 -->
+        <div v-if="hasLocalWorkspace" class="sidebar-switch" role="tablist" aria-label="侧栏视图">
+          <button
+            type="button"
+            role="tab"
+            class="sidebar-switch-btn"
+            :class="{ active: sidebarView === 'tasks' }"
+            :aria-selected="sidebarView === 'tasks'"
+            @click="setSidebarView('tasks')"
+          >任务</button>
+          <button
+            type="button"
+            role="tab"
+            class="sidebar-switch-btn"
+            :class="{ active: sidebarView === 'files' }"
+            :aria-selected="sidebarView === 'files'"
+            @click="setSidebarView('files')"
+          >文件</button>
+        </div>
+
+        <template v-if="sidebarView === 'tasks' || !hasLocalWorkspace">
         <div class="ws-search">
           <div class="ws-search-box">
             <Icon name="search" :size="13" class="ws-search-icon" />
@@ -113,7 +140,7 @@
           </button>
         </div>
 
-        <!-- 工作区区域：任务列表；项目文件在独立的资源管理器悬浮窗里 -->
+        <!-- 任务视图：工作区 + 会话列表 -->
         <div class="ws-section">
           <div class="ws-section-header">
             <span class="ws-section-title">{{ hasLocalWorkspace ? '工作区' : '会话' }}</span>
@@ -207,6 +234,26 @@
             </div>
           </div>
         </div>
+        </template>
+
+        <!-- 文件视图：浏览工作区文件，单击文件在右侧工作台打开 -->
+        <template v-else>
+          <div v-if="project.currentProjectId && project.currentProject?.workspacePath" class="sidebar-files">
+            <WorkspaceFileTree
+              :project-id="project.currentProjectId"
+              :workspace-path="project.currentProject?.workspacePath"
+              :active-path="chat.activeFilePath"
+              @select-file="onPickFile"
+              @open-in-editor="onPickFile"
+              @open-settings="openWorkspaceSettings"
+            />
+          </div>
+          <div v-else class="sidebar-files-empty">
+            <p>当前工作区还没有绑定文件夹</p>
+            <el-button v-if="project.currentProjectId" size="small" @click="openWorkspaceSettings">绑定文件夹</el-button>
+            <el-button v-else size="small" @click="onCreateWorkspace">新建工作区</el-button>
+          </div>
+        </template>
 
         <div class="sidebar-bottom">
           <router-link
@@ -356,16 +403,6 @@
       @close="closeTaskDock"
       @toggle-fullscreen="dockFullscreen = !dockFullscreen"
     />
-
-    <ProjectExplorerDialog
-      :open="explorerOpen"
-      :project-id="project.currentProjectId"
-      :workspace-path="project.currentProject?.workspacePath"
-      @close="explorerOpen = false"
-      @open-in-editor="onOpenFileInEditor"
-      @file-updated="onExplorerFileUpdated"
-      @open-settings="openWorkspaceSettings"
-    />
   </div>
 </template>
 
@@ -374,6 +411,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useAuthStore } from '../stores/auth';
+import { useBriefStore } from '../stores/brief';
 import { useChatStore } from '../stores/chat';
 import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
@@ -383,13 +421,14 @@ import { confirmFullPermission } from '../utils/fullPermission';
 import * as workspaceApi from '../api/workspace';
 import * as agentApi from '../api/agent';
 import WorkbenchDock from '../components/WorkbenchDock.vue';
-import ProjectExplorerDialog from '../components/ProjectExplorerDialog.vue';
+import WorkspaceFileTree from '../components/WorkspaceFileTree.vue';
 import Icon from '../components/Icon.vue';
-import type { MessageSearchHit, ProjectInfo } from '../types/api';
+import type { FileNode, MessageSearchHit, ProjectInfo } from '../types/api';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const brief = useBriefStore();
 const chat = useChatStore();
 const meta = useMetaStore();
 const project = useProjectStore();
@@ -509,11 +548,10 @@ let contentSearchSeq = 0;
 // 展开的工作区 id 集合（点击工作区行展开/收起）
 const expanded = reactive<Record<number, boolean>>({});
 
-/** 项目资源管理器悬浮窗：标题栏按钮唤出，文件树与预览都在里面 */
-const explorerOpen = ref(false);
+/** 侧栏视图：任务列表或工作区文件树（文件树只占侧栏，编辑器仍在右侧工作台） */
+const sidebarView = ref<'tasks' | 'files'>('tasks');
 
-/** 收起轨「搜索」：展开侧栏并聚焦常驻搜索框 */
-function openSidebarSearch() {
+function expandSidebar() {
   if (window.innerWidth < 768) {
     sidebarOpen.value = true;
   } else {
@@ -521,11 +559,28 @@ function openSidebarSearch() {
     localStorage.setItem(COLLAPSE_KEY, '0');
     autoCollapsed = false;
   }
+}
+
+function setSidebarView(view: 'tasks' | 'files') {
+  sidebarView.value = view;
+}
+
+/** 收起轨「文件」：展开侧栏并切到文件视图 */
+function openSidebarFiles() {
+  sidebarView.value = 'files';
+  expandSidebar();
+}
+
+/** 收起轨「搜索」：切回任务视图，展开侧栏并聚焦常驻搜索框 */
+function openSidebarSearch() {
+  sidebarView.value = 'tasks';
+  expandSidebar();
   nextTick(() => wsSearchEl.value?.focus());
 }
 
 /** 收起轨「任务」：回到会话并展开侧栏任务列表 */
 function openSidebarTasks() {
+  sidebarView.value = 'tasks';
   router.push('/chat');
   if (window.innerWidth < 768) {
     closeSidebarOnMobile();
@@ -560,16 +615,27 @@ async function toggleTaskDock() {
   }
   await closeTaskDock();
 }
-/** 资源管理器里「在编辑器中打开」：在对话区右侧工作台打开（已开过的 tab 直接切过去） */
-function onOpenFileInEditor(path: string) {
-  chat.openFile(path);
+/** 侧栏文件视图单击文件：在对话区右侧工作台打开（已开过的 tab 直接切过去），全站只保留这一套编辑器 */
+function onPickFile(node: FileNode) {
+  chat.openFile(node.relativePath);
   if (route.name !== 'chat') router.push({ name: 'chat' });
 }
 
-/** 简报追问会追加进已打开的 md，通知工作台重新读取 */
-function onExplorerFileUpdated(path: string) {
-  chat.reloadFile(path);
-}
+// 生成简报后右侧工作台已打开对应 md；当前不在会话页时切回 /chat 展示
+watch(
+  () => brief.card?.filePath,
+  (path) => {
+    if (path && route.name !== 'chat') router.push({ name: 'chat' });
+  }
+);
+
+// 切换工作区前释放旧简报的后端短上下文（后端另有 TTL 兜底）
+watch(
+  () => project.currentProjectId,
+  () => {
+    brief.release();
+  }
+);
 
 //工作区设置弹窗状态
 const instructionDialogVisible = ref(false);
@@ -1043,6 +1109,59 @@ async function onLogout() {
 
 <style scoped>
 .sidebar { transition: width .2s ease; }
+
+/* 侧栏「任务 | 文件」分段切换：中性轨道 + 选中块，不填主色 */
+.sidebar-switch {
+    display: flex;
+    gap: 2px;
+    margin: 0 var(--space-2) var(--space-2);
+    padding: 2px;
+    background: var(--surface-2);
+    border-radius: var(--radius-sm);
+    flex-shrink: 0;
+}
+.sidebar-switch-btn {
+    flex: 1;
+    height: 28px;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--dur-fast), color var(--dur-fast);
+}
+.sidebar-switch-btn:hover { color: var(--text); }
+.sidebar-switch-btn.active {
+    background: var(--surface-3);
+    color: var(--text);
+    font-weight: 600;
+}
+
+/* 侧栏文件视图：直接承载工作区文件树 */
+.sidebar-files {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0 var(--space-2);
+    overflow: hidden;
+}
+.sidebar-files-empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: 24px 12px;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    text-align: center;
+}
+.sidebar-files-empty p { margin: 0; }
 
 /* 网页端不展示工作区行，会话列表去掉缩进 */
 .ws-sessions.flat { padding-left: 0; }

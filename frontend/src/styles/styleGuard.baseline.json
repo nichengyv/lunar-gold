@@ -84,16 +84,6 @@
     "radius": 5,
     "fontSize": 4
   },
-  "components/ProjectExplorerDialog.vue": {
-    "hex": 0,
-    "radius": 1,
-    "fontSize": 0
-  },
-  "components/ProjectExplorerPanel.vue": {
-    "hex": 0,
-    "radius": 0,
-    "fontSize": 0
-  },
   "components/RulesFileEditor.vue": {
     "hex": 2,
     "radius": 7,
@@ -111,12 +101,12 @@
   },
   "components/WorkbenchDock.vue": {
     "hex": 0,
-    "radius": 11,
-    "fontSize": 24
+    "radius": 0,
+    "fontSize": 21
   },
   "components/WorkspaceFileTree.vue": {
     "hex": 0,
-    "radius": 2,
+    "radius": 0,
     "fontSize": 0
   },
   "components/state/ErrorState.vue": {

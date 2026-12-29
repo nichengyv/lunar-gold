@@ -1,16 +1,52 @@
 <template>
   <div class="ws-tree-wrap">
     <div class="ws-tree-toolbar">
-      <span class="ws-tree-path clickable" :title="'点击打开工作区设置\n' + workspacePath" @click="$emit('open-settings')">{{ workspacePath }}</span>
-      <button class="ws-tree-btn" title="新建文件" aria-label="新建文件" @click="onCreate(false)">
-        <Icon name="plus" :size="13" />
+      <!-- 路径原文收进 tooltip，点击仍可打开工作区设置 -->
+      <button
+        class="ws-tree-btn"
+        :title="'点击打开工作区设置\n' + (workspacePath || '')"
+        aria-label="工作区设置"
+        @click="$emit('open-settings')"
+      >
+        <Icon name="folder" :size="14" />
       </button>
-      <button class="ws-tree-btn" title="新建文件夹" aria-label="新建文件夹" @click="onCreate(true)">
-        <Icon name="folder" :size="13" />
-      </button>
-      <button class="ws-tree-btn" title="刷新" aria-label="刷新文件树" @click="refresh">
-        <Icon name="refresh" :size="13" />
-      </button>
+      <div class="ws-tree-actions">
+        <button
+          class="ws-tree-btn"
+          :class="{ active: briefPopoverOpen }"
+          title="生成定向简报"
+          aria-label="生成定向简报"
+          @click.stop="toggleBriefPopover"
+        >
+          <Icon name="sparkles" :size="13" />
+        </button>
+        <button class="ws-tree-btn" title="新建文件" aria-label="新建文件" @click="onCreate(false)">
+          <Icon name="plus" :size="13" />
+        </button>
+        <button class="ws-tree-btn" title="新建文件夹" aria-label="新建文件夹" @click="onCreate(true)">
+          <Icon name="folder" :size="13" />
+        </button>
+        <button class="ws-tree-btn" title="刷新" aria-label="刷新文件树" @click="refresh">
+          <Icon name="refresh" :size="13" />
+        </button>
+      </div>
+    </div>
+
+    <!-- 简报入口 2：工具栏 ✦ 弹出小浮层，支持输入路径或 https 链接 -->
+    <div v-if="briefPopoverOpen" class="ws-brief-pop" @mousedown.stop @click.stop>
+      <form class="ws-brief-form" @submit.prevent="submitBriefFromToolbar">
+        <input
+          ref="briefInputEl"
+          v-model="briefTarget"
+          class="ws-brief-input"
+          placeholder="路径或 https:// 链接"
+          aria-label="定向简报目标"
+        />
+        <button class="ws-brief-submit" type="submit" :disabled="!canSubmitBrief">
+          {{ brief.generating ? '整理中…' : '生成' }}
+        </button>
+      </form>
+      <p v-if="brief.error" class="ws-brief-error">{{ brief.error }}</p>
     </div>
 
     <div class="ws-tree">
@@ -25,6 +61,7 @@
             selected: activePath === row.data.relativePath
           }"
           :style="{ paddingLeft: row.depth * 14 + 6 + 'px' }"
+          :title="rowTitle(row)"
           @click="onRowClick(row)"
           @contextmenu.prevent.stop="openRowMenu($event, row)"
         >
@@ -38,8 +75,7 @@
           <span class="ws-row-icon">
             <Icon :name="row.data.isDirectory ? 'folder' : 'file-text'" :size="14" />
           </span>
-          <span class="ws-row-name" :title="row.data.relativePath">{{ row.data.name }}</span>
-          <span v-if="!row.data.isDirectory" class="ws-row-size">{{ formatSize(row.data.size) }}</span>
+          <span class="ws-row-name">{{ row.data.name }}</span>
           <span v-if="row.loading" class="ws-row-loading">…</span>
           <!-- 每个条目悬停出现「更多」菜单：重命名 / 删除 -->
           <el-dropdown
@@ -70,6 +106,7 @@
       @mousedown.stop
     >
       <button v-if="!rowMenu.isDirectory" class="ws-menu-item" @click="onMenuCommand('editor')">在编辑器中打开</button>
+      <button class="ws-menu-item" @click="onMenuCommand('brief')">生成简报</button>
       <button class="ws-menu-item" @click="onMenuCommand('rename')">重命名</button>
       <button class="ws-menu-item danger" @click="onMenuCommand('delete')">删除</button>
     </div>
@@ -77,9 +114,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import * as workspaceApi from '../api/workspace';
+import { useBriefStore } from '../stores/brief';
 import { useChatStore } from '../stores/chat';
 import type { FileNode } from '../types/api';
 import Icon from './Icon.vue';
@@ -115,10 +153,37 @@ interface VisibleRow {
 }
 
 const chat = useChatStore();
+const brief = useBriefStore();
 const treeNodes = ref<TreeNode[]>([]);
 const loadingRoot = ref(false);
 /** 新建文件/文件夹落在这里（最近点开过的目录，默认根目录） */
 const selectedDir = ref('');
+
+// ——— 简报入口 2：工具栏 ✦ 小浮层 ———
+const briefPopoverOpen = ref(false);
+const briefTarget = ref('');
+const briefInputEl = ref<HTMLInputElement | null>(null);
+const canSubmitBrief = computed(
+  () => !!props.projectId && !!briefTarget.value.trim() && !brief.generating
+);
+
+function toggleBriefPopover() {
+  briefPopoverOpen.value = !briefPopoverOpen.value;
+  if (briefPopoverOpen.value) {
+    nextTick(() => briefInputEl.value?.focus());
+  } else {
+    briefTarget.value = '';
+  }
+}
+
+async function submitBriefFromToolbar() {
+  if (!canSubmitBrief.value) return;
+  const card = await brief.generate(props.projectId!, briefTarget.value.trim());
+  if (card) {
+    briefTarget.value = '';
+    briefPopoverOpen.value = false;
+  }
+}
 
 // 展开状态按工作区持久化：刷新页面或切回工作区后树还保持原来的展开层级
 function expandedKey(): string {
@@ -243,22 +308,28 @@ function openRowMenu(event: MouseEvent, row: VisibleRow) {
   if (!node) return;
   rowMenu.value = {
     x: Math.max(4, Math.min(event.clientX, window.innerWidth - 168)),
-    y: Math.max(4, Math.min(event.clientY, window.innerHeight - 150)),
+    y: Math.max(4, Math.min(event.clientY, window.innerHeight - 190)),
     node: node.data,
     isDirectory: node.data.isDirectory
   };
 }
 
-function closeRowMenu() {
+function closePopovers() {
   rowMenu.value = null;
+  briefPopoverOpen.value = false;
 }
 
 function onMenuCommand(command: string) {
   const target = rowMenu.value;
-  closeRowMenu();
+  closePopovers();
   if (!target) return;
   if (command === 'editor') {
     if (!target.isDirectory) emit('open-in-editor', target.node);
+    return;
+  }
+  // 简报入口 1：直接以右键的文件/目录路径为目标，不再需要先填路径
+  if (command === 'brief') {
+    void generateBriefFromRow(target.node.relativePath);
     return;
   }
   const row = visibleRows.value.find((r) => r.data.relativePath === target.node.relativePath);
@@ -267,19 +338,25 @@ function onMenuCommand(command: string) {
   else if (command === 'delete') void onDelete(row);
 }
 
+async function generateBriefFromRow(path: string) {
+  if (!props.projectId) return;
+  const card = await brief.generate(props.projectId, path);
+  if (!card && brief.error) ElMessage.error(brief.error);
+}
+
 function onMenuKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape') closeRowMenu();
+  if (event.key === 'Escape') closePopovers();
 }
 
 onMounted(() => {
-  window.addEventListener('click', closeRowMenu);
-  window.addEventListener('resize', closeRowMenu);
+  window.addEventListener('click', closePopovers);
+  window.addEventListener('resize', closePopovers);
   window.addEventListener('keydown', onMenuKeydown);
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener('click', closeRowMenu);
-  window.removeEventListener('resize', closeRowMenu);
+  window.removeEventListener('click', closePopovers);
+  window.removeEventListener('resize', closePopovers);
   window.removeEventListener('keydown', onMenuKeydown);
 });
 
@@ -424,6 +501,12 @@ const visibleRows = computed<VisibleRow[]>(() => {
   return rows;
 });
 
+/** 文件大小只放 tooltip，不在行内制造噪音 */
+function rowTitle(row: VisibleRow): string {
+  if (row.data.isDirectory) return row.data.relativePath;
+  return `${row.data.relativePath}\n${formatSize(row.data.size)}`;
+}
+
 function formatSize(bytes: number): string {
   if (bytes < 1024) return bytes + ' B';
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
@@ -433,41 +516,26 @@ function formatSize(bytes: number): string {
 
 <style scoped>
 .ws-tree-wrap {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    /* 按文件树自身宽度收缩，窗口变窄时先丢次要信息而不是把按钮挤错位 */
-    container-type: inline-size;
     overflow: hidden;
 }
 
 .ws-tree-toolbar {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 2px;
     padding: 4px 8px 6px;
     flex-shrink: 0;
 }
-.ws-tree-path {
-    flex: 1;
-    min-width: 0;
-    font-size: var(--fs-xs);
-    color: var(--text-secondary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-.ws-tree-path.clickable {
-    cursor: pointer;
-    border-radius: var(--radius-sm);
-    padding: 2px 6px;
-    margin: -2px -6px;
-    transition: background 120ms, color 120ms;
-}
-.ws-tree-path.clickable:hover {
-    background: var(--surface-hover);
-    color: var(--primary);
+.ws-tree-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
 }
 .ws-tree-btn {
     width: 22px;
@@ -483,6 +551,59 @@ function formatSize(bytes: number): string {
     flex-shrink: 0;
 }
 .ws-tree-btn:hover { background: var(--surface-hover); color: var(--text); }
+.ws-tree-btn.active { background: var(--surface-active); color: var(--primary); }
+
+/* 工具栏 ✦ 小浮层：输入路径或 https 链接生成定向简报 */
+.ws-brief-pop {
+    position: absolute;
+    top: 34px;
+    left: 8px;
+    right: 8px;
+    z-index: 20;
+    padding: 8px;
+    background: var(--bg-overlay);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-pop);
+}
+.ws-brief-form {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.ws-brief-input {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--input-bg);
+    color: var(--text);
+    font-size: var(--fs-xs);
+    outline: none;
+}
+.ws-brief-input:focus { border-color: var(--primary); }
+.ws-brief-input::placeholder { color: var(--text-tertiary); }
+.ws-brief-submit {
+    flex-shrink: 0;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface);
+    color: var(--primary);
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+    cursor: pointer;
+}
+.ws-brief-submit:hover:not(:disabled) { background: var(--surface-hover); }
+.ws-brief-submit:disabled { opacity: .5; cursor: default; }
+.ws-brief-error {
+    margin: 6px 0 0;
+    font-size: var(--fs-xs);
+    color: var(--danger);
+}
 
 .ws-tree {
     flex: 1;
@@ -495,7 +616,7 @@ function formatSize(bytes: number): string {
     display: flex;
     align-items: center;
     gap: 4px;
-    height: 26px;
+    height: 24px;
     padding-right: 8px;
     cursor: pointer;
     font-size: var(--fs-sm);
@@ -504,7 +625,7 @@ function formatSize(bytes: number): string {
     margin: 0 2px;
 }
 .ws-row:hover { background: var(--surface-hover); }
-.ws-row.selected { background: var(--primary-light); }
+.ws-row.selected { background: var(--surface-active); }
 .ws-row.selected .ws-row-name { color: var(--primary); font-weight: 500; }
 
 .ws-toggle {
@@ -533,12 +654,6 @@ function formatSize(bytes: number): string {
     color: var(--text);
 }
 
-.ws-row-size {
-    flex-shrink: 0;
-    font-size: var(--fs-xs);
-    color: var(--text-secondary);
-    opacity: .7;
-}
 .ws-row-loading {
     flex-shrink: 0;
     font-size: var(--fs-xs);
@@ -580,8 +695,8 @@ function formatSize(bytes: number): string {
     padding: 4px;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    box-shadow: 0 12px 30px rgb(0 0 0 / 24%);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-pop);
 }
 .ws-menu-item {
     display: block;
@@ -589,7 +704,7 @@ function formatSize(bytes: number): string {
     text-align: left;
     padding: 6px 10px;
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--radius-xs);
     background: none;
     color: var(--text);
     font-size: var(--fs-sm);
@@ -598,8 +713,4 @@ function formatSize(bytes: number): string {
 .ws-menu-item:hover { background: var(--surface-hover); }
 .ws-menu-item.danger { color: var(--danger); }
 
-/* 文件树变窄：隐藏文件大小，把宽度留给文件名 */
-@container (max-width: 250px) {
-    .ws-row-size { display: none; }
-}
 </style>
