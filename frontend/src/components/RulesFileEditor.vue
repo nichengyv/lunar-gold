@@ -4,6 +4,7 @@
       <button
         v-for="f in files"
         :key="f.name"
+        type="button"
         class="rules-file-item"
         :class="{ active: f.name === selectedName }"
         :title="`${f.name}（双击在资源管理器中打开）`"
@@ -14,20 +15,28 @@
         <span class="rules-file-chars">{{ f.chars }}</span>
       </button>
       <div v-if="!files.length && !loading" class="rules-empty">{{ emptyText }}</div>
-      <button class="rules-file-add" @click="$emit('create')">+ 新建规则文件</button>
+      <el-button
+        class="rules-file-add"
+        size="small"
+        text
+        type="primary"
+        :disabled="loading || saving"
+        @click="$emit('create')"
+      >+ 新建规则文件</el-button>
     </div>
 
     <div class="rules-editor-pane">
       <template v-if="current">
         <div class="rules-path-row">
           <code class="rules-path" :title="current.path">{{ current.path }}</code>
-          <button class="rules-path-btn" title="复制完整路径" @click="$emit('copy')">复制</button>
-          <button
+          <el-button size="small" text @click="$emit('copy')">复制</el-button>
+          <el-button
             v-if="canReveal"
-            class="rules-path-btn"
+            size="small"
+            text
             title="在文件管理器中打开"
             @click="$emit('reveal', current)"
-          >打开</button>
+          >打开</el-button>
         </div>
 
         <MarkdownCodeEditor
@@ -41,8 +50,21 @@
         <div class="rules-editor-footer">
           <span class="rules-editor-hint" :class="{ dirty }">{{ hint }}</span>
           <div class="rules-editor-actions">
-            <button class="rules-btn-danger" :disabled="saving" @click="$emit('remove')">删除</button>
-            <button class="rules-save" :disabled="loading || saving || !dirty" @click="$emit('save')">保存</button>
+            <el-button
+              class="rules-btn-danger"
+              size="small"
+              type="danger"
+              text
+              :disabled="saving"
+              @click="$emit('remove')"
+            >删除</el-button>
+            <el-button
+              class="rules-save"
+              size="small"
+              type="primary"
+              :disabled="loading || saving || !dirty"
+              @click="$emit('save')"
+            >保存</el-button>
           </div>
         </div>
       </template>
@@ -89,76 +111,142 @@ const current = computed(() => props.files.find(f => f.name === props.selectedNa
 
 <style scoped>
 .rules-split {
-  display: flex; gap: 12px; align-items: stretch;
-  border: 1px solid var(--border); border-radius: 8px;
-  background: var(--surface); overflow: hidden;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  overflow: hidden;
 }
-.rules-file-list {
-  width: 190px; flex-shrink: 0; padding: 6px;
-  display: flex; flex-direction: column; gap: 2px;
-  border-right: 1px solid var(--border);
-  background: var(--surface-2);
-  overflow-y: auto; max-height: 420px;
-}
-.rules-file-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 6px;
-  width: 100%; padding: 6px 8px;
-  border: none; border-radius: 6px; cursor: pointer;
-  background: transparent; color: var(--text-secondary);
-  font-family: monospace; font-size: 12px; text-align: left;
-}
-.rules-file-item:hover { background: var(--surface-3); }
-.rules-file-item.active { background: var(--primary); color: #fff; }
-.rules-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rules-file-chars { font-size: 10px; opacity: 0.7; flex-shrink: 0; }
-.rules-file-add {
-  margin-top: 4px; padding: 6px 8px;
-  border: 1px dashed var(--border); border-radius: 6px; cursor: pointer;
-  background: transparent; color: var(--text-secondary); font-size: 12px; text-align: left;
-}
-.rules-file-add:hover { border-color: var(--primary); color: var(--primary); }
-.rules-empty { font-size: 12px; color: var(--text-tertiary); padding: 8px; }
 
-.rules-editor-pane { flex: 1; min-width: 0; padding: 10px 12px; }
-.rules-editor-empty { font-size: 12px; color: var(--text-tertiary); padding: 24px 8px; }
+.rules-split:focus-within {
+  border-color: var(--border-strong);
+}
+
+.rules-file-list {
+  width: 200px;
+  flex-shrink: 0;
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  overflow-y: auto;
+  max-height: 420px;
+}
+
+.rules-file-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  text-align: left;
+}
+
+.rules-file-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.rules-file-item.active {
+  background: var(--surface-active);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+
+.rules-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rules-file-chars {
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rules-file-add {
+  width: 100%;
+  margin-top: var(--space-2);
+  justify-content: flex-start;
+}
+
+.rules-empty {
+  padding: var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+.rules-editor-pane {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-3);
+}
+
+.rules-editor-empty {
+  padding: 24px var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
 
 .rules-path-row {
-  display: flex; align-items: center; gap: 6px;
-  margin-bottom: 8px; min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-bottom: var(--space-2);
 }
+
 .rules-path {
-  flex: 1; min-width: 0;
-  font-size: 11px; font-family: monospace;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
-  background: var(--surface-3);
-  padding: 4px 8px; border-radius: 4px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.rules-path-btn {
-  flex-shrink: 0;
-  font-size: 11px; padding: 3px 10px;
-  border: 1px solid var(--border); border-radius: 4px;
-  background: transparent; color: var(--text-secondary); cursor: pointer;
+
+/* 编辑器自带边框在这里去掉，整块只保留最外层 1 层边框 */
+.rules-editor-pane :deep(.cm-rule-host) {
+  border: none;
+  border-radius: 0;
 }
-.rules-path-btn:hover { border-color: var(--primary); color: var(--primary); }
 
 .rules-editor-footer {
-  display: flex; justify-content: space-between; align-items: center;
-  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
-.rules-editor-actions { display: flex; gap: 8px; align-items: center; }
-.rules-editor-hint { font-size: 11px; color: var(--text-tertiary); }
-.rules-editor-hint.dirty { color: var(--warning); }
-.rules-save {
-  font-size: 12px; padding: 5px 16px;
-  border: none; border-radius: 6px; cursor: pointer;
-  background: var(--primary); color: #fff;
+
+.rules-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
-.rules-save:disabled { opacity: 0.45; cursor: not-allowed; }
-.rules-btn-danger {
-  font-size: 12px; padding: 5px 12px;
-  border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
-  background: transparent; color: var(--text-secondary);
+
+.rules-editor-hint {
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
 }
-.rules-btn-danger:hover { border-color: var(--danger); color: var(--danger); }
+
+.rules-editor-hint.dirty {
+  color: var(--warning);
+}
 </style>

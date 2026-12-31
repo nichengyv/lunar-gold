@@ -1,28 +1,20 @@
 <template>
   <div class="mcp-panel">
-    <div class="mcp-panel-header">
-      <div>
-        <div class="mcp-panel-title">
-          MCP Servers
-          <el-popover placement="bottom-start" trigger="click" width="300">
-            <template #reference>
-              <button class="mcp-help-link">从哪获取配置？</button>
-            </template>
-            <div class="mcp-help">
-              <p>从 server 介绍页复制配置 JSON，粘贴到「添加」里即可。</p>
-              <p>
-                <a href="https://github.com/modelcontextprotocol/servers" target="_blank" rel="noopener">官方参考实现</a> ·
-                <a href="https://mcp.so" target="_blank" rel="noopener">mcp.so</a> ·
-                <a href="https://smithery.ai" target="_blank" rel="noopener">Smithery</a> ·
-                <a href="https://glama.ai/mcp/servers" target="_blank" rel="noopener">Glama</a>
-              </p>
-            </div>
-          </el-popover>
+    <div class="mcp-toolbar">
+      <el-popover placement="bottom-start" trigger="click" width="300">
+        <template #reference>
+          <el-button class="mcp-help-link" size="small" link type="primary">从哪获取配置？</el-button>
+        </template>
+        <div class="mcp-help">
+          <p>从 server 介绍页复制配置 JSON，粘贴到「添加」里即可。</p>
+          <p>
+            <a href="https://github.com/modelcontextprotocol/servers" target="_blank" rel="noopener">官方参考实现</a> ·
+            <a href="https://mcp.so" target="_blank" rel="noopener">mcp.so</a> ·
+            <a href="https://smithery.ai" target="_blank" rel="noopener">Smithery</a> ·
+            <a href="https://glama.ai/mcp/servers" target="_blank" rel="noopener">Glama</a>
+          </p>
         </div>
-        <div class="mcp-panel-desc">
-          接入本机 stdio MCP server，命令以当前用户权限在本机执行。
-        </div>
-      </div>
+      </el-popover>
       <div class="mcp-header-actions">
         <input
           ref="fileInput"
@@ -49,14 +41,15 @@
         <div class="mcp-server-title">
           <span class="mcp-name">{{ server.name }}</span>
           <span class="mcp-state" :class="stateClass(server)">{{ stateLabel(server) }}</span>
-          <button
+          <el-button
             v-if="server.connected"
-            class="mcp-tools mcp-tools-btn"
+            class="mcp-tools"
             :class="{ open: expandedId === server.id }"
+            size="small"
+            link
+            type="primary"
             @click="toggleTools(server)"
-          >
-            {{ server.toolCount }} 个工具 {{ expandedId === server.id ? '▴' : '▾' }}
-          </button>
+          >{{ server.toolCount }} 个工具 {{ expandedId === server.id ? '▴' : '▾' }}</el-button>
         </div>
         <div class="mcp-command">{{ server.command }} {{ server.args.join(' ') }}</div>
         <div v-if="server.envKeys.length" class="mcp-env">
@@ -83,20 +76,14 @@
           :disabled="busyId === server.id"
           @change="(value: boolean) => toggle(server, value)"
         />
-        <button
-          class="mcp-icon-btn"
-          title="测试连接"
+        <el-button
+          size="small"
+          :loading="busyId === server.id"
           :disabled="busyId === server.id"
           @click="reload(server)"
-        >
-          <Icon name="refresh" :size="13" />
-        </button>
-        <button class="mcp-icon-btn" title="编辑" @click="openEdit(server)">
-          <Icon name="file-text" :size="13" />
-        </button>
-        <button class="mcp-icon-btn danger" title="删除" @click="remove(server)">
-          <Icon name="trash" :size="13" />
-        </button>
+        >测试连接</el-button>
+        <el-button size="small" text :disabled="busyId === server.id" @click="openEdit(server)">编辑</el-button>
+        <el-button size="small" text type="danger" :disabled="busyId === server.id" @click="remove(server)">删除</el-button>
       </div>
     </div>
 
@@ -108,12 +95,10 @@
     >
       <div class="mcp-form">
         <div v-if="editingId == null" class="mcp-mode-switch">
-          <el-button size="small" :type="addMode === 'json' ? 'primary' : undefined" @click="addMode = 'json'">
-            粘贴 JSON
-          </el-button>
-          <el-button size="small" :type="addMode === 'form' ? 'primary' : undefined" @click="addMode = 'form'">
-            表单填写
-          </el-button>
+          <el-radio-group v-model="addMode" size="small">
+            <el-radio-button value="json">粘贴 JSON</el-radio-button>
+            <el-radio-button value="form">表单填写</el-radio-button>
+          </el-radio-group>
           <span class="mcp-mode-hint">也可以切到表单逐项填写</span>
         </div>
 
@@ -220,9 +205,9 @@ const toolCache = reactive<Record<number, mcpApi.McpToolInfo[]>>({});
 const isJsonMode = computed(() => editingId.value == null && addMode.value === 'json');
 
 const jsonInputStyle = {
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
-  fontSize: '12px',
-  lineHeight: '1.6'
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--fs-xs)',
+  lineHeight: 'var(--lh-base)'
 };
 
 const jsonPlaceholder = [
@@ -590,260 +575,245 @@ function errorText(error: unknown) {
 .mcp-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
 }
-.mcp-panel-header {
+
+.mcp-toolbar {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: var(--space-3);
+  flex-wrap: wrap;
 }
-.mcp-panel-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
+
+.mcp-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
-.mcp-panel-desc {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--text-secondary);
+
+.mcp-file-input {
+  display: none;
 }
+
 .mcp-empty {
-  padding: 18px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-  font-size: 12px;
+  padding: var(--space-3) 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
   color: var(--text-secondary);
 }
+
+/* 服务列表改分隔线列表，每项不再套独立边框 */
 .mcp-server {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  gap: var(--space-3);
+  padding: 14px 0;
+  border-top: 1px solid var(--border-subtle);
 }
+
 .mcp-server-main {
+  flex: 1;
   min-width: 0;
 }
+
 .mcp-server-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
+
 .mcp-name {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text);
 }
+
 .mcp-state {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  border: 1px solid var(--border);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  white-space: nowrap;
   color: var(--text-secondary);
+  background: var(--surface-2);
 }
+
 .mcp-state.up {
-  color: #1a7f37;
-  border-color: #1a7f3755;
-  background: #1a7f3712;
+  color: var(--success);
+  background: var(--success-bg);
 }
+
 .mcp-state.down {
-  color: #c2410c;
-  border-color: #c2410c55;
-  background: #c2410c12;
+  color: var(--danger);
+  background: var(--danger-bg);
 }
+
 .mcp-tools {
-  font-size: 11px;
-  color: var(--text-secondary);
+  font-size: var(--fs-xs);
 }
+
 .mcp-command {
   margin-top: 6px;
-  font-family: ui-monospace, monospace;
-  font-size: 11px;
-  line-height: 1.6;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
   color: var(--text-secondary);
   word-break: break-all;
 }
+
 .mcp-env {
   margin-top: 4px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
+
 .mcp-error {
   display: flex;
   align-items: flex-start;
-  gap: 5px;
+  gap: 6px;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
-  color: #c2410c;
+  color: var(--danger);
   word-break: break-word;
 }
+
 .mcp-server-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex-shrink: 0;
 }
-.mcp-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
+
+.mcp-server-actions .el-switch {
+  margin-right: var(--space-2);
 }
-.mcp-icon-btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-.mcp-icon-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.mcp-icon-btn.danger:hover {
-  color: #dc2626;
-  border-color: #dc262655;
-}
+
 .mcp-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-3);
 }
+
 .mcp-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text);
 }
+
 .mcp-field.inline {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
 }
+
 .mcp-field small {
-  font-size: 11px;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
   color: var(--text-secondary);
 }
+
 .mcp-env-existing {
-  font-size: 11px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
+
 .mcp-warning {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 11px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--text-secondary);
   background: var(--surface-2);
 }
+
 .mcp-mode-switch {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
+
 .mcp-mode-hint {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
+
 .mcp-json-error {
   display: flex;
   align-items: flex-start;
-  gap: 5px;
-  font-size: 11px;
+  gap: 6px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
-  color: #c2410c;
+  color: var(--danger);
   word-break: break-word;
 }
-.mcp-header-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-.mcp-file-input {
-  display: none;
-}
-.mcp-tools-btn {
-  padding: 0;
-  border: none;
-  background: none;
-  font-family: inherit;
-  cursor: pointer;
-}
-.mcp-tools-btn:hover,
-.mcp-tools-btn.open {
-  color: var(--el-color-primary);
-}
+
 .mcp-tool-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border);
+  gap: 6px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
   max-height: 220px;
   overflow: auto;
 }
+
 .mcp-tool-row {
   display: flex;
-  gap: 8px;
-  font-size: 11px;
+  gap: var(--space-2);
+  font-size: var(--fs-xs);
   line-height: 1.5;
 }
+
 .mcp-tool-name {
   flex-shrink: 0;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
   color: var(--text);
 }
+
 .mcp-tool-desc {
   color: var(--text-secondary);
 }
+
 .mcp-tool-empty {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
-.mcp-help-link {
-  margin-left: 8px;
-  padding: 0;
-  border: none;
-  background: none;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--el-color-primary);
-  cursor: pointer;
-}
+
 .mcp-help p {
   margin: 0 0 6px;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--text-secondary);
 }
+
 .mcp-help p:last-child {
   margin-bottom: 0;
 }
+
 .mcp-help a {
-  color: var(--el-color-primary);
+  color: var(--primary);
   text-decoration: none;
 }
+
 .mcp-dialog-desc {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--text-secondary);
 }

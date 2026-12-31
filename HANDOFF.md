@@ -8,12 +8,12 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（2026-12-29，分支 `feat/ui-redesign`）**：B0（基线与清债）、B1（设计系统与 Element Plus 皮肤）、B2（外壳 + 侧栏）、B3（资源管理器并入侧栏）、暗色层级微调、B4a（设置页框架 + 基础设置）已完成并验收，详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支先以 `593c112` 提交上一批首屏/桌宠/设置/审批 UI 改动；B0 `7731189` 清理未定义变量与 52 处 fallback、删除死 CSS、建立 styleGuard 与视觉基线；B1 `2d4cedd` 重建 token 层级与对比度校验、将 Element Plus 皮肤独立到 `element-theme.css`、同步桌面壳暗色底色为 `#0f0f11`；B2 `4862585` 合并单层 40px 标题栏、浮起面板 8px 间隔、侧栏重构与 56px 收起轨、overlay 高度 40；B3 `c79e46b` 删除资源管理器浮窗与重复编辑器、侧栏「任务 | 文件」切换与文件树接入、定向简报迁移到 `stores/brief.ts` + 追问条；暗色层级微调 `efe35e2` 将暗色外壳改灰（`--bg-app #18181b`）、内容面板改深黑（`--surface #0f0f11`），浅色不变；B4a 侧栏接管设置分类导航（`?tab=` 同步）、设置页 720px 两栏行布局，重排对话默认 / 模型服务 / 外观 / 应用信息，魔法数字基线下调。下一批：**桌宠发言气泡底色微调 → B4b（Agent 指令 / 扩展工具 / 语言服务）**。
+- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B4 全部完成并验收**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支以 `593c112` 起步；B0 `7731189`、B1 `2d4cedd`、B2 `4862585`、B3 `c79e46b`、暗色层级微调 `efe35e2`（暗色外壳灰 `--bg-app #18181b`、内容面板深黑 `--surface #0f0f11`，浅色不变）、B4a `c1d40e3`（侧栏接管设置导航 + 四页重排）；B4b 完成三个设置面板重排与桌宠气泡底色 `--bg-app`。后续计划：**B5a 工作台重塑 + 单文件保留/撤回闭环**（[2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)、[2026-12-30-b5-product-contract.md](docs/plans/2026-12-30-b5-product-contract.md)），再按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
   - 后端 `mvn test`：**1324 tests / 0 failures / 0 errors / 14 skipped**（2026-12-28）；
-  - 前端 Vitest：**30 files / 213 passed**（2026-12-29 B3 门禁）；
-  - Playwright：**48 passed / 1 skipped / 0 failed / 0 flaky**（2026-12-29 B3 全量 `--retries=0`；含 visual-baseline 暗/浅 2 用例）；
+  - 前端 Vitest：**30 files / 213 passed**（B4b 门禁，含对比度 18、styleGuard 2）；
+  - Playwright：**48 passed / 1 skipped / 0 failed / 0 flaky**（B4b 全量 `--retries=0`；含 visual-baseline 暗/浅 2 用例）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -26,9 +26,16 @@
   - `62c1e95` feat(eval): add four offline coding-bench tasks
   - `860ef57` / `141f95b` / `037a35d` docs: 记录新 4 题实测、全量 11 题、重复 A/B 结果
   - `7c62c67` docs: rewrite README for desktop coding agent
-- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；B4a 设置页框架 + 基础设置随本笔提交落盘。
+- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-29：UI 重设计 B4b（分支 feat/ui-redesign）
+
+- **桌宠气泡底色**：`ChatView.vue` `.composer-bubble` 与 `::before` 由 `--surface` 改 `--bg-app`，暗色灰壳/浅色浅灰与内容面板区分，保留 `border: none` 与 `--shadow-pop`。
+- **Agent 指令**：`RulesPanel.vue` 去重标题、分区改分隔线、项目选择器与标题同行 240px；`RulesFileEditor.vue` 左列表 200px、整块仅外层 1 层边框（父级 `:deep(.cm-rule-host)` 去 CodeMirror 内框）、选中态改 `--surface-active` + 左侧 2px `--primary` 指示条（移除实心橙填充）、按钮统一 `el-button`（保存 primary、删除 text danger）。
+- **扩展工具 / 语言服务**：`McpServersPanel.vue`、`LspServersPanel.vue` 列表改分隔线列表、去重复标题/框套框；状态标签统一语义文字色 + `-bg` 浅底；操作统一 `el-button`（危险删除 text danger）；MCP 仅 `+ 添加` 与弹窗保存 primary，LSP 弹窗保存 primary；长说明收敛，弹窗切换用 `el-radio-group`。
+- **验证**：`npm run build` 通过；Vitest **30 files / 213 passed**；Playwright **48 passed / 1 skipped**；26 张暗/浅截图重生成并核对 V1 气泡 + V9/V10/V11；`styleGuard` 基线 **61 / 120 / 160 → 35 / 99 / 108**（4 组件均降至 0/0/0）。B4b 验收通过。
 
 ### 2026-12-29：UI 重设计 B4a（分支 feat/ui-redesign）
 

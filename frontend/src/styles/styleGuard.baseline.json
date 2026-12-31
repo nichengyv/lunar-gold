@@ -55,9 +55,9 @@
     "fontSize": 0
   },
   "components/LspServersPanel.vue": {
-    "hex": 14,
-    "radius": 9,
-    "fontSize": 19
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
   },
   "components/MarkdownCodeEditor.vue": {
     "hex": 0,
@@ -70,9 +70,9 @@
     "fontSize": 0
   },
   "components/McpServersPanel.vue": {
-    "hex": 10,
-    "radius": 5,
-    "fontSize": 21
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
   },
   "components/MetricsPanel.vue": {
     "hex": 0,
@@ -85,14 +85,14 @@
     "fontSize": 4
   },
   "components/RulesFileEditor.vue": {
-    "hex": 2,
-    "radius": 7,
-    "fontSize": 10
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
   },
   "components/RulesPanel.vue": {
     "hex": 0,
     "radius": 0,
-    "fontSize": 2
+    "fontSize": 0
   },
   "components/SessionRulesDialog.vue": {
     "hex": 1,

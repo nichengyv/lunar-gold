@@ -2602,7 +2602,7 @@ function preventStrayFileDrop(e: DragEvent) {
     padding: 10px 12px;
     border: none;
     border-radius: 20px 20px 20px 8px;
-    background: var(--surface);
+    background: var(--bg-app);
     box-shadow: var(--shadow-pop);
 }
 
@@ -2623,7 +2623,7 @@ function preventStrayFileDrop(e: DragEvent) {
     width: 14px;
     height: 14px;
     border-radius: 2px;
-    background: var(--surface);
+    background: var(--bg-app);
     transform: translateY(-50%) rotate(45deg);
     pointer-events: none;
 }

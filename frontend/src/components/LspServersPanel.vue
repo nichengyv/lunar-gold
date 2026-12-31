@@ -1,25 +1,20 @@
 <template>
   <div class="lsp-panel">
-    <div class="lsp-panel-header">
-      <div class="lsp-panel-desc">
-        自动探测本机与项目本地已有服务器；缺失时按需安装到应用数据目录，不读取仓库内命令配置。
+    <div class="lsp-toolbar">
+      <div v-if="status" class="lsp-runtime">
+        <span v-if="status.node.available" class="lsp-runtime-ok">
+          Node 运行时：{{ status.node.version || '已找到' }}（{{ status.node.path }}）
+        </span>
+        <span v-else class="lsp-runtime-warn">
+          <Icon name="alert" :size="12" /> {{ status.node.error || '未找到 Node.js 运行时' }}
+        </span>
+        <span class="lsp-runtime-dir">数据目录：{{ status.dataDir }}</span>
       </div>
       <div class="lsp-header-actions">
-        <button class="lsp-refresh-btn" :disabled="refreshing" @click="refresh">
-          <Icon name="refresh" :size="13" :class="{ spinning: refreshing }" />
+        <el-button size="small" :loading="refreshing" @click="refresh">
           {{ refreshing ? '探测中…' : '重新探测' }}
-        </button>
+        </el-button>
       </div>
-    </div>
-
-    <div v-if="status" class="lsp-runtime">
-      <span v-if="status.node.available" class="lsp-runtime-ok">
-        Node 运行时：{{ status.node.version || '已找到' }}（{{ status.node.path }}）
-      </span>
-      <span v-else class="lsp-runtime-warn">
-        <Icon name="alert" :size="12" /> {{ status.node.error || '未找到 Node.js 运行时' }}
-      </span>
-      <span class="lsp-runtime-dir">数据目录：{{ status.dataDir }}</span>
     </div>
 
     <div v-if="loading && !status" class="lsp-empty">加载中…</div>
@@ -52,9 +47,13 @@
             <el-progress :percentage="server.job?.progress || 0" :stroke-width="6" :show-text="false" />
             <div class="lsp-job-row">
               <span class="lsp-job-text">{{ server.job?.message }}（{{ server.job?.progress }}%）</span>
-              <button class="lsp-link-btn" :disabled="busyId === server.id" @click="cancelInstall(server)">
-                取消
-              </button>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :disabled="busyId === server.id"
+                @click="cancelInstall(server)"
+              >取消</el-button>
             </div>
           </div>
           <div v-else-if="server.job?.state === 'FAILED' && server.job.error" class="lsp-error">
@@ -71,39 +70,34 @@
           />
           <el-button
             v-if="canShowInstall(server)"
-            type="primary"
             size="small"
             :loading="busyId === server.id"
             :disabled="isRunning(server)"
             @click="install(server)"
-          >
-            {{ server.installed ? '更新' : '安装' }}
-          </el-button>
-          <button
-            class="lsp-icon-btn"
+          >{{ server.installed ? '更新' : '安装' }}</el-button>
+          <el-button
+            size="small"
+            text
             title="自定义命令"
             :disabled="busyId === server.id"
             @click="openOverride(server)"
-          >
-            <Icon name="pencil" :size="13" />
-          </button>
-          <button
+          >自定义</el-button>
+          <el-button
             v-if="server.installed"
-            class="lsp-icon-btn danger"
-            title="卸载"
+            size="small"
+            text
+            type="danger"
             :disabled="busyId === server.id || isRunning(server)"
             @click="uninstall(server)"
-          >
-            <Icon name="trash" :size="13" />
-          </button>
+          >卸载</el-button>
         </div>
       </div>
 
       <p class="lsp-footnote">
         启动时不弹出安装提示；语言服务未安装或调用失败时会自动降级到内置扫描、轻量索引与 javac 诊断，并在工具结果里说明。
-        <button class="lsp-link-btn" @click="expandInfo = !expandInfo">
+        <el-button link type="primary" size="small" @click="expandInfo = !expandInfo">
           {{ expandInfo ? '收起说明' : '更多说明' }}
-        </button>
+        </el-button>
       </p>
       <div v-if="expandInfo" class="lsp-info">
         <p>· 内置目录覆盖 TypeScript/JavaScript、Python、Java、Go、Rust；TS/JS 与 Python 支持按需安装，Java/Go/Rust 需本机已有或填写自定义命令。</p>
@@ -155,7 +149,7 @@
       </div>
       <template #footer>
         <div class="lsp-dialog-footer">
-          <el-button v-if="editing && hasEditingOverride" link type="danger" :disabled="saving" @click="clearOverride">
+          <el-button v-if="editing && hasEditingOverride" text type="danger" :disabled="saving" @click="clearOverride">
             清除自定义配置
           </el-button>
           <span class="lsp-dialog-grow"></span>
@@ -470,297 +464,256 @@ function errorText(error: unknown) {
 .lsp-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3);
 }
-.lsp-panel-header {
+
+.lsp-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
+  align-items: flex-start;
+  gap: var(--space-3);
 }
-.lsp-panel-desc {
-  flex: 1 1 220px;
-  min-width: 0;
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--text-secondary);
-}
+
 .lsp-header-actions {
   flex-shrink: 0;
   margin-left: auto;
 }
-.lsp-refresh-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  font-size: 12px;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-.lsp-refresh-btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-.lsp-refresh-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-.spinning {
-  animation: lsp-spin 0.9s linear infinite;
-}
-@keyframes lsp-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
+
 .lsp-runtime {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 16px;
-  padding: 8px 12px;
-  border: 1px dashed var(--border);
-  border-radius: 6px;
-  font-size: 11px;
+  gap: 4px 16px;
+  padding-top: 4px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   color: var(--text-secondary);
-  background: var(--surface-2);
 }
+
 .lsp-runtime-ok {
   color: var(--text-secondary);
 }
+
 .lsp-runtime-warn {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #c2410c;
+  color: var(--warning);
 }
+
 .lsp-runtime-ok,
 .lsp-runtime-dir {
   word-break: break-word;
   overflow-wrap: anywhere;
 }
+
 .lsp-empty {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 18px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-  font-size: 12px;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
+
+/* 语言服务列表改分隔线列表，每项不再套独立边框 */
 .lsp-server {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px 16px;
-  padding: 14px 16px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface);
+  gap: var(--space-2) var(--space-3);
+  padding: 14px 0;
+  border-top: 1px solid var(--border-subtle);
 }
+
 .lsp-server-main {
   min-width: 0;
   flex: 1 1 240px;
 }
+
 .lsp-server-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
+
 .lsp-name {
-  font-size: 13px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text);
 }
+
 .lsp-state {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 11px;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
   line-height: 1.5;
   white-space: nowrap;
-  border: 1px solid var(--border);
   color: var(--text-secondary);
+  background: var(--surface-2);
 }
+
 .lsp-state.ok {
-  color: #1a7f37;
-  border-color: #1a7f3755;
-  background: #1a7f3712;
+  color: var(--success);
+  background: var(--success-bg);
 }
+
 .lsp-state.error {
-  color: #c2410c;
-  border-color: #c2410c55;
-  background: #c2410c12;
+  color: var(--danger);
+  background: var(--danger-bg);
 }
+
 .lsp-state.off {
   color: var(--text-secondary);
   background: var(--surface-2);
 }
+
 .lsp-state.missing {
-  color: #b45309;
-  border-color: #b4530955;
-  background: #b4530912;
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
 }
+
 .lsp-version {
-  font-size: 11px;
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
+
 .lsp-update {
-  font-size: 11px;
-  color: #b45309;
+  font-size: var(--fs-xs);
+  color: var(--warning);
 }
+
 .lsp-custom {
-  padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 11px;
-  color: var(--el-color-primary);
-  border: 1px solid var(--el-color-primary);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--primary);
+  background: var(--primary-light);
 }
+
 .lsp-command {
   margin-top: 6px;
-  font-family: ui-monospace, monospace;
-  font-size: 11px;
-  line-height: 1.6;
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
   color: var(--text-secondary);
   word-break: break-all;
 }
+
 .lsp-error {
   display: flex;
   align-items: flex-start;
-  gap: 5px;
+  gap: 6px;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
-  color: #c2410c;
+  color: var(--danger);
   word-break: break-word;
 }
+
 .lsp-job {
-  margin-top: 10px;
+  margin-top: var(--space-2);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
+
 .lsp-job-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-2);
 }
+
 .lsp-job-text {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
-.lsp-link-btn {
-  padding: 0;
-  border: none;
-  background: none;
-  font-family: inherit;
-  font-size: 11px;
-  color: var(--el-color-primary);
-  cursor: pointer;
-}
-.lsp-link-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+
 .lsp-server-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   flex-shrink: 0;
   margin-left: auto;
 }
-.lsp-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
+
+.lsp-server-actions .el-switch {
+  margin-right: var(--space-2);
 }
-.lsp-icon-btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-.lsp-icon-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-.lsp-icon-btn.danger:hover:not(:disabled) {
-  color: #dc2626;
-  border-color: #dc262655;
-}
+
 .lsp-footnote {
   margin: 0;
-  font-size: 11px;
-  line-height: 1.6;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
   color: var(--text-secondary);
 }
+
 .lsp-info {
-  padding: 10px 12px;
-  border: 1px dashed var(--border);
-  border-radius: 6px;
-  font-size: 11px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
   line-height: 1.7;
   color: var(--text-secondary);
   background: var(--surface-2);
 }
+
 .lsp-info p {
   margin: 0;
 }
+
 .lsp-form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-3);
 }
+
 .lsp-dialog-desc {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--text-secondary);
 }
+
 .lsp-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text);
 }
+
 .lsp-field small {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   color: var(--text-secondary);
 }
+
 .lsp-warning {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 11px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--text-secondary);
   background: var(--surface-2);
 }
+
 .lsp-dialog-footer {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
+
 .lsp-dialog-grow {
   flex: 1;
 }

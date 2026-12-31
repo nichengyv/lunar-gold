@@ -94,7 +94,13 @@ describe('RulesPanel（设置页 Agent 指令 tab）', () => {
   async function mountPanel() {
     // el-select 在 vitest 里没有全局注册，stub 掉避免解析警告（测试不与下拉交互）
     const wrapper = mount(RulesPanel, {
-      global: { stubs: { 'el-select': true, 'el-option': true } }
+      global: {
+        stubs: {
+          'el-select': true,
+          'el-option': true,
+          'el-button': { inheritAttrs: false, template: '<button v-bind="$attrs"><slot /></button>' }
+        }
+      }
     });
     await flushPromises();
     return wrapper;
