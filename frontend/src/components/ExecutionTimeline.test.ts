@@ -148,6 +148,64 @@ describe('ExecutionTimeline 命令副作用提示', () => {
     wrapper.unmount();
   });
 
+  it('失败消息里残留 running 工具显示「未完成」「已中断」，不转圈也不显示「正在执行」', async () => {
+    const msg: UiMessage = {
+      id: 9,
+      role: 'assistant',
+      content: '',
+      streaming: false,
+      failed: true,
+      durationMs: 1500,
+      tools: [
+        { name: 'run_command', args: '{"command":"rm -rf build"}', status: 'running', startedAt: 1 },
+        { name: 'read_file', args: '{"path":"a.java"}', status: 'running', startedAt: 2 }
+      ]
+    };
+    const wrapper = mount(ExecutionTimeline, {
+      props: { msg },
+      global: { stubs: { Icon: true } }
+    });
+
+    expect(wrapper.find('.steps-spinner').exists()).toBe(false);
+    expect(wrapper.find('.progress-text').text()).toBe('未完成 · 2秒');
+    expect(wrapper.find('.progress-text').text()).not.toContain('执行中');
+    expect(wrapper.text()).not.toContain('正在执行');
+
+    await wrapper.find('.progress-toggle').trigger('click');
+    await wrapper.find('.work-details-toggle').trigger('click');
+    const states = wrapper.findAll('.step-state').map((node) => node.text());
+    expect(states.length).toBeGreaterThan(0);
+    expect(states.every((state) => state === '已中断')).toBe(true);
+    expect(wrapper.text()).not.toContain('正在');
+    expect(wrapper.text()).not.toContain('进行中');
+    wrapper.unmount();
+  });
+
+  it('已停止消息里残留 running 工具同样显示「未完成」「已中断」', async () => {
+    const msg: UiMessage = {
+      id: 10,
+      role: 'assistant',
+      content: '半截',
+      streaming: false,
+      stopped: true,
+      tools: [{ name: 'run_command', args: '{"command":"mvn test"}', status: 'running', startedAt: 1 }]
+    };
+    const wrapper = mount(ExecutionTimeline, {
+      props: { msg },
+      global: { stubs: { Icon: true } }
+    });
+
+    expect(wrapper.find('.steps-spinner').exists()).toBe(false);
+    expect(wrapper.find('.progress-text').text()).toContain('未完成');
+    expect(wrapper.find('.progress-text').text()).not.toContain('执行中');
+    expect(wrapper.text()).not.toContain('正在执行');
+
+    await wrapper.find('.progress-toggle').trigger('click');
+    await wrapper.find('.work-details-toggle').trigger('click');
+    expect(wrapper.find('.step-state').text()).toBe('已中断');
+    wrapper.unmount();
+  });
+
   it('模型没有思考内容时生成简要总结；命令展开后带执行原因', async () => {
     const msg: UiMessage = {
       id: 6,

@@ -126,27 +126,57 @@ describe('ApprovalCard', () => {
     expect(secondary.findAll('.approval-btn')[1].classes()).not.toContain('el-button--primary');
   });
 
-  it('命令审批默认只显示单行摘要，展开详情后才能复制完整命令', async () => {
+  it('命令审批默认只显示单行摘要，展开详情后才能复制完整命令且不展示固定免责声明', async () => {
     const command = 'npm run build && npm run test';
+    const note = '风险提示：该命令不在默认允许列表中，请确认后再执行';
     const wrapper = mountCard({
       ...baseApproval,
       tool: 'run_command',
       risk: 'EXECUTE',
-      preview: { kind: 'command', command, note: 'Shell 模式 · 默认超时 120 秒' }
+      preview: { kind: 'command', command, note }
     } as PendingApproval);
 
     expect(wrapper.find('.approval-action').text()).toBe('执行命令');
     expect(wrapper.find('.approval-cmd').text()).toBe(command);
     expect(wrapper.find('.approval-side-effect-note').exists()).toBe(false);
+    expect(wrapper.find('.approval-risk-note').exists()).toBe(false);
 
     await wrapper.find('.approval-detail-toggle').trigger('click');
     expect(wrapper.find('.approval-cmd-full').text()).toBe(command);
-    expect(wrapper.find('.approval-note').text()).toContain('Shell 模式');
-    expect(wrapper.find('.approval-side-effect-note').text()).toContain('其他副作用不可撤回');
+    expect(wrapper.find('.approval-note').text()).toBe(note);
+    expect(wrapper.find('.approval-risk-note').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('其他副作用不可撤回');
     await wrapper.find('.approval-copy-btn').trigger('click');
 
     expect(copyMock).toHaveBeenCalledWith(command);
     expect(wrapper.find('.approval-copy-btn').text()).toBe('已复制');
+  });
+
+  it('破坏性命令展开显示不可撤回提示，普通命令无 note 时只呈现命令与复制按钮', async () => {
+    const destructive = mountCard({
+      ...baseApproval,
+      tool: 'run_command',
+      risk: 'DESTRUCTIVE',
+      preview: { kind: 'command', command: 'rm -rf build' }
+    } as PendingApproval);
+    await destructive.find('.approval-detail-toggle').trigger('click');
+    expect(destructive.find('.approval-cmd-full').text()).toBe('rm -rf build');
+    expect(destructive.find('.approval-copy-btn').exists()).toBe(true);
+    expect(destructive.find('.approval-risk-note').text()).toBe('此操作不可撤回，请谨慎确认');
+    expect(destructive.find('.approval-note').exists()).toBe(false);
+
+    const plain = mountCard({
+      ...baseApproval,
+      tool: 'run_command',
+      risk: 'EXECUTE',
+      preview: { kind: 'command', command: 'echo hello' }
+    } as PendingApproval);
+    await plain.find('.approval-detail-toggle').trigger('click');
+    expect(plain.find('.approval-cmd-full').text()).toBe('echo hello');
+    expect(plain.find('.approval-copy-btn').exists()).toBe(true);
+    expect(plain.find('.approval-note').exists()).toBe(false);
+    expect(plain.find('.approval-risk-note').exists()).toBe(false);
+    expect(plain.find('.approval-side-effect-note').exists()).toBe(false);
   });
 
   it('写文件审批展开后格式化 hunk 行号、不重复路径且不展示副作用免责声明', async () => {
@@ -167,7 +197,7 @@ describe('ApprovalCard', () => {
     expect(hunk.text()).toBe('第 14 行起');
     expect(wrapper.find('.approval-diff').text()).not.toContain('@@');
     expect(wrapper.find('.approval-full-path').exists()).toBe(false);
-    expect(wrapper.find('.approval-side-effect-note').exists()).toBe(false);
+    expect(wrapper.find('.approval-risk-note').exists()).toBe(false);
   });
 
   it('兼容后端带空格的 "+ "/"- " diff 行且不留前导空格', async () => {
@@ -206,7 +236,7 @@ describe('ApprovalCard', () => {
     expect(wrapper.find('.diff-line.hunk').exists()).toBe(false);
     expect(wrapper.find('.approval-diff').text()).not.toContain('@@');
     expect(wrapper.findAll('.diff-line.add').map((line) => line.text())).toEqual(['hello', 'world']);
-    expect(wrapper.find('.approval-side-effect-note').exists()).toBe(false);
+    expect(wrapper.find('.approval-risk-note').exists()).toBe(false);
   });
 
   it('点击允许与拒绝提交对应决策', async () => {

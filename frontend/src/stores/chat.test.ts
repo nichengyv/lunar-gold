@@ -238,6 +238,7 @@ describe('chat store', () => {
       hooks.onSessionId?.(3);
       hooks.onRunId?.(7);
       hooks.onContent?.('半截', '半截');
+      hooks.onToolCall?.('run_command', '{"command":"sleep 10"}', undefined);
       return new Promise<void>((_resolve, reject) => {
         signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
       });
@@ -252,9 +253,37 @@ describe('chat store', () => {
     expect(assistantMessage().content).toBe('半截');
     expect(assistantMessage().stopped).toBe(true);
     expect(assistantMessage().failed).toBeFalsy();
+    expect(assistantMessage().tools[0]).toMatchObject({
+      name: 'run_command',
+      args: '{"command":"sleep 10"}',
+      status: 'error',
+      error: '已中断'
+    });
     expect(store.isProcessing).toBe(false);
     expect(store.streamStatus).toBe('idle');
     expect(agentApi.stopGeneration).toHaveBeenCalledWith(3);
+  });
+
+  it('流式失败时把残留运行中工具收口为已中断', async () => {
+    streamChatMock.mockImplementation(async (_payload, hooks) => {
+      hooks.onSessionId?.(3);
+      hooks.onRunId?.(8);
+      hooks.onToolCall?.('run_command', '{"command":"mvn test"}', undefined);
+      hooks.onError?.('HTTP 502 Bad Gateway');
+    });
+
+    const store = useChatStore();
+    await store.sendMessage('跑测试');
+
+    const msg = assistantMessage();
+    expect(msg.failed).toBe(true);
+    expect(msg.streaming).toBe(false);
+    expect(msg.tools[0]).toMatchObject({
+      name: 'run_command',
+      args: '{"command":"mvn test"}',
+      status: 'error',
+      error: '已中断'
+    });
   });
 
   it('提交审批后审批项标记为已处理', async () => {
@@ -483,7 +512,10 @@ describe('chat store', () => {
       id: 1,
       role: 'assistant',
       content: '',
-      tools: [],
+      tools: [
+        { name: 'run_command', args: '{"command":"mvn test"}', status: 'running' },
+        { name: 'read_file', args: '{"path":"a.java"}', status: 'success' }
+      ],
       streaming: true
     });
 
@@ -491,6 +523,10 @@ describe('chat store', () => {
 
     expect(store.streamStatus).toBe('interrupted');
     expect(target.failed).toBe(true);
+    expect(target.tools.map((t) => [t.status, t.error])).toEqual([
+      ['error', '已中断'],
+      ['success', undefined]
+    ]);
     expect(getExperienceDiagnostics().recoveries[0].outcome).toBe('recovered');
   });
 

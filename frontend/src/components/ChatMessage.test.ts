@@ -81,6 +81,19 @@ describe('ChatMessage P5-10-3', () => {
     expect(routerPush).toHaveBeenCalledWith({ path: '/settings', query: { tab: 'models' } });
   });
 
+  it('失败回复仍在生成中时不显示失败标记，结束后才显示', async () => {
+    const user = message({ role: 'user', content: '执行一下' });
+    const failedReply = message({ failed: true, streaming: true, errorText: '网络中断' });
+    const wrapper = mountMessage(user, failedReply);
+
+    expect(wrapper.find('.failed-inline').exists()).toBe(false);
+    expect(wrapper.find('.message.user').classes()).not.toContain('has-failed-reply');
+
+    await wrapper.setProps({ failedReply: { ...failedReply, streaming: false } });
+    expect(wrapper.find('.failed-inline').exists()).toBe(true);
+    expect(wrapper.find('.message.user').classes()).toContain('has-failed-reply');
+  });
+
   it('审批拒绝时把原因收进感叹号 tooltip', () => {
     const user = message({ role: 'user', content: '执行一下' });
     const wrapper = mountMessage(

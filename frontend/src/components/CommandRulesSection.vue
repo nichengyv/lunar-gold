@@ -32,6 +32,9 @@
           spellcheck="false"
           placeholder="每行一条；星号只能放在末尾"
         ></textarea>
+        <p class="cmd-hint cmd-allow-hint">
+          留空使用内置开发工具白名单；命中允许规则的普通命令在自动审批下自动放行，未命中的普通命令会先弹窗请您确认；拒绝规则始终拦截
+        </p>
       </div>
 
       <div class="cmd-field">
@@ -177,6 +180,7 @@ onMounted(load);
 
 .cmd-desc,
 .cmd-note,
+.cmd-hint,
 .cmd-loading {
   margin: 0;
   font-size: var(--fs-xs);

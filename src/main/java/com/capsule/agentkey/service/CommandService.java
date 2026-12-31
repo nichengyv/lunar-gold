@@ -244,7 +244,7 @@ public class CommandService {
         // C3: Docker 沙箱——daemon 可用且不是 Windows 时，在容器里执行
         ProcessBuilder pb = null;
         if (shellMode) {
-            // 安全边界：审批 + 拒绝列表 + 允许列表；命令原样交给 shell，不再做参数级过滤
+            // 安全边界：审批 + 拒绝规则硬拦截 + 未命中允许列表转审批；命令原样交给 shell，不再做参数级过滤
             checkShellPolicy(command);
             if (shouldUseDocker()) {
                 pb = buildDockerShellProcessBuilder(workDir, command, effectiveNetwork);
@@ -433,10 +433,10 @@ public class CommandService {
         return ShellCommandPolicy.parse(shellAllowRaw, shellDenyRaw);
     }
 
-    /** shell 模式的审批前校验：拒绝列表优先，其次允许列表；不启动进程 */
+    /** shell 模式的审批前校验：只有 DENY（空/超长/拒绝规则）硬拒绝；ALLOW 与 ASK 进入后续审批链路 */
     private void checkShellPolicy(String command) {
         ShellCommandPolicy.Decision decision = ShellCommandPolicy.check(command, shellRules(), false);
-        if (!decision.allowed()) {
+        if (decision.verdict() == ShellCommandPolicy.Verdict.DENY) {
             throw new BusinessException(decision.reason());
         }
     }

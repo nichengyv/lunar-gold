@@ -70,6 +70,11 @@ describe('CommandRulesSection', () => {
     expect((wrapper.find('.cmd-deny').element as HTMLTextAreaElement).value).toBe('rm -rf *');
     expect(wrapper.find('.cmd-save').attributes('disabled')).toBeDefined();
     expect(wrapper.find('.cmd-reset').attributes('disabled')).toBeDefined();
+    const hint = wrapper.find('.cmd-allow-hint').text();
+    expect(hint).toContain('留空使用内置开发工具白名单');
+    expect(hint).toContain('命中允许规则的普通命令在自动审批下自动放行');
+    expect(hint).toContain('未命中的普通命令会先弹窗请您确认');
+    expect(hint).toContain('拒绝规则始终拦截');
   });
 
   it('修改后保存：PUT 请求体正确，成功后刷新本地值并提示', async () => {

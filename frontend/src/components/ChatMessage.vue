@@ -3,10 +3,10 @@
   <div
     v-if="msg.role === 'user'"
     class="message user"
-    :class="{ 'has-failed-reply': failedReply }"
+    :class="{ 'has-failed-reply': showFailedReply }"
     :style="answerStyle"
   >
-    <div v-if="failedReply" class="failed-inline">
+    <div v-if="showFailedReply" class="failed-inline">
       <el-button
         text
         class="failed-inline-btn"
@@ -254,6 +254,8 @@ onUnmounted(() => {
 });
 
 // P5-10-3：失败分级与对应动作；失败态挂在上一轮提问上，因此以 failedReply 为准
+// 仅当失败回复已不在生成中才展示失败标记，避免与进行中态并存
+const showFailedReply = computed(() => !!props.failedReply && !props.failedReply.streaming);
 const failureInfo = computed(() => classifyFailure(props.failedReply?.errorText, props.failedReply?.completion));
 
 /** 失败原因只放在 tooltip，避免在气泡外再铺一条红色提示 */
@@ -359,7 +361,7 @@ async function onCopy() {
   word-break: break-word;
 }
 
-/* 失败提示：danger 文字 + danger-bg 底的行内条，重试按钮用 text 按钮 */
+/* 失败提示：轻量无底框的图标 + 重试按钮，保留 tooltip 与可点击重试 */
 .failed-inline {
   position: absolute;
   right: calc(100% + 6px);
@@ -368,9 +370,6 @@ async function onCopy() {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--danger-bg);
 }
 
 .failed-inline-btn.el-button {
@@ -384,12 +383,12 @@ async function onCopy() {
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--danger);
+  color: var(--text-tertiary);
 }
 
 .failed-inline-btn.el-button:hover:not(:disabled) {
   background: var(--surface-hover);
-  color: var(--danger);
+  color: var(--text);
 }
 
 .failed-inline-btn.el-button:disabled {
@@ -400,7 +399,11 @@ async function onCopy() {
 .failed-inline-mark {
   display: inline-flex;
   align-items: center;
-  color: var(--danger);
+  color: var(--text-tertiary);
+  transition: color .15s;
+}
+.failed-inline:hover .failed-inline-mark {
+  color: var(--warning);
 }
 
 .continue-btn.el-button {

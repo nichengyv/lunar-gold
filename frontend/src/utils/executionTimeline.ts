@@ -550,10 +550,10 @@ export function buildThoughtMonologue(source: ThoughtSource): string {
  * - 运行中只显示当前正在查询的那一个文件/模式/命令，不把全部内容列出；
  * - 结束后给出聚合计数：读取文件数按去重后的路径统计，搜索/查找/命令各自独立成组。
  */
-export function toolGroupLabel(item: ExecutionItem): string {
+export function toolGroupLabel(item: ExecutionItem, interrupted = false): string {
   if (item.kind !== 'tool-group' || !item.tools?.length) return '';
   const type = toolGroupType(item);
-  const running = runningToolOf(item);
+  const running = interrupted ? undefined : runningToolOf(item);
   if (running) {
     const args = parseToolArgs(running);
     if (type === 'search_files') {
@@ -698,4 +698,14 @@ export function toolGroupStatus(item: ExecutionItem): 'running' | 'success' | 'e
   if (item.tools.some((t) => t.status === 'running')) return 'running';
   if (item.tools.some((t) => t.status === 'error')) return 'error';
   return 'success';
+}
+
+/** Run 失败/停止/终态收尾：残留 running 工具统一标记为 error（已中断），避免时间线一直转圈 */
+export function settleRunningTools(tools: ToolInvocation[] | undefined): void {
+  for (const tool of tools ?? []) {
+    if (tool.status === 'running') {
+      tool.status = 'error';
+      if (!tool.error) tool.error = '已中断';
+    }
+  }
 }

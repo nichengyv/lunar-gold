@@ -4,16 +4,16 @@
 > 历史流水账见 [docs/worklog.md](docs/worklog.md)，详细方案/排障见 `docs/lessons/`，整理前的完整 HANDOFF 快照见 [docs/archive/handoff-pre-2026-12-24.md](docs/archive/handoff-pre-2026-12-24.md)。  
 > 原则：证据先于结论；一次只改一项；只做被要求的事；UI 改动必须浏览器验证；不改 Flyway 迁移文件内容（会破坏校验和）。
 
-## 0. 当前状态速览（2026-12-29）
+## 0. 当前状态速览（2026-12-31）
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B5a 全部完成并验收**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。**B5b（`56a5cc5`）对话区与核心卡片视觉统一已提交验收；B5c 审批卡体验打磨 + 默认自动审批（独立 commit）已实现并完成门禁，待用户验收**。下一步：用户验收 B5c 后执行 B5d，再按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6。
+- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B5d 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d shell 三级命令策略与审批卡打磨）。B5d 位于当前分支 HEAD，已通过完整门禁并更新本文档；下一步按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6（尚未开始），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
-  - 后端 `mvn test`：**1324 tests / 0 failures / 0 errors / 14 skipped**（2026-12-28）；
-  - 前端 Vitest：**34 files / 240 passed**（B5c 门禁，含对比度 18、styleGuard 2）；
-  - Playwright：**64 passed / 1 skipped / 0 failed / 0 flaky**（B5c 全量 `--retries=0`；含 visual-baseline 暗/浅 8 用例，V19 已重生成）；
+  - 后端 `mvn test`：**1333 tests / 0 failures / 0 errors / 14 skipped**（2026-12-31 B5d 门禁，`BUILD SUCCESS`）；
+  - 前端 Vitest：**34 files / 246 passed**（B5d 门禁，含对比度 18、styleGuard 2；styleGuard 基线未上调：hex 33 / radius 27 / font-size 44）；
+  - Playwright：**65 passed / 1 skipped / 0 failed / 0 flaky**（B5d 全量 `--retries=0`，`E2E_CHANNEL=chrome`）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -30,7 +30,15 @@
 
 ## 1. 近期完成（不要重做）
 
-### 2026-12-31：UI 重设计 B5c（分支 feat/ui-redesign，待验收）
+### 2026-12-31：UI 重设计 B5d（分支 feat/ui-redesign，已提交）
+
+- **Shell 三级命令策略（ALLOW / ASK / DENY）**：`ShellCommandPolicy` 引入 `Verdict` 与 `Decision(verdict, rule, reason)`，未命中允许列表返回 `ASK`；`CommandService.checkShellPolicy` 仅对 `DENY` 抛错；`ApprovalGate` 新增 `ShellPolicyResolver` 与 `assess(..., Long userId)` 重载，`ASK` 在 `MANUAL` / `AUTO` 强制审批、`FULL` 放行，支持会话允许跳过，`DENY` 不弹卡；`ReActAgentService` 接入 `CommandSettingsService` 解析策略，`withRiskNote` 对非破坏性 ASK 命令补充白话风险提示；`buildApprovalPreview` 的 `run_command` 移除固定 Shell 模式 / 默认超时 / Job Object 工程黑话。
+- **审批卡与规则说明**：`ApprovalCard` 移除固定副作用免责声明，仅 `DESTRUCTIVE` 显示「此操作不可撤回，请谨慎确认」；`CommandRulesSection` 补充允许规则说明。
+- **失败/中断时间线假死修复**：`ExecutionTimeline` 在 `props.msg.failed || props.msg.stopped` 时 `isActive` 恒为 `false`，残留 `running` 工具显示「已中断」而非「正在执行」；`sendMessageService` 与 `stores/chat.ts`（`recoverRun` 终态及失败耗尽）通过共享 `settleRunningTools` 将残留 `running` 工具统一收口为 `error`（保留工具名与参数，缺省错误文案补「已中断」）；`ChatMessage` 的 `.failed-inline` 仅在 `!failedReply.streaming` 时显示并移除红底框，保留轻量图标、tooltip 与点击重试。
+- **测试与旧报告**：补齐三级策略、审批门控、风险提示、时间线失败态、工具收口、失败标记与 E2E 断言；`V40MigrationScopeTest` 源码已在 SQLite 迁移 `94d24cc` 删除，仅清理 `target/surefire-reports` 中 12-27 陈旧报告，无过期断言需要更新。
+- **验证**：`npm run build` 通过；Vitest **34 files / 246 passed**；Playwright 全量 **65 passed / 1 skipped**；后端完整 `mvn test` **1333 tests / 0 failures / 0 errors / 14 skipped**；`styleGuard.baseline.json` 未改动（33 / 27 / 44，只降不升）。
+
+### 2026-12-31：UI 重设计 B5c（分支 feat/ui-redesign，已提交 11a6f99）
 
 - **审批卡 ⋯ 菜单**：改用 Element Plus `el-dropdown`（`trigger="click"`、`placement="top-end"`）浮层，避免被 `.approval-queue-body` overflow 裁切；「本会话总是允许」提交 `respond('APPROVE', true)`；清理旧 `moreOpen/moreRef/onDocumentClick` 与 `.approval-menu*` 样式。
 - **审批卡信息瘦身与排版**：`diffLines` 兼容带空格 `+ `/` - ` diff 行（`replace(/^\+ ?/, '')`）；新建文件过滤 `@@`，已有文件 `@@ -a,b +c,d @@` 显示「第 c 行起」；写文件分支移除副作用免责声明；长路径 ellipsis 且仅在截断时详情重复路径；单卡/选中卡「允许」为 `primary`（`primaryAction` prop）；`.approval-queue` 与 720px 正文列居中协调且不与恢复条/输入区重叠；`.file-dir` 移除 `direction: rtl`，修复 `src/` 显示为 `/src`。

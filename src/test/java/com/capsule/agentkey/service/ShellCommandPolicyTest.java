@@ -56,10 +56,14 @@ class ShellCommandPolicyTest {
     }
 
     @Test
-    void 精确规则只匹配整条命令() {
+    void 精确规则只匹配整条命令_未命中进入审批() {
         Rules rules = ShellCommandPolicy.parse("git status", "");
-        assertTrue(ShellCommandPolicy.check("git status", rules).allowed());
-        assertFalse(ShellCommandPolicy.check("git status -s", rules).allowed());
+        Decision allowed = ShellCommandPolicy.check("git status", rules);
+        assertEquals(ShellCommandPolicy.Verdict.ALLOW, allowed.verdict());
+        assertTrue(allowed.allowed());
+        Decision ask = ShellCommandPolicy.check("git status -s", rules);
+        assertEquals(ShellCommandPolicy.Verdict.ASK, ask.verdict());
+        assertTrue(ask.allowed());
     }
 
     @Test
@@ -90,10 +94,12 @@ class ShellCommandPolicyTest {
         assertTrue(node.allowed(), () -> "绝对路径 node 应放行：" + node.reason());
         assertEquals("node *", node.rule());
 
-        // 未知程序的绝对路径仍拒绝
+        // 未知程序的绝对路径不硬拒绝，进入审批确认
         Decision unknown = ShellCommandPolicy.check(
                 "C:\\tools\\evil.exe destroy", defaults);
-        assertFalse(unknown.allowed());
+        assertEquals(ShellCommandPolicy.Verdict.ASK, unknown.verdict());
+        assertTrue(unknown.allowed());
+        assertNull(unknown.reason());
     }
 
     // ======== 拒绝优先 ========
@@ -121,14 +127,32 @@ class ShellCommandPolicyTest {
     // ======== 允许列表行为 ========
 
     @Test
-    void 未命中允许列表时说明只允许开发工具命令() {
+    void 未命中允许列表时进入审批而非硬拒绝() {
         Rules rules = ShellCommandPolicy.parse("npm *", "");
         Decision decision = ShellCommandPolicy.check("python script.py", rules);
-        assertFalse(decision.allowed());
-        assertTrue(decision.reason().contains("允许列表"), decision.reason());
-        assertTrue(decision.reason().contains("开发工具"), decision.reason());
-        // 设置页已没有「命令执行」tab，不能再指向不存在的入口
-        assertFalse(decision.reason().contains("设置"), decision.reason());
+        assertEquals(ShellCommandPolicy.Verdict.ASK, decision.verdict());
+        assertTrue(decision.allowed());
+        assertNull(decision.rule());
+        assertNull(decision.reason());
+    }
+
+    @Test
+    void 三级判定_ALLOW_ASK_DENY() {
+        assertEquals(ShellCommandPolicy.Verdict.ALLOW,
+                ShellCommandPolicy.check("git status", defaults).verdict());
+        assertEquals(ShellCommandPolicy.Verdict.ALLOW,
+                ShellCommandPolicy.check("python -c \"print('ok')\"", defaults).verdict());
+        assertEquals(ShellCommandPolicy.Verdict.ASK,
+                ShellCommandPolicy.check("echo hello", defaults).verdict());
+        assertEquals(ShellCommandPolicy.Verdict.ASK,
+                ShellCommandPolicy.check("curl https://example.com", defaults).verdict());
+        assertEquals(ShellCommandPolicy.Verdict.ASK,
+                ShellCommandPolicy.check("docker ps", defaults).verdict());
+        assertEquals(ShellCommandPolicy.Verdict.DENY,
+                ShellCommandPolicy.check("git push --force origin main", defaults).verdict());
+        Rules userDeny = ShellCommandPolicy.parse("", "curl");
+        assertEquals(ShellCommandPolicy.Verdict.DENY,
+                ShellCommandPolicy.check("curl https://example.com", userDeny).verdict());
     }
 
     @Test
@@ -158,13 +182,17 @@ class ShellCommandPolicyTest {
     void 沙箱生效时跳过允许列表但拒绝列表仍优先() {
         Rules rules = ShellCommandPolicy.parse("npm *", "");
 
-        assertFalse(ShellCommandPolicy.check("curl https://example.com", rules).allowed(),
-                "未放宽时仍应受允许列表约束");
-        assertTrue(ShellCommandPolicy.check("curl https://example.com", rules, true).allowed(),
+        assertEquals(ShellCommandPolicy.Verdict.ASK,
+                ShellCommandPolicy.check("curl https://example.com", rules).verdict(),
+                "未放宽且未命中允许列表时进入审批");
+        Decision sandboxed = ShellCommandPolicy.check("curl https://example.com", rules, true);
+        assertEquals(ShellCommandPolicy.Verdict.ALLOW, sandboxed.verdict(),
                 "沙箱生效时应允许任意命令");
 
         Decision denied = ShellCommandPolicy.check("git push --force", rules, true);
-        assertFalse(denied.allowed(), "内置拒绝列表在沙箱下仍然生效");
+        assertEquals(ShellCommandPolicy.Verdict.DENY, denied.verdict(),
+                "内置拒绝列表在沙箱下仍然生效");
+        assertFalse(denied.allowed());
         assertEquals("git push --force", denied.rule());
     }
 
@@ -185,14 +213,16 @@ class ShellCommandPolicyTest {
     }
 
     @Test
-    void 空命令被拒绝() {
+    void 空命令被硬拒绝() {
+        assertEquals(ShellCommandPolicy.Verdict.DENY, ShellCommandPolicy.check("   ", defaults).verdict());
+        assertEquals(ShellCommandPolicy.Verdict.DENY, ShellCommandPolicy.check(null, defaults).verdict());
         assertFalse(ShellCommandPolicy.check("   ", defaults).allowed());
-        assertFalse(ShellCommandPolicy.check(null, defaults).allowed());
     }
 
     @Test
-    void 超长命令被拒绝() {
+    void 超长命令被硬拒绝() {
         Decision decision = ShellCommandPolicy.check("npm " + "a".repeat(ShellCommandPolicy.MAX_COMMAND_LENGTH), defaults);
+        assertEquals(ShellCommandPolicy.Verdict.DENY, decision.verdict());
         assertFalse(decision.allowed());
         assertTrue(decision.reason().contains("过长"), decision.reason());
     }

@@ -215,12 +215,25 @@ test('命令审批展示风险并复制完整命令', async ({ page }) => {
 
   await card.getByRole('button', { name: '查看审批详情' }).click();
   await expect(card.locator('.approval-cmd-full')).toContainText(command);
+  await expect(card.locator('.approval-risk-note')).toHaveCount(0);
+  await expect(card.locator('.approval-details')).not.toContainText('其他副作用不可撤回');
   await card.getByRole('button', { name: '复制完整命令' }).click();
 
   await expect(card.getByRole('button', { name: '已复制' })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(command);
   expect(runtimeErrors).toEqual([]);
   await page.screenshot({ path: 'test-results/p3-command-approval.png', fullPage: true });
+});
+
+test('破坏性命令展开显示不可撤回提示，普通命令不再展示固定免责声明', async ({ page }) => {
+  await triggerMultiApproval(page, [
+    { id: 'ap-destructive', tool: 'run_command', risk: 'DESTRUCTIVE', command: 'rm -rf build' }
+  ]);
+
+  const card = page.locator('.approval-card');
+  await card.getByRole('button', { name: '查看审批详情' }).click();
+  await expect(card.locator('.approval-risk-note')).toHaveText('此操作不可撤回，请谨慎确认');
+  await expect(card.locator('.approval-details')).not.toContainText('其他副作用不可撤回');
 });
 
 test('追踪页回看审批历史来源，切会话不串历史', async ({ page }) => {

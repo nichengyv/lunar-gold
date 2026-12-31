@@ -6,6 +6,7 @@ import * as settingsApi from '../api/settings';
 import { resumeChatRun, sendChatMessage } from '../services/sendMessageService';
 import { streamSession } from '../services/streamSession';
 import { replayRunEvents } from '../services/runRecovery';
+import { settleRunningTools } from '../utils/executionTimeline';
 import { TASK_STAGES } from '../utils/taskStages';
 import { useProjectStore } from './project';
 import { useApprovalStore } from './approvals';
@@ -644,6 +645,7 @@ export const useChatStore = defineStore('chat', {
             continue;
           }
           target.streaming = false;
+          settleRunningTools(target.tools);
           // 已收到终态并完成事件重放即代表传输恢复成功；模型/工具终态另由现有 UI 表达。
           finishExperienceRecovery(token, 'recovered', pollAttempts);
           if (result.state === 'SUCCEEDED') {
@@ -672,6 +674,7 @@ export const useChatStore = defineStore('chat', {
           failedAttempts += 1;
           if (failedAttempts >= maxAttempts) {
             target.streaming = false;
+            settleRunningTools(target.tools);
             if (!target.content) {
               target.failed = true;
               target.errorText = '网络连接中断了，恢复失败，请重新发送';

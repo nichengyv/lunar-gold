@@ -50,7 +50,10 @@ class CommandSettingsServiceTest {
         ShellCommandPolicy.Rules rules = svc.rulesFor(1L);
         assertTrue(ShellCommandPolicy.check("npm test", rules).allowed());
         assertTrue(ShellCommandPolicy.check("git status", rules).allowed());
-        assertFalse(ShellCommandPolicy.check("git status -s", rules).allowed());
+        assertEquals(ShellCommandPolicy.Verdict.ASK,
+                ShellCommandPolicy.check("git status -s", rules).verdict());
+        assertEquals(ShellCommandPolicy.Verdict.DENY,
+                ShellCommandPolicy.check("npm publish --tag next", rules).verdict());
         assertFalse(ShellCommandPolicy.check("npm publish --tag next", rules).allowed());
     }
 

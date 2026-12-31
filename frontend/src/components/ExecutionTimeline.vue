@@ -59,13 +59,13 @@
               <div v-if="item.kind === 'tool' && item.tool" class="step-item">
                 <button
                   class="step-row exec-row"
-                  :class="'is-' + item.tool.status"
+                  :class="'is-' + displayStatus(item.tool)"
                   :aria-expanded="toolOpen[item.key] ? 'true' : 'false'"
                   @click="toggleTool(item.key)"
                 >
                   <Icon :name="stepIcon(item.tool.name)" :size="14" class="step-icon" />
                   <span class="step-label" :title="stepLabel(item.tool)">{{ stepLabel(item.tool) }}</span>
-                  <span v-if="item.tool.status !== 'success'" class="step-state" :class="item.tool.status">{{ stepState(item.tool) }}</span>
+                  <span v-if="displayStatus(item.tool) !== 'success'" class="step-state" :class="displayStatus(item.tool)">{{ stepState(item.tool) }}</span>
                   <Icon
                     v-if="hasToolDetail(item.tool)"
                     :name="toolOpen[item.key] ? 'chevron-down' : 'chevron-right'"
@@ -94,14 +94,14 @@
               >
                 <button
                   class="step-row exec-row tool-group-row"
-                  :class="'is-' + toolGroupStatus(item)"
+                  :class="'is-' + displayGroupStatus(item)"
                   :aria-expanded="toolOpen[item.key] ? 'true' : 'false'"
                   @click="toggleTool(item.key)"
                 >
                   <Icon :name="toolGroupIcon(item)" :size="14" class="step-icon" />
-                  <span class="step-label" :title="toolGroupLabel(item)">{{ toolGroupLabel(item) }}</span>
-                  <span v-if="toolGroupStatus(item) !== 'success'" class="step-state" :class="toolGroupStatus(item)">
-                    {{ toolGroupStatus(item) === 'running' ? '进行中' : '部分失败' }}
+                  <span class="step-label" :title="toolGroupLabel(item, interrupted)">{{ toolGroupLabel(item, interrupted) }}</span>
+                  <span v-if="displayGroupStatus(item) !== 'success'" class="step-state" :class="displayGroupStatus(item)">
+                    {{ groupStatusText(item) }}
                   </span>
                   <Icon :name="toolOpen[item.key] ? 'chevron-down' : 'chevron-right'" :size="12" />
                 </button>
@@ -109,13 +109,13 @@
                   <div v-for="(t, idx) in item.tools" :key="idx" class="tool-group-call">
                     <button
                       class="tool-group-item"
-                      :class="'is-' + t.status"
+                      :class="'is-' + displayStatus(t)"
                       :aria-expanded="toolOpen[groupItemKey(item.key, idx)] ? 'true' : 'false'"
                       @click="toggleTool(groupItemKey(item.key, idx))"
                     >
                       <span class="tool-group-item-main" :title="groupItemPrimary(t)">{{ groupItemPrimary(t) }}</span>
                       <span v-if="groupItemMeta(t)" class="tool-group-item-meta">{{ groupItemMeta(t) }}</span>
-                      <span v-if="t.status !== 'success'" class="step-state" :class="t.status">{{ stepState(t) }}</span>
+                      <span v-if="displayStatus(t) !== 'success'" class="step-state" :class="displayStatus(t)">{{ stepState(t) }}</span>
                       <Icon
                         v-if="hasToolDetail(t)"
                         :name="toolOpen[groupItemKey(item.key, idx)] ? 'chevron-down' : 'chevron-right'"
@@ -272,6 +272,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import * as agentApi from '../api/agent';
 import type { ToolInvocation, UiMessage } from '../types/api';
 import type { DiagnosticsInfo, SubtaskStatus, SubtaskUpdate, VerifyInfo } from '../types/chat';
+import type { ExecutionItem } from '../utils/executionTimeline';
 import {
   buildExecutionGroups,
   buildTailNodes,
@@ -312,13 +313,31 @@ const hasAnything = computed(
     || thinkingParagraphs.value.length > 0
 );
 
+const interrupted = computed(() => !!props.msg.failed || !!props.msg.stopped);
 const runningTool = computed(() => props.msg.tools.find((t) => t.status === 'running'));
 const activeSubtasks = computed(() =>
   (props.msg.subtasks ?? []).filter((s) => isSubtaskActive(s.status))
 );
+// 已失败/已停止的消息绝不能显示「执行中」或转圈，否则残留 running 工具会让时间线假死
 const isActive = computed(
-  () => !!props.msg.streaming || !!runningTool.value || activeSubtasks.value.length > 0
+  () => !interrupted.value
+    && (!!props.msg.streaming || !!runningTool.value || activeSubtasks.value.length > 0)
 );
+
+function displayStatus(tool: ToolInvocation): ToolInvocation['status'] {
+  return interrupted.value && tool.status === 'running' ? 'error' : tool.status;
+}
+
+function displayGroupStatus(item: ExecutionItem): 'running' | 'success' | 'error' {
+  const status = toolGroupStatus(item);
+  return interrupted.value && status === 'running' ? 'error' : status;
+}
+
+function groupStatusText(item: ExecutionItem): string {
+  if (displayGroupStatus(item) === 'running') return '进行中';
+  if (interrupted.value && toolGroupStatus(item) === 'running') return '已中断';
+  return '部分失败';
+}
 
 // 运行中默认展开、完成后默认收起；用户手动点过之后不再被自动状态覆盖
 const open = ref(isActive.value);
@@ -561,7 +580,7 @@ function stepLabel(tool: ToolInvocation): string {
     /* 参数不是 JSON 时按空处理 */
   }
   const pick = (key: string) => (typeof args[key] === 'string' ? (args[key] as string) : '');
-  const running = tool.status === 'running';
+  const running = tool.status === 'running' && !interrupted.value;
   const short = (s: string, n = 40) => (s.length > n ? s.slice(0, n) + '…' : s);
 
   // MCP 外部工具参数不固定，统一用中性文案，别把 mcp_xxx 工具名暴露给用户
@@ -636,7 +655,7 @@ function stepLabel(tool: ToolInvocation): string {
 }
 
 function stepState(tool: ToolInvocation): string {
-  if (tool.status === 'running') return '进行中';
+  if (tool.status === 'running') return interrupted.value ? '已中断' : '进行中';
   return tool.status === 'success' ? '已完成' : '失败';
 }
 

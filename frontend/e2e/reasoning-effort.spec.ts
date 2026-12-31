@@ -102,6 +102,8 @@ test('设置页展示命令安全规则，并加载一次命令设置接口', as
   await expect(page.getByRole('heading', { name: '命令安全规则' })).toBeVisible();
   await expect(page.locator('.cmd-allow')).toHaveValue('mvn test\nnpm run *');
   await expect(page.locator('.cmd-mode')).toHaveText('restricted');
+  await expect(page.locator('.cmd-allow-hint')).toContainText('拒绝规则始终拦截');
+  await expect(page.locator('.cmd-allow-hint')).toContainText('未命中的普通命令会先弹窗请您确认');
   expect(commandSettingRequests).toBe(1);
   expect(browserErrors).toEqual([]);
 

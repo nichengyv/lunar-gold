@@ -6,6 +6,7 @@ import {
   commandPurpose,
   currentActionText,
   readRangeLabel,
+  settleRunningTools,
   toolActionSummary,
   toolGroupLabel
 } from './executionTimeline';
@@ -95,6 +96,24 @@ describe('思考链与工作详情文案', () => {
     expect(items.every((item) => item.kind === 'tool-group')).toBe(true);
     expect(toolGroupLabel(items[0])).toBe('已读取 1 个文件（2 次）');
     expect(toolGroupLabel(items[1])).toBe('执行 1 条命令');
+  });
+});
+
+describe('settleRunningTools 收口运行中工具', () => {
+  it('把 running 收口为 error，保留已有错误或补充「已中断」', () => {
+    const tools = [
+      tool('run_command', 'running'),
+      { ...tool('read_file', 'running'), error: '已有原因' },
+      tool('read_file', 'success')
+    ];
+
+    settleRunningTools(tools);
+
+    expect(tools.map((t) => [t.status, t.error])).toEqual([
+      ['error', '已中断'],
+      ['error', '已有原因'],
+      ['success', undefined]
+    ]);
   });
 });
 

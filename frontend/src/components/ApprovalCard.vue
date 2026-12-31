@@ -289,7 +289,9 @@ function close() {
         </div>
         <pre class="approval-cmd-full">{{ preview.command || '（空命令）' }}</pre>
         <div v-if="preview.note" class="approval-note">{{ preview.note }}</div>
-        <div class="approval-side-effect-note">仅工作区文本文件改动可撤回，其他副作用不可撤回</div>
+        <div v-if="approval.risk === 'DESTRUCTIVE'" class="approval-risk-note">
+          此操作不可撤回，请谨慎确认
+        </div>
       </template>
 
       <template v-else-if="isFilePreview">
@@ -575,9 +577,13 @@ button.approval-file:hover .file-name { color: var(--primary); }
 .diff-line.hunk { color: var(--text-tertiary); }
 .diff-line.note { color: var(--text-tertiary); font-style: italic; }
 
-.approval-note,
-.approval-side-effect-note {
+.approval-note {
   color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.approval-risk-note {
+  color: var(--danger);
   font-size: var(--fs-xs);
   line-height: 1.45;
 }

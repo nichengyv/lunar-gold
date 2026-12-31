@@ -92,7 +92,7 @@ public class ToolExecutor {
             log.info("工具预检未通过，跳过审批: tool={}", toolName);
             return new Outcome(preflightFailure, null, false);
         }
-        ApprovalGate.Risk risk = gate.assess(toolName, arguments, permission, sessionId);
+        ApprovalGate.Risk risk = gate.assess(toolName, arguments, permission, sessionId, userId);
         if (risk.requiresApproval()) {
             ToolApprovalRegistry.Pending pending =
                     approvals.create(userId, sessionId, toolName, arguments, risk.level());
