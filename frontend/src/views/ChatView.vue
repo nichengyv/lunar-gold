@@ -128,7 +128,6 @@
             role="region"
             aria-label="待审批队列"
             :class="{ 'is-flashing': approvalFlash }"
-            :title="activeApprovals.length > 1 ? 'J/K 切换 · A 允许 / D 拒绝' : undefined"
           >
             <div v-if="activeApprovals.length > 1" class="approval-queue-head">
               <Icon name="shield" :size="12" class="approval-queue-shield" />
@@ -148,7 +147,7 @@
                 :key="a.approvalId"
                 :approval="a"
                 :data-approval-id="a.approvalId"
-                :shortcut-active="a.approvalId === selectedApprovalId"
+                :primary-action="activeApprovals.length === 1 || a.approvalId === selectedApprovalId"
                 :selected="activeApprovals.length > 1 && a.approvalId === selectedApprovalId"
                 @select="selectApproval(a.approvalId)"
               />
@@ -1688,24 +1687,8 @@ function scrollSelectedApproval() {
   });
 }
 
-/** J/K 在当前队列内移动，到边界后停止，不循环 */
-function moveApprovalSelection(delta: number) {
-  const list = activeApprovals.value;
-  if (!list.length) return;
-  const idx = list.findIndex((a) => a.approvalId === selectedApprovalId.value);
-  const next = Math.max(0, Math.min(list.length - 1, (idx < 0 ? 0 : idx) + delta));
-  selectedApprovalId.value = list[next].approvalId;
-  scrollSelectedApproval();
-}
-
 function approveLowRiskBatch() {
   void chat.approveBatch(batchableApprovals.value.map((a) => a.approvalId));
-}
-
-/** P5-10-2：输入框内打字不触发 J/K 移动 */
-function isTypingTarget(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return !!el?.closest('input, textarea, select, [contenteditable="true"]');
 }
 
 // P5-12-4：轨迹面板点「待审批」步骤时，滚到审批区并短暂高亮
@@ -2089,9 +2072,6 @@ let shortcutReturnFocus: HTMLElement | null = null;
 const shortcutList = [
   { label: '聚焦输入框', keys: ['Ctrl', 'K'] },
   { label: '连续按两次停止生成', keys: ['Esc', 'Esc'] },
-  { label: '批准当前审批', keys: ['A'] },
-  { label: '拒绝当前审批', keys: ['D'] },
-  { label: '切换待审批', keys: ['J', 'K'] },
   { label: '发送消息', keys: ['Enter'] },
   { label: '换行', keys: ['Shift', 'Enter'] },
   { label: '引用文件 / 资料 / 会话', keys: ['@'] },
@@ -2136,7 +2116,7 @@ watch(
 watch(
   () => activeApprovals.value.length,
   (count, prev) => {
-    if (count > 0) liveAnnounce.value = `有 ${count} 项审批待确认，按 A 允许、D 拒绝、J/K 切换`;
+    if (count > 0) liveAnnounce.value = `有 ${count} 项审批待确认`;
     else if (prev) liveAnnounce.value = '审批已处理完';
   }
 );
@@ -2168,16 +2148,6 @@ function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && shortcutsOpen.value) {
     closeShortcuts();
     return;
-  }
-  // P5-10-2：J/K 在当前会话审批队列中移动；输入态或带修饰键时让给原行为
-  if (!e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
-    const key = e.key.toLowerCase();
-    if (key === 'j' || key === 'k') {
-      if (!activeApprovals.value.length) return;
-      e.preventDefault();
-      moveApprovalSelection(key === 'j' ? 1 : -1);
-      return;
-    }
   }
   if (e.key !== 'Escape') return;
   if (e.defaultPrevented || document.querySelector('.el-overlay')) {
@@ -3115,15 +3085,15 @@ function preventStrayFileDrop(e: DragEvent) {
     text-decoration: underline;
 }
 
-/* 审批队列：Claude Code 式单行确认条，占据输入区上方的正常文档流，避免压住断线恢复提示条 */
+/* 审批队列：与对话正文列（720px）居中对齐，占据输入区上方正常文档流，避免压住断线恢复提示条 */
 .approval-queue {
-    align-self: flex-start;
-    margin: 0 20px 6px;
+    align-self: center;
+    width: min(720px, calc(100% - 40px));
+    margin: 0 0 6px;
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
     gap: 6px;
-    max-width: min(520px, calc(100% - 40px));
     pointer-events: none;
     transition: box-shadow .25s, background .25s;
 }
@@ -3135,6 +3105,7 @@ function preventStrayFileDrop(e: DragEvent) {
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 28%, transparent), var(--shadow-pop);
 }
 .approval-queue-head {
+    align-self: flex-start;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -3170,7 +3141,7 @@ function preventStrayFileDrop(e: DragEvent) {
 .approval-queue-body {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
     gap: 6px;
     width: 100%;
     max-height: 42vh;
@@ -3181,20 +3152,15 @@ function preventStrayFileDrop(e: DragEvent) {
 }
 .approval-queue-body :deep(.approval-card) {
     margin: 0;
+    width: 100%;
 }
 
 /* 窄窗口：放到桌宠气泡上方并铺满可用宽度，避免与输入气泡争抢横向空间 */
 @media (max-width: 720px) {
     .approval-queue {
         align-self: stretch;
+        width: auto;
         margin: 0 16px 6px;
-        max-width: none;
-    }
-    .approval-queue-body {
-        align-items: stretch;
-    }
-    .approval-queue-body :deep(.approval-card) {
-        width: 100%;
     }
 }
 </style>

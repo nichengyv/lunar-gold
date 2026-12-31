@@ -6,7 +6,7 @@
  * 右侧直接给「拒绝 / 允许 / 更多」；完整命令、diff、沙箱说明与可撤回边界全部收进详情，
  * 需要细看时再展开，避免审批卡片本身变成一块横幅。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useChatStore } from '../stores/chat';
 import type { PendingApproval } from '../types/api';
@@ -15,19 +15,19 @@ import { copyToClipboard } from '../utils/format';
 
 const props = defineProps<{
   approval: PendingApproval;
-  /** P5-12-4：队列里只有当前选中项响应 A / D 快捷键，避免一次按键批掉全部 */
-  shortcutActive?: boolean;
-  /** P5-10-2：J/K 移动后的当前项，显示明确选中边框 */
+  /** P5-10-2：多项队列里的当前卡片，显示明确选中态 */
   selected?: boolean;
+  /** 队列只有一张卡或多张里的当前选中卡：允许按钮使用实心主操作 */
+  primaryAction?: boolean;
 }>();
 const emit = defineEmits<{ (e: 'select'): void }>();
 const chat = useChatStore();
 
 /** 详情默认折叠：卡片上只给摘要 */
 const expanded = ref(false);
-/** 更多操作菜单：默认收起，避免按钮并排堆叠 */
-const moreOpen = ref(false);
-const moreRef = ref<HTMLElement | null>(null);
+/** 文件摘要行：用于判断长路径是否被省略，避免详情里重复展示同一路径 */
+const fileTargetEl = ref<HTMLElement | null>(null);
+const pathTruncated = ref(false);
 const commandCopied = ref(false);
 let autoDismissTimer: number | undefined;
 let copyResetTimer: number | undefined;
@@ -70,17 +70,22 @@ const cardLabel = computed(() => {
   return `${prefix}：${target}`;
 });
 
-/** diff 逐行分类，仅在展开时渲染 */
+/** diff 逐行分类，仅在展开时渲染；不向用户暴露裸 unified diff 的 @@ 符号 */
 const diffLines = computed(() => {
   const text = preview.value?.diff;
   if (!text) return [] as { type: string; text: string }[];
+  const isNewFile = !!preview.value?.newFile;
   return text
     .split('\n')
     .filter((line, idx, arr) => !(line === '' && idx === arr.length - 1))
+    .filter((line) => !(isNewFile && line.startsWith('@@')))
     .map((line) => {
-      if (line.startsWith('@@')) return { type: 'hunk', text: line };
-      if (line.startsWith('+')) return { type: 'add', text: line.slice(2) };
-      if (line.startsWith('-')) return { type: 'del', text: line.slice(2) };
+      if (line.startsWith('@@')) {
+        const m = line.match(/^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/);
+        return { type: 'hunk', text: m ? `第 ${m[1]} 行起` : '改动片段' };
+      }
+      if (line.startsWith('+')) return { type: 'add', text: line.replace(/^\+ ?/, '') };
+      if (line.startsWith('-')) return { type: 'del', text: line.replace(/^- ?/, '') };
       if (line.startsWith('…')) return { type: 'note', text: line };
       return { type: 'ctx', text: line };
     });
@@ -100,20 +105,28 @@ function scheduleAutoDismiss() {
   }, 3000);
 }
 
-/** 点击卡片外部收起更多菜单；不阻止卡片自身的选中事件 */
-function onDocumentClick(e: MouseEvent) {
-  if (moreOpen.value && !moreRef.value?.contains(e.target as Node)) moreOpen.value = false;
+/** 更多菜单只保留低频的「本会话总是允许」 */
+function onMoreCommand(command: string | number | object) {
+  if (command === 'remember') respond('APPROVE', true);
 }
 
-function respondRemember() {
-  moreOpen.value = false;
-  respond('APPROVE', true);
+function updatePathTruncation() {
+  const el = fileTargetEl.value;
+  pathTruncated.value = !!el && el.scrollWidth > el.clientWidth + 1;
 }
 
 function toggleExpanded() {
   if (!canExpand.value) return;
   expanded.value = !expanded.value;
+  if (expanded.value) void nextTick(updatePathTruncation);
 }
+
+watch(
+  () => preview.value?.path,
+  () => {
+    if (expanded.value) void nextTick(updatePathTruncation);
+  }
+);
 
 watch(
   () => props.approval.resolved,
@@ -125,15 +138,19 @@ watch(
   }
 );
 
+function onWindowResize() {
+  if (expanded.value) updatePathTruncation();
+}
+
 onMounted(() => {
   if (isResolved.value) scheduleAutoDismiss();
-  document.addEventListener('click', onDocumentClick);
+  window.addEventListener('resize', onWindowResize);
 });
 
 onBeforeUnmount(() => {
   if (autoDismissTimer) window.clearTimeout(autoDismissTimer);
   if (copyResetTimer) window.clearTimeout(copyResetTimer);
-  document.removeEventListener('click', onDocumentClick);
+  window.removeEventListener('resize', onWindowResize);
 });
 
 async function copyCommand() {
@@ -160,30 +177,6 @@ function respond(decision: 'APPROVE' | 'REJECT', remember = false) {
 function close() {
   chat.dismissApproval(props.approval.approvalId);
 }
-
-/** P5-10：输入框内打字不触发审批快捷键，避免误批 */
-function isEditableTarget(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return !!el?.closest('input, textarea, select, [contenteditable="true"]');
-}
-
-/** P5-10：A 允许 / D 拒绝；带修饰键或正在输入时让给原行为 */
-function onKeydown(e: KeyboardEvent) {
-  if (props.shortcutActive === false) return;
-  if (isResolved.value || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (isEditableTarget(e.target)) return;
-  const key = e.key.toLowerCase();
-  if (key === 'a') {
-    e.preventDefault();
-    respond('APPROVE');
-  } else if (key === 'd') {
-    e.preventDefault();
-    respond('REJECT');
-  }
-}
-
-onMounted(() => window.addEventListener('keydown', onKeydown));
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 </script>
 
 <template>
@@ -217,6 +210,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
       <!-- 文件：目录 + 文件名 + 增删行数；完整路径与 diff 在详情里 -->
       <button
         v-else-if="isFilePreview"
+        ref="fileTargetEl"
         type="button"
         class="approval-target approval-file"
         :title="preview?.path || ''"
@@ -235,35 +229,33 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
       <span class="approval-fill"></span>
 
       <template v-if="!isResolved">
-        <el-button class="approval-btn" title="拒绝（快捷键 D）" @click.stop="respond('REJECT')">
+        <el-button class="approval-btn" title="拒绝" @click.stop="respond('REJECT')">
           拒绝
         </el-button>
         <el-button
           class="approval-btn"
-          :type="selected && !isResolved ? 'primary' : 'default'"
-          title="允许（快捷键 A）"
+          :type="primaryAction && !isResolved ? 'primary' : 'default'"
+          title="允许"
           @click.stop="respond('APPROVE')"
         >
           允许
         </el-button>
-        <div ref="moreRef" class="approval-more">
-          <el-button
-            text
-            class="approval-more-btn"
-            title="更多选项"
-            aria-label="更多审批选项"
-            aria-haspopup="menu"
-            :aria-expanded="moreOpen"
-            @click.stop="moreOpen = !moreOpen"
-          >
+        <el-dropdown
+          class="approval-more"
+          trigger="click"
+          placement="top-end"
+          @command="onMoreCommand"
+          @click.stop
+        >
+          <el-button text class="approval-more-btn" title="更多选项" aria-label="更多审批选项">
             ⋯
           </el-button>
-          <div v-if="moreOpen" class="approval-menu" role="menu">
-            <button type="button" class="approval-menu-item" role="menuitem" @click.stop="respondRemember">
-              本会话总是允许
-            </button>
-          </div>
-        </div>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="remember">本会话总是允许</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <button
           v-if="preview"
           type="button"
@@ -301,13 +293,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
       </template>
 
       <template v-else-if="isFilePreview">
-        <div class="approval-detail-head">
+        <div v-if="pathTruncated" class="approval-detail-head">
           <span class="approval-full-path">{{ preview?.path || '（未提供路径）' }}</span>
         </div>
         <div v-if="diffLines.length" class="approval-diff">
           <div v-for="(line, i) in diffLines" :key="i" class="diff-line" :class="line.type">{{ line.text }}</div>
         </div>
-        <div class="approval-side-effect-note">仅工作区文本文件改动可撤回，其他副作用不可撤回</div>
       </template>
 
       <template v-else>
@@ -321,9 +312,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 .approval-card {
   position: relative;
   box-sizing: border-box;
-  width: 440px;
+  width: 100%;
   max-width: 100%;
-  min-width: min(320px, 100%);
+  min-width: 0;
   padding: 6px 8px 6px 10px;
   border: none;
   border-radius: var(--radius-lg);
@@ -405,14 +396,13 @@ button.approval-target:hover { color: var(--primary); }
   text-overflow: ellipsis;
 }
 .approval-file {
+  flex: 0 1 auto;
   overflow: hidden;
   white-space: nowrap;
 }
 .file-icon { color: var(--text-tertiary); flex-shrink: 0; }
 .file-dir {
   color: var(--text-tertiary);
-  direction: rtl;
-  text-align: left;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -421,8 +411,11 @@ button.approval-target:hover { color: var(--primary); }
 }
 .file-name {
   color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  flex-shrink: 0;
+  flex-shrink: 1;
 }
 button.approval-file:hover .file-name { color: var(--primary); }
 .badge {
@@ -589,8 +582,8 @@ button.approval-file:hover .file-name { color: var(--primary); }
   line-height: 1.45;
 }
 
-/* 更多选项：低频操作收进菜单，不占主操作位 */
-.approval-more { position: relative; display: flex; flex-shrink: 0; }
+/* 更多选项：低频操作收进 Element Plus 浮层菜单，避免被队列滚动容器裁剪 */
+.approval-more { display: flex; flex-shrink: 0; }
 .approval-more-btn.el-button {
   width: 24px;
   height: 24px;
@@ -604,31 +597,4 @@ button.approval-file:hover .file-name { color: var(--primary); }
   line-height: 1;
 }
 .approval-more-btn.el-button:hover { background: var(--surface-hover); color: var(--text); }
-.approval-menu {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 6px);
-  min-width: 140px;
-  padding: 4px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-lg);
-  z-index: 20;
-}
-.approval-menu-item {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: none;
-  color: var(--text);
-  font-family: inherit;
-  font-size: var(--fs-xs);
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.approval-menu-item:hover { background: var(--surface-hover); }
 </style>

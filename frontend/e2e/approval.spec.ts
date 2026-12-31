@@ -24,8 +24,10 @@ test('允许审批后提交 APPROVE 并移除卡片', async ({ page }) => {
   const submitted = page.waitForRequest(
     (req) => req.url().includes('/api/agent/approvals/ap-1') && req.method() === 'POST'
   );
-  // 「本会话总是允许」也含「允许」，必须锚定到主按钮「允许A」
-  await card.getByRole('button', { name: /^允许/ }).click();
+  // 单张审批卡的「允许」是唯一实心主操作
+  const allowBtn = card.getByRole('button', { name: '允许', exact: true });
+  await expect(allowBtn).toHaveClass(/el-button--primary/);
+  await allowBtn.click();
 
   expect((await submitted).postDataJSON()).toMatchObject({ decision: 'APPROVE' });
   await expect(card).toHaveCount(0);
@@ -37,7 +39,7 @@ test('拒绝审批后提交 REJECT 并移除卡片', async ({ page }) => {
   const submitted = page.waitForRequest(
     (req) => req.url().includes('/api/agent/approvals/ap-1') && req.method() === 'POST'
   );
-  await card.getByRole('button', { name: /^拒绝/ }).click();
+  await card.getByRole('button', { name: '拒绝', exact: true }).click();
 
   expect((await submitted).postDataJSON()).toMatchObject({ decision: 'REJECT' });
   await expect(card).toHaveCount(0);
@@ -46,7 +48,17 @@ test('拒绝审批后提交 REJECT 并移除卡片', async ({ page }) => {
 /** P5-10-2：发送一条会触发多个审批的消息，返回输入框以便失焦 */
 async function triggerMultiApproval(
   page: Parameters<typeof mockApi>[0],
-  items: Array<{ id: string; tool: string; risk: string; path?: string; command?: string }>
+  items: Array<{
+    id: string;
+    tool: string;
+    risk: string;
+    path?: string;
+    command?: string;
+    newFile?: boolean;
+    additions?: number;
+    deletions?: number;
+    diff?: string;
+  }>
 ) {
   await mockApi(page, {
     stream: multiApprovalStream(items),
@@ -57,12 +69,16 @@ async function triggerMultiApproval(
   await input.fill('执行多项操作');
   await input.press('Enter');
   await expect(page.locator('.approval-card')).toHaveCount(items.length);
-  // 输入框仍有焦点时快捷键不生效，先失焦模拟真实键盘操作
+  // 模拟真实键盘操作前失焦输入框
   await input.evaluate((el) => (el as HTMLTextAreaElement).blur());
   return input;
 }
 
-test('J/K 在当前审批队列移动，A/D 只处理选中项', async ({ page }) => {
+test('单键 a / d / j / k 不会误触发或切换审批', async ({ page }) => {
+  const approvalRequests: string[] = [];
+  page.on('request', (req) => {
+    if (req.url().includes('/api/agent/approvals/') && req.method() === 'POST') approvalRequests.push(req.url());
+  });
   await triggerMultiApproval(page, [
     { id: 'ap-1', tool: 'write_file', risk: 'WRITE', path: 'src/first.ts' },
     { id: 'ap-2', tool: 'edit_file', risk: 'WRITE', path: 'src/second.ts' }
@@ -71,23 +87,92 @@ test('J/K 在当前审批队列移动，A/D 只处理选中项', async ({ page }
   const selected = page.locator('.approval-card.selected');
   await expect(selected).toContainText('first.ts');
 
-  await page.keyboard.press('j');
-  await expect(selected).toContainText('second.ts');
-
-  const approved = page.waitForRequest(
-    (req) => req.url().includes('/api/agent/approvals/ap-2') && req.method() === 'POST'
-  );
   await page.keyboard.press('a');
-  expect((await approved).postDataJSON()).toMatchObject({ decision: 'APPROVE' });
+  await page.keyboard.press('d');
+  await page.keyboard.press('j');
+  await page.keyboard.press('k');
+  await page.waitForTimeout(150);
 
-  // 选中项被处理后只剩一张卡：不再显示选中态，但 A/D 快捷键仍作用于它
-  await expect(page.locator('[data-approval-id="ap-1"]')).toContainText('first.ts');
-  await expect(selected).toHaveCount(0);
-  const rejected = page.waitForRequest(
+  expect(approvalRequests).toEqual([]);
+  await expect(page.locator('.approval-card')).toHaveCount(2);
+  await expect(selected).toContainText('first.ts');
+});
+
+test('多审批卡点击切换选中项并切换主操作按钮', async ({ page }) => {
+  await triggerMultiApproval(page, [
+    { id: 'ap-1', tool: 'write_file', risk: 'WRITE', path: 'src/first.ts' },
+    { id: 'ap-2', tool: 'edit_file', risk: 'WRITE', path: 'src/second.ts' }
+  ]);
+  const first = page.locator('[data-approval-id="ap-1"]');
+  const second = page.locator('[data-approval-id="ap-2"]');
+  await expect(first.locator('.approval-btn.el-button--primary')).toContainText('允许');
+  await expect(second.locator('.approval-btn.el-button--primary')).toHaveCount(0);
+
+  await second.locator('.approval-action').click();
+  await expect(second).toHaveClass(/selected/);
+  await expect(second.locator('.approval-btn.el-button--primary')).toContainText('允许');
+  await expect(first.locator('.approval-btn.el-button--primary')).toHaveCount(0);
+});
+
+test('审批更多菜单不被裁剪，本会话总是允许提交 remember SESSION', async ({ page }) => {
+  const card = await triggerApproval(page);
+  await card.getByRole('button', { name: '更多审批选项' }).click();
+  const item = page.locator('.el-dropdown-menu__item', { hasText: '本会话总是允许' });
+  await expect(item).toBeVisible();
+
+  const viewport = page.viewportSize()!;
+  const box = await item.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(viewport.height);
+  const visibleAtCenter = await item.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return !!top && (el === top || el.contains(top));
+  });
+  expect(visibleAtCenter).toBe(true);
+
+  const submitted = page.waitForRequest(
     (req) => req.url().includes('/api/agent/approvals/ap-1') && req.method() === 'POST'
   );
-  await page.keyboard.press('d');
-  expect((await rejected).postDataJSON()).toMatchObject({ decision: 'REJECT' });
+  await item.click();
+  expect((await submitted).postDataJSON()).toMatchObject({ decision: 'APPROVE', remember: 'SESSION' });
+});
+
+test('新建文件审批展开不出现 @@，写文件卡片不展示副作用免责声明', async ({ page }) => {
+  await mockApi(page, {
+    stream: multiApprovalStream([
+      {
+        id: 'ap-new',
+        tool: 'write_file',
+        risk: 'WRITE',
+        path: 'src/new-file.ts',
+        newFile: true,
+        additions: 2,
+        deletions: 0,
+        diff: '@@ -0,0 +1,2 @@\n+hello\n+world'
+      }
+    ]),
+    runEvents: { 102: { runId: 102, state: 'WAITING_APPROVAL', events: [] } }
+  });
+  await page.goto('/chat');
+  const input = page.getByPlaceholder(/输入消息/);
+  await input.fill('新建文件');
+  await input.press('Enter');
+
+  const card = page.locator('.approval-card');
+  await expect(card).toBeVisible();
+  await expect(card.locator('.approval-btn.el-button--primary')).toContainText('允许');
+  await card.getByRole('button', { name: '查看审批详情' }).click();
+  const details = card.locator('.approval-details');
+  await expect(details).toBeVisible();
+  await expect(details).not.toContainText('@@');
+  await expect(details).toContainText('hello');
+  await expect(details).toContainText('world');
+  await expect(details).not.toContainText('其他副作用不可撤回');
+  await expect(details.locator('.approval-full-path')).toHaveCount(0);
 });
 
 test('混合队列批量只提交低风险项，高危仍需逐条处理', async ({ page }) => {

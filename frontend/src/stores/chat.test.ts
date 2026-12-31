@@ -120,6 +120,35 @@ describe('chat store', () => {
     expect(store.permission).toBe('READ_ONLY');
   });
 
+  it('B5c：未配置默认权限时新会话默认自动审批 AUTO', () => {
+    localStorage.clear();
+    const store = useChatStore();
+    expect(store.permission).toBe('AUTO');
+    expect(store.defaultPermission).toBe('AUTO');
+    const project = useProjectStore();
+    project.projects = [{ id: 3, name: '自动工作区' }];
+    project.currentProjectId = 3;
+
+    store.startNewSession();
+
+    expect(store.permission).toBe('AUTO');
+  });
+
+  it('B5c：显式保存为 MANUAL 的项目与会话配置不被默认 AUTO 覆盖', async () => {
+    localStorage.clear();
+    const store = useChatStore();
+    const project = useProjectStore();
+    project.projects = [{ id: 4, name: '手动工作区', defaultPermission: 'MANUAL' }];
+    project.currentProjectId = 4;
+
+    store.startNewSession();
+    expect(store.permission).toBe('MANUAL');
+
+    store.sessionsByProject = { 4: [{ id: 41, permission: 'MANUAL' }] };
+    await store.switchSession(41);
+    expect(store.permission).toBe('MANUAL');
+  });
+
   it('G6：项目显式默认权限优先于用户默认', () => {
     localStorage.clear();
     const store = useChatStore();

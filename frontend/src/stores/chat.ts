@@ -180,14 +180,14 @@ export const useChatStore = defineStore('chat', {
     // 模型所属 provider：与 model 一起决定请求打哪家服务；空表示由后端按已配置 Key 回落
     provider: '' as string,
     reasoningEffort: 'AUTO' as ReasoningEffort,
-    permission: 'MANUAL' as PermissionLevel,
+    permission: 'AUTO' as PermissionLevel,
     // 全局默认值（设置页"对话默认"tab 修改这里）
     // 新会话启动时用 default 字段，用户不改就沿用；改了就覆盖 default
     // 为空表示尚未配置，界面应提示用户先在「模型服务」添加 API Key
     defaultModel: '' as string,
     defaultProvider: '' as string,
     defaultReasoningEffort: 'AUTO' as ReasoningEffort,
-    defaultPermission: 'MANUAL' as PermissionLevel
+    defaultPermission: 'AUTO' as PermissionLevel
   }),
 
   getters: {

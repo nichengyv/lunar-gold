@@ -393,7 +393,7 @@ watch(showAcceptanceMetrics, (val) => localStorage.setItem(ACCEPTANCE_KEY, val ?
 
 // 对话默认 —— 本地副本避免写一半错乱
 /** 切换前的权限值：完全权限确认被取消时用它回滚单选 */
-let lastPermission: ChatDefaults['permission'] = 'MANUAL';
+let lastPermission: ChatDefaults['permission'] = 'AUTO';
 const local = reactive<{
   defaultModel: string;
   defaultProvider: string;

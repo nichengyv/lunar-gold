@@ -94,6 +94,11 @@ test('设置页展示命令安全规则，并加载一次命令设置接口', as
 
   await expect(page.getByRole('heading', { name: '默认工作权限' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '快捷键' })).toBeVisible();
+  const shortcutTable = page.locator('.shortcuts');
+  await expect(shortcutTable).toContainText('聚焦输入框');
+  await expect(shortcutTable).not.toContainText('批准当前审批');
+  await expect(shortcutTable).not.toContainText('拒绝当前审批');
+  await expect(shortcutTable).not.toContainText('切换待审批');
   await expect(page.getByRole('heading', { name: '命令安全规则' })).toBeVisible();
   await expect(page.locator('.cmd-allow')).toHaveValue('mvn test\nnpm run *');
   await expect(page.locator('.cmd-mode')).toHaveText('restricted');

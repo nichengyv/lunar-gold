@@ -18,7 +18,7 @@ export const E2E_PROJECT = {
   name: 'E2E 工作区',
   workspacePath: 'D:\\e2e-workspace',
   defaultFlag: true,
-  defaultPermission: 'WRITE'
+  defaultPermission: 'AUTO'
 };
 
 const ok = (data: unknown = null) => ({ code: 200, message: 'ok', data });
@@ -150,7 +150,17 @@ export function approvalStream(): string {
 
 /** P5-10-2：同一轮内多个审批，用于 J/K 与批量允许场景 */
 export function multiApprovalStream(
-  items: Array<{ id: string; tool: string; risk: string; path?: string; command?: string }>
+  items: Array<{
+    id: string;
+    tool: string;
+    risk: string;
+    path?: string;
+    command?: string;
+    newFile?: boolean;
+    additions?: number;
+    deletions?: number;
+    diff?: string;
+  }>
 ): string {
   return [
     'event: session_id\ndata: 1\n\n',
@@ -163,10 +173,10 @@ export function multiApprovalStream(
         : {
             kind: 'write',
             path: item.path ?? 'src/demo.ts',
-            newFile: false,
-            additions: 1,
-            deletions: 0,
-            diff: '@@\n+hello'
+            newFile: item.newFile ?? false,
+            additions: item.additions ?? 1,
+            deletions: item.deletions ?? 0,
+            diff: item.diff ?? '@@\n+hello'
           };
       return `event: approval_required\ndata: ${JSON.stringify({
         approvalId: item.id,
@@ -313,7 +323,7 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
       return route.fulfill({ json: ok(tree[dir] ?? []) });
     }
     if (path === '/api/settings/defaults') {
-      return route.fulfill({ json: ok({ model: 'e2e-model', reasoningEffort: 'AUTO', permission: 'WRITE' }) });
+      return route.fulfill({ json: ok({ model: 'e2e-model', reasoningEffort: 'AUTO', permission: 'AUTO' }) });
     }
     if (path === '/api/settings/models') {
       return route.fulfill({

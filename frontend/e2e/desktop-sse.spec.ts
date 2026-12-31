@@ -114,8 +114,8 @@ test('桌面端审批卡：批准后后端继续输出并恢复为完成', async
   const submitted = page.waitForRequest(
     (req) => req.url().includes('/api/agent/approvals/ap-1') && req.method() === 'POST'
   );
-  // 「本会话总是允许」也含「允许」，必须锚定到主按钮「允许A」
-  await card.getByRole('button', { name: /^允许/ }).click();
+  // 主按钮「允许」是唯一的实心主操作
+  await card.getByRole('button', { name: '允许', exact: true }).click();
   expect((await submitted).postDataJSON()).toMatchObject({ decision: 'APPROVE' });
   approved = true;
 
