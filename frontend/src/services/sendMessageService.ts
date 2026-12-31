@@ -243,7 +243,8 @@ async function runStream(
           aiMsg.usage = {
             promptTokens: usage.promptTokens,
             completionTokens: usage.completionTokens,
-            totalTokens: usage.totalTokens
+            totalTokens: usage.totalTokens,
+            cacheReadTokens: usage.cacheReadTokens
           };
         },
         onDone: () => {

@@ -424,6 +424,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useRouter } from 'vue-router';
+import { storeToRefs } from 'pinia';
 import { ElMessage } from 'element-plus';
 import { isBatchApprovable, useChatStore } from '../stores/chat';
 import { confirmFullPermission } from '../utils/fullPermission';
@@ -431,7 +432,6 @@ import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
 import * as workspaceApi from '../api/workspace';
 import * as settingsApi from '../api/settings';
-import type { ModelInfo } from '../api/settings';
 import type { UiMessage } from '../types/api';
 import { createFrameThrottle } from '../utils/frameThrottle';
 import { trapTabKey } from '../utils/focusTrap';
@@ -1171,8 +1171,8 @@ const permissionLabel = computed(() => PERMISSION_LABELS[chat.permission] ?? '�
 
 // ——— 推理强度：只有模型原生支持时才放出低/中/高 ———
 // 模型目录：全部从后端 /api/settings/models 拉取；拉不到时显示空列表让界面提示先配 Key
-const FALLBACK_MODELS: ModelInfo[] = [];
-const modelOptions = ref<ModelInfo[]>(FALLBACK_MODELS);
+// 存在 chat store 里，工作台上下文胶囊复用同一份目录，不新增请求
+const { modelOptions } = storeToRefs(chat);
 
 const currentModelInfo = computed(() => modelOptions.value.find((m) => m.id === chat.model));
 // 模型目录里查不到（未配 Key / 列表未加载）时不武断禁用；真正发参数时后端会明确报错，不静默改档

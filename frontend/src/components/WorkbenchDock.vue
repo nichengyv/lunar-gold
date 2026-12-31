@@ -6,17 +6,9 @@
   >
     <div class="wb-header">
       <div class="wb-tabs">
-        <button class="wb-tab" :class="{ active: chat.dockTab === 'docs' }" @click="select('docs')">
-          资料
-          <span v-if="attachments.length" class="wb-tab-count">{{ attachments.length }}</span>
-        </button>
         <button v-if="hasLocalWorkspace" class="wb-tab" :class="{ active: chat.dockTab === 'changes' }" @click="select('changes')">
           变更
-          <span v-if="changes.length" class="wb-tab-count">{{ changes.length }}</span>
-        </button>
-        <button class="wb-tab" :class="{ active: chat.dockTab === 'trace' }" @click="select('trace')">
-          追踪
-          <span v-if="pendingApprovalCount" class="wb-tab-count wb-tab-warn">{{ pendingApprovalCount }}</span>
+          <span v-if="changeCount" class="wb-tab-count">{{ changeCount }}</span>
         </button>
         <!-- 每个打开的文件一个 tab（可多个），tab 上有未保存圆点与关闭叉号；可拖拽排序 -->
         <div
@@ -45,50 +37,85 @@
           </span>
         </div>
       </div>
+      <WorkbenchStatusCapsule />
+      <button
+        class="wb-icon-btn wb-trace-btn"
+        :class="{ active: chat.dockTab === 'trace' }"
+        :title="traceTitle"
+        aria-label="追踪"
+        @click="toggleTrace"
+      >
+        <Icon name="activity" :size="15" />
+        <span v-if="pendingApprovalCount" class="wb-trace-badge">{{ pendingApprovalCount }}</span>
+      </button>
       <button class="wb-icon-btn" :title="fullscreen ? '退出全屏' : '全屏'" :aria-label="fullscreen ? '退出全屏' : '全屏'" @click="$emit('toggle-fullscreen')">
         <Icon :name="fullscreen ? 'compress' : 'expand'" :size="14" />
       </button>
       <button class="wb-icon-btn" title="收起" aria-label="收起工作台" @click="$emit('close')">
-        <Icon name="x" :size="15" />
+        <Icon name="x" :size="16" />
       </button>
     </div>
 
     <div class="wb-body">
       <!-- 简报追问条：仅当当前打开的文件正是简报 md 时显示 -->
       <BriefFollowBar />
-      <!-- 资料：本轮附件 + 会话已发送附件，随时回看 -->
-      <template v-if="chat.dockTab === 'docs'">
-        <div v-if="attachments.length" class="wb-list">
-          <div v-for="a in attachments" :key="a.id" class="wb-item">
-            <Icon name="file-text" :size="15" class="wb-item-icon" />
-            <span class="wb-item-name" :title="a.fileName">{{ a.fileName }}</span>
-          </div>
-        </div>
-        <div v-else class="wb-empty">
-          <Icon name="paperclip" :size="22" />
-          <p>本会话还没有上传附件</p>
-          <p class="wb-empty-sub">在输入框点「上传文件」即可添加（支持 txt / md / 图片）</p>
-        </div>
-      </template>
-
-      <!-- 变更：只列出改动过的文件，点一下就在文件 tab 里用编辑器打开 -->
-      <template v-else-if="chat.dockTab === 'changes'">
-        <div v-if="changes.length" class="wb-list">
-          <button
-            v-for="c in changes"
-            :key="c.path"
-            class="wb-change"
-            @click="openChange(c)"
-          >
-            <Icon :name="c.action === 'create' ? 'plus' : c.action === 'delete' ? 'trash' : 'file-text'" :size="14" class="wb-item-icon" />
-            <span class="wb-item-name" :title="c.path">{{ c.path }}</span>
-            <span v-if="c.source === 'run_command'" class="wb-tag">命令</span>
-            <span v-if="c.action === 'delete'" class="wb-tag">已删除</span>
-            <span v-if="c.additions || c.deletions" class="wb-stat">
-              <span class="wb-add">+{{ c.additions }} 行</span>
-              <span class="wb-del">-{{ c.deletions }} 行</span>
+      <!-- 变更：行内支持单文件保留/撤回，点击行打开编辑器并定位到第一个 hunk -->
+      <template v-if="chat.dockTab === 'changes'">
+        <div v-if="pending.length" class="wb-review-summary">
+          <span class="wb-review-total">
+            {{ pending.length }} 个待审查
+            <span class="wb-stat">
+              <span class="wb-add">+{{ totals.additions }}</span>
+              <span class="wb-del">−{{ totals.deletions }}</span>
             </span>
-          </button>
+          </span>
+          <el-tooltip :disabled="!hasUnsupported" :content="revertDisabledTitle" placement="bottom">
+            <span class="wb-action-wrap">
+              <el-button text type="danger" size="small" :disabled="hasUnsupported" @click="onRevertAll">全部撤回</el-button>
+            </span>
+          </el-tooltip>
+          <span class="wb-action-wrap">
+            <el-button size="small" @click="onAcceptAll">全部保留</el-button>
+          </span>
+        </div>
+        <div v-if="changeRows.length" class="wb-list">
+          <div
+            v-for="row in changeRows"
+            :key="row.path"
+            class="wb-change"
+            tabindex="0"
+            @click="openChange(row)"
+            @keydown.enter="openChange(row)"
+          >
+            <Icon :name="actionIcon(row.action)" :size="14" class="wb-item-icon" />
+            <span class="wb-item-name" :title="row.path">{{ row.path }}</span>
+            <span v-if="row.source === 'run_command'" class="wb-tag">命令</span>
+            <span v-if="row.action === 'delete'" class="wb-tag">已删除</span>
+            <span v-if="row.additions || row.deletions" class="wb-stat">
+              <span class="wb-add">+{{ row.additions }}</span>
+              <span class="wb-del">−{{ row.deletions }}</span>
+            </span>
+            <template v-if="row.status === 'PENDING' && row.id != null">
+              <span class="wb-review-status">待审查</span>
+              <span v-if="row.revertUnsupportedReason" class="wb-unsupported" :title="row.revertUnsupportedReason">不支持撤回</span>
+              <el-tooltip :disabled="!row.revertUnsupportedReason" :content="row.revertUnsupportedReason || ''" placement="top">
+                <span class="wb-action-wrap" @click.stop>
+                  <el-button
+                    text
+                    type="danger"
+                    size="small"
+                    :disabled="!!row.revertUnsupportedReason"
+                    @click.stop="onRevert(row)"
+                  >撤回</el-button>
+                </span>
+              </el-tooltip>
+              <span class="wb-action-wrap" @click.stop>
+                <el-button text size="small" @click.stop="onAccept(row)">保留</el-button>
+              </span>
+            </template>
+            <span v-else-if="row.status === 'ACCEPTED'" class="wb-row-status">已保留</span>
+            <span v-else-if="row.status === 'REVERTED'" class="wb-row-status wb-row-reverted">已撤回</span>
+          </div>
         </div>
         <div v-else class="wb-empty">
           <Icon name="file-text" :size="22" />
@@ -111,7 +138,7 @@
         <div v-else-if="!traceStats && !pendingApprovals.length && !chat.approvalHistory.length" class="wb-empty">
           <Icon name="alert-circle" :size="22" />
           <p>加载失败</p>
-          <p class="wb-empty-sub">点上面的「追踪」tab 重试</p>
+          <p class="wb-empty-sub">点右上角的追踪图标重试</p>
         </div>
         <template v-else>
           <!-- P5-12-4：待审批步骤单独高亮，点一下直接定位聊天区的审批卡片 -->
@@ -205,7 +232,7 @@
                 </div>
                 <pre v-if="traceRowDiff?.diff" class="trace-diff-code">{{ traceRowDiff.diff }}</pre>
                 <div v-else class="trace-diff-empty">本轮轨迹未保存该文件的 diff</div>
-                <button class="trace-diff-open" @click.stop="chat.openFile(t.path!)">在编辑器中打开 →</button>
+                <el-button class="trace-diff-open" size="small" text type="primary" @click.stop="chat.openFile(t.path!)">在编辑器中打开 →</el-button>
               </div>
             </template>
           </div>
@@ -311,7 +338,7 @@
           <!-- 第五十五批：MCP Server 健康状态 -->
           <div v-if="mcpStatus?.enabled || (traceStats.tools.some(t => t.source === 'mcp') && !mcpStatusLoading)" class="trace-section">
             <div class="trace-section-title">
-              MCP Servers
+              扩展工具 (MCP)
               <button v-if="mcpStatus" class="trace-refresh-btn" @click="refreshMcpStatus" title="刷新">
                 <Icon name="refresh" :size="11" />
               </button>
@@ -386,7 +413,7 @@
                   <span class="trace-diff-close" @click.stop="expandedFile = null" title="关闭">✕</span>
                 </div>
                 <pre class="trace-diff-code">{{ expandedFileDiff.diff }}</pre>
-                <button class="trace-diff-open" @click.stop="chat.openFile(expandedFile!)">在编辑器中打开 →</button>
+                <el-button class="trace-diff-open" size="small" text type="primary" @click.stop="chat.openFile(expandedFile!)">在编辑器中打开 →</el-button>
               </div>
             </div>
           </div>
@@ -430,6 +457,8 @@ import type { ApprovalHistoryItem } from '../types/chat';
 import Icon from './Icon.vue';
 import BriefFollowBar from './BriefFollowBar.vue';
 import FileEditorPane from './FileEditorPane.vue';
+import WorkbenchStatusCapsule from './WorkbenchStatusCapsule.vue';
+import { usePendingReview } from '../composables/usePendingReview';
 
 defineProps<{
   /** 工作台宽度（px），由父组件拖动控制 */
@@ -446,6 +475,30 @@ const chat = useChatStore();
 const meta = useMetaStore();
 /** 网页端没有本地文件改动，工作台不展示「变更」页 */
 const hasLocalWorkspace = computed(() => meta.has('LOCAL_WORKSPACE'));
+
+const {
+  pending,
+  totals,
+  hasUnsupported,
+  revertDisabledTitle,
+  byPath,
+  revertOne,
+  acceptOne,
+  acceptAll,
+  revertAll
+} = usePendingReview();
+
+/** 追踪视图再点一次时回到进入前的主视图 */
+const lastMainTab = ref<'changes' | 'file'>('changes');
+
+// 网页端没有本地文件改动：没有打开的文件时不留一个空的「变更」页
+watch(
+  [hasLocalWorkspace, () => chat.dockTab, () => chat.openFiles.length],
+  ([local, tab, openCount]) => {
+    if (!local && tab === 'changes' && openCount === 0) chat.openDock('trace');
+  },
+  { immediate: true }
+);
 
 // ——— 第五十四批：追踪面板状态 ———
 const traceLoading = ref(false);
@@ -798,32 +851,7 @@ function baseName(p: string) {
   return i >= 0 ? p.slice(i + 1) : p;
 }
 
-/** 本会话附件：已发送的 + 输入框里待发送的，按 id 去重 */
-const attachments = computed(() => {
-  const sent = chat.currentSessionId ? chat.sessionAttachments[chat.currentSessionId] || [] : [];
-  const pending = chat.pendingChips
-    .filter((c) => c.status === 'done' && c.id)
-    .map((c) => ({ id: c.id as number, fileName: c.fileName }));
-  const map = new Map<number, { id: number; fileName: string }>();
-  [...sent, ...pending].forEach((a) => map.set(a.id, a));
-  return [...map.values()];
-});
-
-/** 仍在待审查的改动：以 ChangeSet（或项目待审查列表）为准，已接受/已撤回的 diff 不再参与标色 */
-const reviewChanges = computed<FileChange[]>(() => {
-  const set = chat.changeSet;
-  const items = set ? set.changes.filter((c) => c.status === 'PENDING') : chat.pendingChanges;
-  return items.map((c) => ({
-    path: c.filePath,
-    action: (c.action as FileChange['action']) ?? 'modify',
-    source: c.source ?? 'agent',
-    additions: c.additions ?? 0,
-    deletions: c.deletions ?? 0,
-    diff: c.diffText ?? ''
-  }));
-});
-
-/** 本会话全部文件变更：同一路径只保留最新一次 */
+/** 本会话全部文件变更：同一路径只保留最新一次（无 ChangeSet 时的降级列表） */
 const changes = computed(() => {
   const map = new Map<string, FileChange>();
   chat.messages.forEach((m) => {
@@ -831,6 +859,53 @@ const changes = computed(() => {
   });
   return [...map.values()];
 });
+
+type ChangeRow = {
+  id: number | null;
+  path: string;
+  action: string;
+  source: string;
+  additions: number;
+  deletions: number;
+  diff: string;
+  status: 'PENDING' | 'ACCEPTED' | 'REVERTED' | null;
+  revertUnsupportedReason: string | null;
+};
+
+/** 变更列表行：有 ChangeSet 时以它的状态为准，否则回落到本会话消息里的改动 */
+const changeRows = computed<ChangeRow[]>(() => {
+  const set = chat.changeSet;
+  if (set) {
+    return set.changes.map((c) => ({
+      id: c.id,
+      path: c.filePath,
+      action: c.action,
+      source: c.source,
+      additions: c.additions ?? 0,
+      deletions: c.deletions ?? 0,
+      diff: c.diffText ?? '',
+      status: c.status,
+      revertUnsupportedReason: c.revertUnsupportedReason ?? null
+    }));
+  }
+  return changes.value.map((c) => {
+    const item = byPath(c.path);
+    return {
+      id: item?.id ?? null,
+      path: c.path,
+      action: c.action,
+      source: c.source,
+      additions: c.additions ?? 0,
+      deletions: c.deletions ?? 0,
+      diff: c.diff ?? '',
+      status: item ? ('PENDING' as const) : null,
+      revertUnsupportedReason: item?.revertUnsupportedReason ?? null
+    };
+  });
+});
+
+/** 「变更」标签计数：优先待审查数，全部处理完后仍显示已改动文件数 */
+const changeCount = computed(() => pending.value.length || changeRows.value.length);
 
 /** 第五十六批：耗时口径拆分 computed——算 setup/tools/answer 百分比 */
 const breakdownPercents = computed(() => {
@@ -852,29 +927,84 @@ const breakdownPercents = computed(() => {
 
 /** 某个文件对应的那次改动，交给编辑器做行内标色；只有仍待审查的改动才标 */
 function changeOf(path: string): FileChange | null {
-  return reviewChanges.value.find((c) => c.path === path) || null;
+  const c = byPath(path);
+  if (!c) return null;
+  return {
+    path: c.filePath,
+    action: (c.action as FileChange['action']) ?? 'modify',
+    source: c.source ?? 'agent',
+    additions: c.additions ?? 0,
+    deletions: c.deletions ?? 0,
+    diff: c.diffText ?? ''
+  };
 }
 
 /** 从 hunk 头里取新文件的起始行，点变更时直接定位到改动处 */
-function changeLine(c: FileChange): number | undefined {
+function changeLine(c: ChangeRow): number | undefined {
   const m = /^@@ -\d+(?:,\d+)? \+(\d+)/m.exec(c.diff || '');
   return m ? Number(m[1]) : undefined;
 }
 
-function openChange(c: FileChange) {
+function openChange(c: ChangeRow) {
   // 已删除的文件在编辑器里打不开，改动内容在审查流中可撤回
   if (c.action === 'delete') return;
   chat.openFile(c.path, changeLine(c));
 }
 
-function select(tab: 'changes' | 'docs' | 'file' | 'trace') {
+function actionIcon(action: string): string {
+  if (action === 'create') return 'plus';
+  if (action === 'delete') return 'trash';
+  return 'file-text';
+}
+
+async function onAccept(row: ChangeRow) {
+  const change = byPath(row.path);
+  if (change) {
+    await acceptOne(change.id);
+    return;
+  }
+  if (row.id != null) await chat.acceptChange(row.id);
+}
+
+async function onRevert(row: ChangeRow) {
+  const change = byPath(row.path);
+  if (!change || change.revertUnsupportedReason) return;
+  await revertOne(change);
+}
+
+async function onAcceptAll() {
+  await acceptAll();
+}
+
+async function onRevertAll() {
+  await revertAll();
+}
+
+function select(tab: 'changes' | 'file') {
+  lastMainTab.value = tab;
   chat.openDock(tab);
 }
 
 /** 切到已经在标签栏里的文件 tab */
 function selectFile(path: string) {
+  lastMainTab.value = 'file';
   chat.activateFile(path);
 }
+
+/** 追踪图标：点击切入追踪；在追踪视图再点一次回到进入前的视图 */
+function toggleTrace() {
+  if (chat.dockTab === 'trace') {
+    const target = lastMainTab.value === 'file' && chat.openFiles.length ? 'file' : 'changes';
+    chat.openDock(target);
+    return;
+  }
+  lastMainTab.value = chat.dockTab === 'file' ? 'file' : 'changes';
+  chat.openDock('trace');
+}
+
+const traceTitle = computed(() =>
+  pendingApprovalCount.value ? `追踪（${pendingApprovalCount.value} 项待审批）` : '追踪'
+);
 
 // 拖拽排序：拖动中记录源 tab，拖动经过另一个 tab 时记录插入点（左半区插前、右半区插后）
 const dragPath = ref<string | null>(null);
@@ -932,9 +1062,6 @@ async function closeTab(path: string) {
     /* B1 换皮：工作台与侧边栏统一使用 --surface，靠 border-left 区分 */
     background: var(--surface);
     border-left: 1px solid var(--border);
-    /* 面板换成底色后，原先「浮在浅色面板上」的 surface-2 层级改用 surface 才浮得起来，
-       覆盖只在本面板内生效 */
-    --surface-2: var(--surface);
     display: flex;
     flex-direction: column;
     min-height: 0;
@@ -983,34 +1110,50 @@ async function closeTab(path: string) {
 .wb-tabs::-webkit-scrollbar { display: none; }
 
 .wb-tab {
+    position: relative;
     flex-shrink: 0;
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 26px;
+    height: var(--titlebar-height);
     padding: 0 9px;
     border: none;
     background: none;
-    border-radius: var(--radius-sm);
-    font-size: var(--fs-xs);
+    border-radius: 0;
+    font-size: var(--fs-sm);
     color: var(--text-secondary);
     cursor: pointer;
     white-space: nowrap;
 }
-.wb-tab:hover { background: var(--surface-hover); color: var(--text); }
+.wb-tab:hover { color: var(--text); }
 .wb-tab.active {
-    background: var(--primary-light);
-    color: var(--primary);
+    color: var(--text);
     font-weight: 600;
+    background: none;
+}
+.wb-tab.active::after {
+    content: '';
+    position: absolute;
+    left: 9px;
+    right: 9px;
+    bottom: 0;
+    height: 2px;
+    border-radius: var(--radius-pill);
+    background: var(--primary);
 }
 .wb-tab-count {
-    font-size: 10px;
-    opacity: .8;
-}
-.wb-tab-count.wb-tab-warn {
-    color: var(--warning);
-    opacity: 1;
-    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    padding: 0 5px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-3);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.5;
 }
 .wb-tab-file {
     max-width: 200px;
@@ -1026,7 +1169,7 @@ async function closeTab(path: string) {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: var(--font-mono);
 }
 .wb-tab-dot {
     width: 5px;
@@ -1065,6 +1208,27 @@ async function closeTab(path: string) {
     cursor: pointer;
 }
 .wb-icon-btn:hover { background: var(--surface-hover); color: var(--text); }
+.wb-trace-btn { position: relative; }
+.wb-trace-btn.active { background: var(--surface-active); color: var(--primary); }
+.wb-trace-badge {
+    position: absolute;
+    top: 0;
+    right: 0;
+    box-sizing: border-box;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 3px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-pill);
+    background: var(--warning-bg);
+    color: var(--warning);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+}
 
 .wb-body {
     flex: 1;
@@ -1098,7 +1262,9 @@ async function closeTab(path: string) {
     align-items: center;
     gap: 6px;
     width: 100%;
-    padding: 7px 8px;
+    height: 28px;
+    box-sizing: border-box;
+    padding: 0 8px;
     border: none;
     background: none;
     border-radius: var(--radius-sm);
@@ -1109,6 +1275,44 @@ async function closeTab(path: string) {
 }
 .wb-item { cursor: default; }
 .wb-change:hover { background: var(--surface-hover); }
+.wb-change:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+
+.wb-review-summary {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border-subtle);
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+}
+.wb-review-total {
+    flex: 1;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+.wb-action-wrap { display: inline-flex; align-items: center; flex-shrink: 0; }
+.wb-review-status,
+.wb-row-status {
+    flex-shrink: 0;
+    font-size: var(--fs-xs);
+    color: var(--text-tertiary);
+    white-space: nowrap;
+}
+.wb-row-reverted { text-decoration: line-through; }
+.wb-unsupported {
+    flex-shrink: 0;
+    padding: 0 4px;
+    border-radius: var(--radius-xs);
+    background: var(--warning-bg);
+    color: var(--warning);
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+}
 
 .wb-item-icon { flex-shrink: 0; color: var(--text-secondary); }
 .wb-item-name {
@@ -1120,18 +1324,19 @@ async function closeTab(path: string) {
 }
 .wb-tag {
     flex-shrink: 0;
-    font-size: 10px;
+    font-size: var(--fs-xs);
     padding: 0 4px;
-    border-radius: var(--radius-sm);
-    background: var(--surface-2);
+    border-radius: var(--radius-xs);
+    background: var(--surface-3);
     color: var(--text-secondary);
 }
 .wb-stat {
     flex-shrink: 0;
-    font-size: 11px;
+    font-size: var(--fs-xs);
     display: flex;
-    gap: 6px;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
 }
 .wb-add { color: var(--success); }
 .wb-del { color: var(--danger); }
@@ -1148,8 +1353,9 @@ async function closeTab(path: string) {
     font-size: var(--fs-sm);
     text-align: center;
 }
+.wb-empty :deep(.icon) { color: var(--text-tertiary); }
 .wb-empty p { margin: 0; }
-.wb-empty-sub { font-size: var(--fs-xs); opacity: .85; }
+.wb-empty-sub { font-size: var(--fs-xs); color: var(--text-tertiary); }
 
 .wb-link {
     display: flex;
@@ -1170,7 +1376,7 @@ async function closeTab(path: string) {
 /* 运行详情：默认收起，日常只看时间线 */
 .trace-details {
   margin: 10px 8px 12px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
   padding-top: 6px;
 }
 .trace-details > summary {
@@ -1178,7 +1384,7 @@ async function closeTab(path: string) {
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-secondary);
   text-transform: uppercase;
@@ -1216,7 +1422,7 @@ async function closeTab(path: string) {
   background: var(--surface-2);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 500;
   cursor: pointer;
   z-index: 1;
@@ -1233,7 +1439,7 @@ async function closeTab(path: string) {
 }
 .trace-card {
   background: var(--surface-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   padding: 8px 6px;
   text-align: center;
   min-width: 0;
@@ -1253,7 +1459,7 @@ async function closeTab(path: string) {
   justify-content: center;
 }
 .trace-meta-pill {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   font-weight: 600;
@@ -1261,20 +1467,21 @@ async function closeTab(path: string) {
   background: var(--surface-hover);
   color: var(--text-secondary);
 }
-.trace-meta-pill.perm-read_only { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
-.trace-meta-pill.perm-write { background: color-mix(in srgb, var(--warning) 12%, transparent); color: var(--warning); }
-.trace-meta-pill.perm-execute { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
+.trace-meta-pill.perm-read_only { background: var(--danger-bg); color: var(--danger); }
+.trace-meta-pill.perm-write { background: var(--warning-bg); color: var(--warning); }
+.trace-meta-pill.perm-execute { background: var(--success-bg); color: var(--success); }
 
 .trace-card-val {
   font-size: var(--fs-lg);
-  font-weight: 700;
-  color: var(--primary);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
   line-height: 1.2;
 }
 .trace-card.bad .trace-card-val { color: var(--danger); }
 .trace-card-label {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
   margin-top: 2px;
   white-space: nowrap;
@@ -1282,7 +1489,7 @@ async function closeTab(path: string) {
   text-overflow: ellipsis;
 }
 .trace-card-hint {
-  font-size: 9px;
+  font-size: var(--fs-xs);
   color: var(--text-tertiary);
   margin-top: 2px;
   white-space: nowrap;
@@ -1291,7 +1498,7 @@ async function closeTab(path: string) {
 /* ——— 第五十六批：耗时口径拆分 ——— */
 .trace-breakdown {
   padding: 0 8px 6px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .trace-breakdown-track {
   display: flex;
@@ -1316,7 +1523,7 @@ async function closeTab(path: string) {
   flex-wrap: wrap;
   gap: 8px 14px;
   margin-top: 6px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 .trace-bl-item {
   display: inline-flex;
@@ -1334,7 +1541,7 @@ async function closeTab(path: string) {
 .trace-bl-dot.dot-tools { background: var(--warning); }
 .trace-bl-dot.dot-answer { background: var(--success); }
 .trace-bl-name { color: var(--text-secondary); }
-.trace-bl-val { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
+.trace-bl-val { font-family: var(--font-mono); color: var(--text); }
 .trace-bl-pct { color: var(--text-secondary); opacity: .75; }
 .trace-bl-sub {
   margin-left: auto;
@@ -1344,13 +1551,13 @@ async function closeTab(path: string) {
 
 .trace-section {
   padding: 8px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 .trace-section-title {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text-secondary);
   text-transform: uppercase;
@@ -1374,7 +1581,7 @@ async function closeTab(path: string) {
 }
 /* P5-10-2：审批历史用中性面板，和黄色待审批区区分 */
 .trace-approval-history {
-  border-color: var(--border);
+  border-color: var(--border-subtle);
   background: var(--surface-2);
 }
 .trace-history-loading {
@@ -1391,7 +1598,7 @@ async function closeTab(path: string) {
   font-size: var(--fs-xs);
 }
 .trace-history-tool {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1404,7 +1611,7 @@ async function closeTab(path: string) {
   padding: 0 4px;
   border-radius: var(--radius-xs);
   color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  background: var(--primary-light);
 }
 .trace-history-time {
   margin-left: auto;
@@ -1415,7 +1622,7 @@ async function closeTab(path: string) {
 .his-no { color: var(--danger); }
 .trace-approvals-hint {
   margin-left: 6px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 400;
   color: var(--text-tertiary);
   text-transform: none;
@@ -1433,7 +1640,7 @@ async function closeTab(path: string) {
   background: var(--surface);
   color: var(--text);
   font-size: var(--fs-xs);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   text-align: left;
   cursor: pointer;
 }
@@ -1467,13 +1674,13 @@ async function closeTab(path: string) {
   padding: 4px 6px;
   border-radius: var(--radius-sm);
   font-size: var(--fs-xs);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
 }
 .trace-tool-row:hover { background: var(--surface-hover); }
 .trace-tool-row.is-clickable { cursor: pointer; }
 .trace-tool-row.expanded { background: var(--surface-2); }
 .trace-tool-row.is-pending {
-  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  background: var(--warning-bg);
   box-shadow: inset 2px 0 0 var(--warning);
 }
 .trace-tool-path {
@@ -1487,12 +1694,12 @@ async function closeTab(path: string) {
 }
 .trace-tool-pending {
   flex-shrink: 0;
-  font-size: 9px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   padding: 1px 4px;
   border-radius: var(--radius-xs);
   color: var(--warning);
-  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  background: var(--warning-bg);
 }
 .trace-tool-stat {
   flex-shrink: 0;
@@ -1502,25 +1709,25 @@ async function closeTab(path: string) {
 }
 .trace-row-diff { margin: 2px 0 6px 14px; }
 .trace-diff-empty {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   color: var(--text-tertiary);
   padding: 4px 0 6px;
 }
 
 .trace-tool-source {
   flex-shrink: 0;
-  font-size: 9px;
+  font-size: var(--fs-xs);
   padding: 1px 4px;
   border-radius: var(--radius-xs);
   font-weight: 600;
   letter-spacing: 0.03em;
 }
 .trace-tool-source.src-builtin {
-  background: rgba(64, 158, 255, 0.12);
+  background: var(--primary-light);
   color: var(--primary);
 }
 .trace-tool-source.src-mcp {
-  background: rgba(167, 139, 250, 0.15);
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent);
 }
 
@@ -1563,7 +1770,7 @@ async function closeTab(path: string) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
 }
 .trace-toolstat-calls {
   flex-shrink: 0;
@@ -1582,13 +1789,13 @@ async function closeTab(path: string) {
 .trace-toolstat-rate {
   flex-shrink: 0;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   padding: 0 4px;
   border-radius: var(--radius-xs);
   background: var(--surface-2);
 }
-.trace-toolstat-rate.bad { color: var(--danger); background: rgba(245, 108, 108, 0.1); }
+.trace-toolstat-rate.bad { color: var(--danger); background: var(--danger-bg); }
 .trace-toolstat-avg {
   flex-shrink: 0;
   color: var(--text-secondary);
@@ -1615,7 +1822,7 @@ async function closeTab(path: string) {
   padding: 5px 6px;
   border-radius: var(--radius-sm);
   font-size: var(--fs-xs);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   cursor: pointer;
   transition: background 0.15s;
 }
@@ -1627,15 +1834,17 @@ async function closeTab(path: string) {
 .trace-diff-preview {
   margin: 2px 4px 6px;
   padding: 6px 8px;
-  background: var(--surface-2);
+  background: var(--bg);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
 }
 .trace-diff-header {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--text);
   padding-bottom: 4px;
@@ -1658,27 +1867,20 @@ async function closeTab(path: string) {
 .trace-diff-code {
   max-height: 200px;
   overflow: auto;
-  font-size: 10px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--fs-xs);
+  font-family: var(--font-mono);
   line-height: 1.4;
   white-space: pre-wrap;
   word-break: break-all;
   color: var(--text);
   margin: 0 0 6px;
   padding: 4px;
-  background: var(--bg);
+  background: transparent;
   border-radius: var(--radius-xs);
 }
 .trace-diff-open {
   width: 100%;
-  padding: 4px 6px;
-  border: none;
-  background: var(--primary);
-  color: var(--on-primary);
-  border-radius: var(--radius-sm);
-  font-size: 10px;
-  font-weight: 600;
-  cursor: pointer;
+  justify-content: flex-start;
 }
 .trace-filestat-path {
   flex: 1;
@@ -1723,7 +1925,7 @@ async function closeTab(path: string) {
   padding: 4px 6px;
   border-radius: var(--radius-sm);
   font-size: var(--fs-xs);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
 }
 .mcp-server:hover { background: var(--surface-hover); }
 .mcp-dot {
@@ -1743,23 +1945,23 @@ async function closeTab(path: string) {
 }
 .mcp-server-status {
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   padding: 0 5px;
   border-radius: var(--radius-xs);
   font-weight: 600;
 }
-.mcp-server-status.mcp-up { background: color-mix(in srgb, var(--success) 12%, transparent); color: var(--success); }
-.mcp-server-status.mcp-down { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
-.mcp-server-status.mcp-unknown { background: var(--surface-hover); color: var(--text-secondary); }
+.mcp-server-status.mcp-up { background: var(--success-bg); color: var(--success); }
+.mcp-server-status.mcp-down { background: var(--danger-bg); color: var(--danger); }
+.mcp-server-status.mcp-unknown { background: var(--surface-3); color: var(--text-secondary); }
 .mcp-server-fail {
   flex-shrink: 0;
   color: var(--warning);
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 .mcp-server-error {
   flex-shrink: 0;
   color: var(--danger);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

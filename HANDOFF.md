@@ -8,12 +8,12 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B4 全部完成并验收**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md)。本分支以 `593c112` 起步；B0 `7731189`、B1 `2d4cedd`、B2 `4862585`、B3 `c79e46b`、暗色层级微调 `efe35e2`（暗色外壳灰 `--bg-app #18181b`、内容面板深黑 `--surface #0f0f11`，浅色不变）、B4a `c1d40e3`（侧栏接管设置导航 + 四页重排）；B4b 完成三个设置面板重排与桌宠气泡底色 `--bg-app`。后续计划：**B5a 工作台重塑 + 单文件保留/撤回闭环**（[2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)、[2026-12-30-b5-product-contract.md](docs/plans/2026-12-30-b5-product-contract.md)），再按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6。
+- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B5a 全部完成并验收**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。本分支以 `593c112` 起步；B0 `7731189`、B1 `2d4cedd`、B2 `4862585`、B3 `c79e46b`、暗色层级微调 `efe35e2`（暗色外壳灰 `--bg-app #18181b`、内容面板深黑 `--surface #0f0f11`，浅色不变）、B4a `c1d40e3`（侧栏接管设置导航 + 四页重排）、B4b `412c7f9`（三个设置面板重排、桌宠气泡底色与 B5 计划文档）。B5a 已提交。下一步：**B5b 对话区与核心卡片视觉统一 + 小功能收口**，再按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
   - 后端 `mvn test`：**1324 tests / 0 failures / 0 errors / 14 skipped**（2026-12-28）；
-  - 前端 Vitest：**30 files / 213 passed**（B4b 门禁，含对比度 18、styleGuard 2）；
-  - Playwright：**48 passed / 1 skipped / 0 failed / 0 flaky**（B4b 全量 `--retries=0`；含 visual-baseline 暗/浅 2 用例）；
+  - 前端 Vitest：**32 files / 224 passed**（B5a 门禁，含对比度 18、styleGuard 2）；
+  - Playwright：**57 passed / 1 skipped / 0 failed / 0 flaky**（B5a 全量 `--retries=0`；含 visual-baseline 暗/浅 4 用例）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -29,6 +29,14 @@
 - 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-31：UI 重设计 B5a（分支 feat/ui-redesign）
+
+- **工作台重塑**：删除「资料」tab；「追踪」降级为头部右侧 `activity` 脉冲图标按钮（带待审批徽标，可来回切换）；头部右侧依次为上下文/缓存胶囊 → 追踪 → 全屏 → 收起；卡片、行高、按钮与字号全部走 token。
+- **胶囊**：新增 `WorkbenchStatusCapsule.vue`，只消费每轮 usage 与模型 `contextWindowTokens`，无数据时不渲染；悬停提示使用 `effect="light"` 走 `--overlay-bg`；`sendMessageService` 补齐 `cacheReadTokens` 透传。
+- **保留 / 撤回闭环**：新增 `usePendingReview()` 统一变更集与回退变更状态；「变更」行内与 `FileEditorPane` 头部提供「保留 / 撤回」，全站统一「撤回」用词；不支持撤回时置灰并显示原因；`FileEditorPane` 头部按钮支持换行/紧凑布局与保存按钮 4px 图标间距。
+- **样式守卫**：`WorkbenchDock.vue` 0/0/21→0/0/0、`FileEditorPane.vue` 1/2/7→0/0/0；新增组件均为 0/0/0。
+- **验证**：`npm run build` 通过；Vitest **32 files / 224 passed**；Playwright **57 passed / 1 skipped**（新增 `workbench-review.spec.ts` 5 条与 V14–V17 暗/浅截图）；V14–V17 截图人工核验，胶囊浮层反色与活动脉冲图标已修正；B5a 验收通过。
 
 ### 2026-12-29：UI 重设计 B4b（分支 feat/ui-redesign）
 
@@ -148,7 +156,7 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. **UI 重设计（分支 `feat/ui-redesign`）**：按 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 分批推进；B0、B1、B2、B3 已验收；下一批先落地暗色层级微调（外壳灰 `#18181b` / 内容面板深黑 `#0f0f11`），再推进 B4a（设置页框架 + 基础设置）。
+1. **UI 重设计（分支 `feat/ui-redesign`）**：B0–B5a 已验收并提交；下一批执行 **B5b**（对话区与核心卡片视觉统一 + 小功能收口），见 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)；之后按 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6。
 2. **0.1.8 发布收尾**：本地未见 `v0.1.8` tag；本轮 12-28 新提交尚未 push。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
 3. **产品评审落地（[新文档](docs/plans/2026-12-28-product-review-and-recommendations.md)）**，建议顺序：
    - P0：统一本地数据目录与附件写入位置（附件目前在 `user.dir/uploads/chat-attachments`，应迁入数据根目录）；冷启动专项优化（本机实测后端 Ready 约 12~13s）；同步 `docs/TESTING.md` 过期信息；

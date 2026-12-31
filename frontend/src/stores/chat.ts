@@ -21,6 +21,7 @@ import {
   setExperienceSessionId
 } from '../utils/experienceDiagnostics';
 import type { ChangeSetView, PendingApproval, PendingFileChange, SessionInfo, UiMessage } from '../types/api';
+import type { ModelInfo } from '../api/settings';
 import type {
   ApprovalHistoryItem,
   PermissionLevel,
@@ -164,9 +165,9 @@ export const useChatStore = defineStore('chat', {
     fileFocusTick: 0,
     // 外部更新了磁盘文件（例如简报追问追加内容）时递增，通知对应编辑器重新读取
     fileReloadTick: 0,
-    // 右侧工作台（变更 / 资料 / 当前文件）是否展开，以及当前停在哪个 tab
+    // 右侧工作台（变更 / 当前文件 / 追踪）是否展开，以及当前停在哪个 tab
     dockOpen: false,
-    dockTab: 'changes' as 'changes' | 'docs' | 'file' | 'trace',
+    dockTab: 'changes' as 'changes' | 'file' | 'trace',
     pendingChips: [] as AttachmentChip[],
     // 各会话未发送的输入草稿（localStorage 持久化），切会话 / 刷新后回填
     drafts: loadDrafts(),
@@ -174,6 +175,8 @@ export const useChatStore = defineStore('chat', {
     draftChips: loadDraftChips(),
     // 会话头可切换的运行参数：新会话沿用当前选择，切回旧会话时恢复该会话已存的配置
     model: '' as string,
+    // 模型目录（由 ChatView 首屏同一个 /api/settings/models 请求填充），工作台胶囊据此取上下文窗口
+    modelOptions: [] as ModelInfo[],
     // 模型所属 provider：与 model 一起决定请求打哪家服务；空表示由后端按已配置 Key 回落
     provider: '' as string,
     reasoningEffort: 'AUTO' as ReasoningEffort,
@@ -369,7 +372,7 @@ export const useChatStore = defineStore('chat', {
     },
 
     /** 打开右侧工作台并切到指定 tab */
-    openDock(tab: 'changes' | 'docs' | 'file' | 'trace') {
+    openDock(tab: 'changes' | 'file' | 'trace') {
       this.dockTab = tab;
       this.dockOpen = true;
     },

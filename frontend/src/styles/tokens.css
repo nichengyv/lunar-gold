@@ -77,6 +77,7 @@
     --success: #188038;
     --success-bg: #e6f4ea;
     --warning: #b26a00;
+    --warning-bg: #fff4e0;
     --accent: #6366f1;
 
     /* ---- 金月桌宠（品牌金，明暗主题共用） ---- */
@@ -135,6 +136,7 @@
     --success: #3fb950;
     --success-bg: #12301f;
     --warning: #d29922;
+    --warning-bg: #3a2c12;
     --accent: #a78bfa;
 
     /* ---- 代码 / diff / 骨架屏（暗色） ---- */

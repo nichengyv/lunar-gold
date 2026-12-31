@@ -31,7 +31,7 @@ test('折叠态即可全部保留，成功后卡片消失', async ({ page }) => 
   const card = await sendTask(page);
   // P6-08：未展开就有批量操作，且不再渲染交付摘要
   await expect(card.locator('.pfc-list')).toHaveCount(0);
-  await expect(card.getByRole('button', { name: '全部撤销' })).toBeVisible();
+  await expect(card.getByRole('button', { name: '全部撤回' })).toBeVisible();
   await expect(card.getByRole('button', { name: '全部保留' })).toBeVisible();
   await expect(card.locator('.pfc-summary')).toHaveCount(0);
 
@@ -157,7 +157,7 @@ test('窄屏审查入口仍与输入框并排，文件抽屉不溢出', async ({
   await page.screenshot({ path: 'test-results/review-drawer-mobile.png', fullPage: true });
 });
 
-test('全部撤销遇到外部修改时提示冲突且不覆盖', async ({ page }) => {
+test('全部撤回遇到外部修改时提示冲突且不覆盖', async ({ page }) => {
   await mockApi(page, {
     sessions,
     changeSet: changeSetFixture(),
@@ -171,11 +171,11 @@ test('全部撤销遇到外部修改时提示冲突且不覆盖', async ({ page 
   });
 
   const card = await sendTask(page);
-  await card.getByRole('button', { name: '全部撤销' }).click();
+  await card.getByRole('button', { name: '全部撤回' }).click();
 
   const confirm = page.locator('.el-message-box');
   await expect(confirm).toBeVisible();
-  await confirm.getByRole('button', { name: '全部撤销' }).click();
+  await confirm.getByRole('button', { name: '全部撤回' }).click();
 
   await expect(page.getByText(/冲突未覆盖：文件在 Agent 修改后被外部改动/)).toBeVisible();
 });

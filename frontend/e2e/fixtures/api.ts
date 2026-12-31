@@ -165,6 +165,49 @@ export function multiApprovalStream(
   ].join('');
 }
 
+/** 带 usage 事件的 SSE：用于上下文/缓存胶囊与视觉基线 */
+export function usageStream(
+  usage: Record<string, number> = {
+    promptTokens: 12400,
+    completionTokens: 1200,
+    totalTokens: 13600,
+    cacheReadTokens: 9800,
+    round: 1,
+    maxRounds: 30
+  }
+): string {
+  return [
+    'event: session_id\ndata: 1\n\n',
+    'event: run_id\ndata: 101\n\n',
+    'event: turn_id\ndata: turn-usage\n\n',
+    `event: content\ndata: ${JSON.stringify({ text: '已完成修改。' })}\n\n`,
+    `event: usage\ndata: ${JSON.stringify(usage)}\n\n`,
+    'event: done\ndata: {}\n\n'
+  ].join('');
+}
+
+/** 带 trace.usage 的历史消息：打开会话后胶囊能直接读取 */
+export function historyWithUsage(
+  usage: Record<string, number> = { promptTokens: 12400, completionTokens: 1200, totalTokens: 13600, cacheReadTokens: 9800 }
+): unknown[] {
+  return [
+    { id: 101, role: 'USER', content: '完成修改', createTime: '2026-12-31T10:00:00' },
+    {
+      id: 102,
+      role: 'ASSISTANT',
+      content: '已完成修改。',
+      trace: JSON.stringify({ usage }),
+      createTime: '2026-12-31T10:00:10'
+    }
+  ];
+}
+
+function patchChangeStatus(view: ChangeSetView | null, id: number, status: 'ACCEPTED' | 'REVERTED'): ChangeSetView | null {
+  if (!view) return view;
+  const changes = view.changes.map((c) => (c.id === id ? { ...c, status } : c));
+  return { ...view, changes };
+}
+
 export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise<void> {
   if (options.seedToken !== false) {
     await page.addInitScript((token) => {
@@ -238,7 +281,7 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     }
     if (path === '/api/settings/models') {
       return route.fulfill({
-        json: ok([{ id: 'e2e-model', name: 'e2e-model', provider: 'DEEPSEEK', available: true }])
+        json: ok([{ id: 'e2e-model', name: 'e2e-model', provider: 'DEEPSEEK', available: true, contextWindowTokens: 128000 }])
       });
     }
     if (path === '/api/settings/providers' && method === 'GET') {
@@ -488,9 +531,18 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     if (path === '/api/file-changes/changeset') {
       return route.fulfill({ json: changeSet });
     }
-    if (path === '/api/file-changes/accept-all' || /^\/api\/file-changes\/\d+\/accept$/.test(path)) {
+    if (path === '/api/file-changes/accept-all') {
       if (options.changeSetAfterChange !== undefined) changeSet = options.changeSetAfterChange;
+      else if (changeSet) {
+        changeSet = { ...changeSet, changes: changeSet.changes.map((c) => ({ ...c, status: 'ACCEPTED' as const })) };
+      }
       // 这两个接口返回结构化结果而不是统一响应包装
+      return route.fulfill({ json: { ok: true, count: 1 } });
+    }
+    const acceptOneMatch = path.match(/^\/api\/file-changes\/(\d+)\/accept$/);
+    if (acceptOneMatch && method === 'POST') {
+      if (options.changeSetAfterChange !== undefined) changeSet = options.changeSetAfterChange;
+      else changeSet = patchChangeStatus(changeSet, Number(acceptOneMatch[1]), 'ACCEPTED');
       return route.fulfill({ json: { ok: true, count: 1 } });
     }
     if (path === '/api/file-changes/revert-session') {
@@ -500,8 +552,11 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
           options.revertResult ?? { ok: true, count: 1, failed: 0, skippedAccepted: 0, conflicts: [] }
       });
     }
-    if (/^\/api\/file-changes\/\d+\/revert$/.test(path)) {
-      return route.fulfill({ json: { ok: true, error: null } });
+    const revertOneMatch = path.match(/^\/api\/file-changes\/(\d+)\/revert$/);
+    if (revertOneMatch && method === 'POST') {
+      if (options.changeSetAfterChange !== undefined) changeSet = options.changeSetAfterChange;
+      else changeSet = patchChangeStatus(changeSet, Number(revertOneMatch[1]), 'REVERTED');
+      return route.fulfill({ json: { ok: true, count: 1, failed: 0, skippedAccepted: 0, conflicts: [] } });
     }
     if (path === '/api/file-changes/revert-run' || path === '/api/file-changes/revert-all') {
       return route.fulfill({
