@@ -8,12 +8,12 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B5a 全部完成并验收**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。本分支以 `593c112` 起步；B0 `7731189`、B1 `2d4cedd`、B2 `4862585`、B3 `c79e46b`、暗色层级微调 `efe35e2`（暗色外壳灰 `--bg-app #18181b`、内容面板深黑 `--surface #0f0f11`，浅色不变）、B4a `c1d40e3`（侧栏接管设置导航 + 四页重排）、B4b `412c7f9`（三个设置面板重排、桌宠气泡底色与 B5 计划文档）。B5a 已提交。下一步：**B5b 对话区与核心卡片视觉统一 + 小功能收口**，再按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6。
+- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B5a 全部完成并验收**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。**B5b 对话区与核心卡片视觉统一 + 小功能收口已实现并完成门禁，待用户验收，尚未提交**。下一步：用户验收 B5b 后提交，再按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
   - 后端 `mvn test`：**1324 tests / 0 failures / 0 errors / 14 skipped**（2026-12-28）；
-  - 前端 Vitest：**32 files / 224 passed**（B5a 门禁，含对比度 18、styleGuard 2）；
-  - Playwright：**57 passed / 1 skipped / 0 failed / 0 flaky**（B5a 全量 `--retries=0`；含 visual-baseline 暗/浅 4 用例）；
+  - 前端 Vitest：**34 files / 235 passed**（B5b 门禁，含对比度 18、styleGuard 2）；
+  - Playwright：**61 passed / 1 skipped / 0 failed / 0 flaky**（B5b 全量 `--retries=0`；含 visual-baseline 暗/浅 6 用例）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -29,6 +29,15 @@
 - 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-31：UI 重设计 B5b（分支 feat/ui-redesign，待验收未提交）
+
+- **对话区表面家族**：提问气泡改 `--surface-3`；审批卡 / 询问卡 / 待审查入口统一 `--bg-app` + `--shadow-pop` 无边框；待审查抽屉改 `--bg-overlay`；思考链改竖线时间轴（去框套框、去嵌套边框）；代码块/diff/编辑器统一 `--bg` + `--font-mono`；删除面板内多余分隔与旧样式规则，`style.css` 魔法数字下降。
+- **审批卡与恢复提示条重叠修复**：`.approval-queue` 从绝对定位浮层改为输入区上方正常文档流（`align-self: flex-start` + 左右 20px 外边距），与 `.stream-status` / 输入区不再重叠；V19 增加两张卡同宽与不重叠断言。
+- **桌宠气泡**：新增 `--radius-bubble: 20px`，仅用于桌宠气泡整体圆角，小尖角保留 `--radius-md`；空态品牌标记改 `--primary`。
+- **小功能收口**：全站「插件管理」统一为「扩展工具 (MCP)」；新增 `CommandRulesSection.vue` 对接 `GET/PUT /api/settings/command`（模式标签、允许/拒绝规则、内置默认规则、400 错误内联保留输入、恢复/保存）；`exportSessionMd` 迁移至 `utils/exportMarkdown.ts`，入口移到当前会话 ⋯ 菜单「导出为 Markdown」（生成中置灰），删除追踪旧导出按钮。
+- **样式守卫**：总基线 hex 34→33、radius 97→27、fontSize 80→44；`ChatView` / `ChatMessage` / `ApprovalCard` / `AskUserCard` / `ExecutionTimeline` / `PendingChangesCard` 全部降至 0/0/0，`style.css` 1/43/12→0/6/4。
+- **验证**：`npm run build` 通过；Vitest **34 files / 235 passed**；Playwright **61 passed / 1 skipped**（新增 `session-export.spec.ts` 2 条、V18–V24 暗/浅截图，V1–V4 回归截图；V18 滚动裁切、V19 重叠已修正并人工核验）。
 
 ### 2026-12-31：UI 重设计 B5a（分支 feat/ui-redesign）
 

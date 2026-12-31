@@ -12,6 +12,7 @@
 import { computed, ref } from 'vue';
 import { useChatStore } from '../stores/chat';
 import type { UserQuestion } from '../types/chat';
+import Icon from './Icon.vue';
 
 const props = defineProps<{
   question: UserQuestion & { runId: number };
@@ -83,7 +84,7 @@ function onKeydown(e: KeyboardEvent) {
 <template>
   <div class="userq-card" role="group" aria-label="agent 询问">
     <div class="userq-head">
-      <span class="userq-icon">💬</span>
+      <Icon name="chat" :size="14" class="userq-icon" />
       <span v-if="question.header" class="userq-header">{{ question.header }}</span>
       <span v-else class="userq-header">需要你决定</span>
     </div>
@@ -107,14 +108,14 @@ function onKeydown(e: KeyboardEvent) {
         </button>
       </div>
 
-      <!-- 无选项：自由输入 -->
-      <div v-else class="userq-free">
+      <!-- 自由输入：有选项时作为补充说明，无选项时作为唯一答案 -->
+      <div class="userq-free">
         <textarea
           v-model="custom"
           class="userq-textarea"
           rows="2"
           :disabled="submitted"
-          placeholder="请输入你的想法…"
+          :placeholder="hasOptions ? '补充说明（可选）…' : '请输入你的想法…'"
           @keydown="onKeydown"
         />
       </div>
@@ -122,20 +123,21 @@ function onKeydown(e: KeyboardEvent) {
 
     <div class="userq-actions">
       <span class="userq-hint">{{ question.multiSelect ? '可多选' : '请选择一个选项' }}</span>
-      <button class="userq-submit" :disabled="!canSubmit" @click="submit">
+      <el-button type="primary" class="userq-submit" :disabled="!canSubmit" @click="submit">
         {{ submitted ? '已回答' : '提交回答' }}
-      </button>
+      </el-button>
     </div>
   </div>
 </template>
 
 <style scoped>
 .userq-card {
-  background: var(--surface-2);
-  border: 1px solid var(--primary);
-  border-radius: var(--radius-sm);
+  background: var(--bg-app);
+  border: none;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
   margin: 0 20px 6px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   flex-shrink: 0;
 }
 .userq-head {
@@ -144,8 +146,8 @@ function onKeydown(e: KeyboardEvent) {
   gap: 6px;
   font-size: var(--fs-sm);
 }
-.userq-icon { font-size: 14px; }
-.userq-header { font-weight: 600; color: var(--primary); }
+.userq-icon { color: var(--primary); flex-shrink: 0; }
+.userq-header { font-weight: 600; color: var(--text); }
 
 .userq-body { margin: 8px 0 10px; }
 .userq-question {
@@ -159,49 +161,58 @@ function onKeydown(e: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  margin-bottom: 8px;
 }
 .userq-option {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
   padding: 8px 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: transparent;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   cursor: pointer;
-  transition: border-color .15s, background .15s;
+  transition: background .15s, border-color .15s;
   text-align: left;
+  overflow: hidden;
 }
 .userq-option:hover:not(:disabled) {
-  border-color: var(--primary);
+  background: var(--surface-hover);
 }
 .userq-option.selected {
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  background: var(--surface-active);
+  border-color: var(--border-subtle);
 }
-.userq-option.recommended {
-  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+.userq-option.selected::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--primary);
 }
 .opt-label { font-weight: 500; }
 .opt-badge {
   margin-left: 6px;
-  padding: 0 4px;
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  padding: 0 5px;
+  border-radius: var(--radius-xs);
+  background: var(--primary-light);
   color: var(--primary);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
-.opt-desc { color: var(--text-tertiary); font-size: 11px; }
+.opt-desc { color: var(--text-tertiary); font-size: var(--fs-xs); }
 
 .userq-textarea {
   width: 100%;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
   color: var(--text);
   font-size: var(--fs-xs);
@@ -211,6 +222,7 @@ function onKeydown(e: KeyboardEvent) {
 .userq-textarea:focus {
   outline: none;
   border-color: var(--primary);
+  box-shadow: var(--focus-ring);
 }
 
 .userq-actions {
@@ -220,20 +232,14 @@ function onKeydown(e: KeyboardEvent) {
   gap: 8px;
 }
 .userq-hint {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-tertiary);
 }
-.userq-submit {
-  padding: 4px 12px;
-  border: none;
-  background: var(--primary);
-  border-radius: 5px;
-  color: var(--on-primary);
+.userq-submit.el-button {
+  height: 30px;
+  margin: 0;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
   font-size: var(--fs-xs);
-  cursor: pointer;
-}
-.userq-submit:disabled {
-  opacity: 0.5;
-  cursor: default;
 }
 </style>

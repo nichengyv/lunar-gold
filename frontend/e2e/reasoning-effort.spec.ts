@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { mockApi } from './fixtures/api';
+import { defaultCommandSettings, mockApi } from './fixtures/api';
 
 const ok = (data: unknown = null) => ({ code: 200, message: 'ok', data });
 
@@ -76,7 +76,7 @@ test('聊天页不再暴露推理强度与执行预算，请求按默认 AUTO �
   await expect(page.getByText('执行预算')).toHaveCount(0);
 });
 
-test('设置页不展示命令执行规则，也不再请求命令设置接口', async ({ page }) => {
+test('设置页展示命令安全规则，并加载一次命令设置接口', async ({ page }) => {
   const browserErrors: string[] = [];
   page.on('pageerror', (error) => browserErrors.push(error.message));
   page.on('console', (message) => {
@@ -87,20 +87,21 @@ test('设置页不展示命令执行规则，也不再请求命令设置接口',
   let commandSettingRequests = 0;
   await page.route('**/api/settings/command', async (route) => {
     commandSettingRequests += 1;
-    await route.fulfill({ json: ok(null) });
+    await route.fulfill({ json: ok(defaultCommandSettings) });
   });
 
   await page.goto('/settings');
 
   await expect(page.getByRole('heading', { name: '默认工作权限' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '快捷键' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '命令执行', exact: true })).toHaveCount(0);
-  await expect(page.getByText('允许列表（每行一条）', { exact: true })).toHaveCount(0);
-  expect(commandSettingRequests).toBe(0);
+  await expect(page.getByRole('heading', { name: '命令安全规则' })).toBeVisible();
+  await expect(page.locator('.cmd-allow')).toHaveValue('mvn test\nnpm run *');
+  await expect(page.locator('.cmd-mode')).toHaveText('restricted');
+  expect(commandSettingRequests).toBe(1);
   expect(browserErrors).toEqual([]);
 
   await page.screenshot({
-    path: test.info().outputPath('settings-without-command-rules.png'),
+    path: test.info().outputPath('settings-with-command-rules.png'),
     fullPage: true
   });
 });

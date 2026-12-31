@@ -59,6 +59,7 @@
               <div v-if="item.kind === 'tool' && item.tool" class="step-item">
                 <button
                   class="step-row exec-row"
+                  :class="'is-' + item.tool.status"
                   :aria-expanded="toolOpen[item.key] ? 'true' : 'false'"
                   @click="toggleTool(item.key)"
                 >
@@ -93,6 +94,7 @@
               >
                 <button
                   class="step-row exec-row tool-group-row"
+                  :class="'is-' + toolGroupStatus(item)"
                   :aria-expanded="toolOpen[item.key] ? 'true' : 'false'"
                   @click="toggleTool(item.key)"
                 >
@@ -107,6 +109,7 @@
                   <div v-for="(t, idx) in item.tools" :key="idx" class="tool-group-call">
                     <button
                       class="tool-group-item"
+                      :class="'is-' + t.status"
                       :aria-expanded="toolOpen[groupItemKey(item.key, idx)] ? 'true' : 'false'"
                       @click="toggleTool(groupItemKey(item.key, idx))"
                     >
@@ -798,7 +801,7 @@ function subtaskCost(task: SubtaskUpdate): string {
   align-items: center;
   gap: 6px;
   padding: 3px 4px;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   color: var(--text);
   font-size: var(--fs-xs);
 }
@@ -819,14 +822,10 @@ function subtaskCost(task: SubtaskUpdate): string {
   text-decoration: line-through;
 }
 
-.exec-group.is-in_progress .exec-group-head {
-  background: var(--primary-light);
-}
-
 .exec-group-step {
   flex-shrink: 0;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -841,7 +840,7 @@ function subtaskCost(task: SubtaskUpdate): string {
   margin-left: auto;
   flex-shrink: 0;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .exec-group.is-in_progress .exec-group-status {
@@ -849,9 +848,9 @@ function subtaskCost(task: SubtaskUpdate): string {
 }
 
 .exec-group-items {
-  margin: 2px 0 4px 8px;
-  padding-left: 8px;
-  border-left: 1px solid var(--border);
+  margin: 2px 0 4px 4px;
+  padding-left: 0;
+  border-left: none;
   display: flex;
   flex-direction: column;
   gap: var(--density-gap);
@@ -863,7 +862,7 @@ function subtaskCost(task: SubtaskUpdate): string {
   padding: 0 4px;
   border: none;
   background: transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   font: inherit;
   color: inherit;
   text-align: left;
@@ -928,9 +927,10 @@ function subtaskCost(task: SubtaskUpdate): string {
 .exec-monologue {
   max-height: 240px;
   overflow-y: auto;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--surface-2);
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
   line-height: 1.6;
   font-size: var(--fs-sm);
 }
@@ -951,7 +951,7 @@ function subtaskCost(task: SubtaskUpdate): string {
 
 .exec-thought-hint {
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 /* 区域二入口：无边框按钮 */
@@ -985,7 +985,7 @@ function subtaskCost(task: SubtaskUpdate): string {
   flex-direction: column;
   gap: 2px;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 
 .exec-prep-line {
@@ -1016,7 +1016,7 @@ function subtaskCost(task: SubtaskUpdate): string {
   padding: 2px 4px;
   border: none;
   background: transparent;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   color: var(--text-secondary);
   font: inherit;
   font-size: var(--fs-xs);
@@ -1039,7 +1039,7 @@ function subtaskCost(task: SubtaskUpdate): string {
 .tool-group-item-meta {
   flex-shrink: 0;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   white-space: nowrap;
 }
 
@@ -1047,7 +1047,7 @@ function subtaskCost(task: SubtaskUpdate): string {
   display: flex;
   gap: 6px;
   margin: 0 4px 2px 10px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.45;
   color: var(--text-tertiary);
 }
@@ -1068,9 +1068,9 @@ function subtaskCost(task: SubtaskUpdate): string {
 
 /* 子任务：一行状态 + 原地展开的 child 事件 */
 .exec-subtask {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--surface-2);
+  border: none;
+  border-radius: 0;
+  background: transparent;
   overflow: hidden;
 }
 
@@ -1125,10 +1125,10 @@ function subtaskCost(task: SubtaskUpdate): string {
 .subtask-role {
   flex-shrink: 0;
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: var(--primary-light);
   color: var(--primary);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   line-height: 16px;
 }
 
@@ -1143,7 +1143,7 @@ function subtaskCost(task: SubtaskUpdate): string {
 .exec-subtask-meta {
   flex-shrink: 0;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1159,7 +1159,7 @@ function subtaskCost(task: SubtaskUpdate): string {
 .subtask-event {
   display: flex;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
 }
 
@@ -1176,7 +1176,7 @@ function subtaskCost(task: SubtaskUpdate): string {
 }
 
 .subtask-events-empty {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-tertiary);
 }
 
@@ -1231,7 +1231,7 @@ function subtaskCost(task: SubtaskUpdate): string {
 }
 
 .compaction-detail-item {
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   color: var(--text-tertiary);
 }
@@ -1250,11 +1250,12 @@ function subtaskCost(task: SubtaskUpdate): string {
 
 .exec-node-output {
   margin-left: 18px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--surface-2);
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
   color: var(--danger);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
@@ -1289,8 +1290,8 @@ function subtaskCost(task: SubtaskUpdate): string {
 
   .file-list-item {
     display: block;
-    font-family: monospace;
-    font-size: 12px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
     line-height: 1.6;
   }
 }

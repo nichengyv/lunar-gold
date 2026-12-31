@@ -7,7 +7,8 @@
     :style="answerStyle"
   >
     <div v-if="failedReply" class="failed-inline">
-      <button
+      <el-button
+        text
         class="failed-inline-btn"
         :disabled="chat.isProcessing"
         :title="retryTitle"
@@ -15,7 +16,7 @@
         @click="retryFailed"
       >
         <Icon name="refresh" :size="15" />
-      </button>
+      </el-button>
       <span class="failed-inline-mark" :title="failureText">
         <Icon name="alert" :size="16" />
       </span>
@@ -54,7 +55,7 @@
       </div>
       <div v-if="msg.stopped" class="stopped-hint">
         <Icon name="stop" :size="12" /> 已停止生成
-        <button class="continue-btn" :disabled="chat.isProcessing" @click="chat.continueTask(msg.id)">继续</button>
+        <el-button text class="continue-btn" :disabled="chat.isProcessing" @click="chat.continueTask(msg.id)">继续</el-button>
       </div>
       <div v-if="msg.sources?.length" class="sources">
         <span class="sources-label">参考了</span>
@@ -333,7 +334,7 @@ async function onCopy() {
   left: 5px;
   width: 2px;
   height: 32px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: var(--border);
   background: color-mix(in srgb, var(--text-tertiary) 40%, transparent);
   transform: translateY(-50%);
@@ -350,15 +351,15 @@ async function onCopy() {
   margin-top: 8px;
   padding: 8px 12px;
   border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--warning) 8%, transparent);
   color: var(--warning);
-  font-size: 13px;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   word-break: break-word;
 }
 
-/* 失败标记：重试按钮 + 红色感叹号紧贴提问气泡左侧 */
+/* 失败提示：danger 文字 + danger-bg 底的行内条，重试按钮用 text 按钮 */
 .failed-inline {
   position: absolute;
   right: calc(100% + 6px);
@@ -367,28 +368,31 @@ async function onCopy() {
   display: flex;
   align-items: center;
   gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
 }
 
-.failed-inline-btn {
+.failed-inline-btn.el-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 24px;
   height: 24px;
+  margin: 0;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-secondary);
-  cursor: pointer;
+  color: var(--danger);
 }
 
-.failed-inline-btn:hover:not(:disabled) {
+.failed-inline-btn.el-button:hover:not(:disabled) {
   background: var(--surface-hover);
-  color: var(--text);
+  color: var(--danger);
 }
 
-.failed-inline-btn:disabled {
+.failed-inline-btn.el-button:disabled {
   opacity: 0.5;
   cursor: default;
 }
@@ -399,23 +403,23 @@ async function onCopy() {
   color: var(--danger);
 }
 
-.continue-btn {
+.continue-btn.el-button {
   margin-left: 4px;
-  padding: 1px 8px;
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  background: var(--surface);
-  color: var(--text-secondary);
-  font-size: 11px;
-  cursor: pointer;
-}
-
-.continue-btn:hover:not(:disabled) {
-  border-color: var(--primary);
+  padding: 1px 6px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
   color: var(--primary);
+  font-size: var(--fs-xs);
+  height: auto;
 }
 
-.continue-btn:disabled {
+.continue-btn.el-button:hover:not(:disabled) {
+  color: var(--primary-hover);
+  text-decoration: underline;
+}
+
+.continue-btn.el-button:disabled {
   opacity: 0.5;
   cursor: default;
 }

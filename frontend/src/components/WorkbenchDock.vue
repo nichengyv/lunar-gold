@@ -245,10 +245,6 @@
             </summary>
           <!-- Overview 统计卡片 -->
           <div class="trace-overview-wrapper">
-            <button class="trace-export-btn" :disabled="!chat.currentSessionId" @click="exportSessionMd" title="导出为 Markdown">
-              <Icon name="save" :size="12" />
-              <span>导出 .md</span>
-            </button>
             <div class="trace-overview">
             <div class="trace-card">
               <div class="trace-card-val">{{ traceStats.overview.totalRounds }}</div>
@@ -459,6 +455,7 @@ import BriefFollowBar from './BriefFollowBar.vue';
 import FileEditorPane from './FileEditorPane.vue';
 import WorkbenchStatusCapsule from './WorkbenchStatusCapsule.vue';
 import { usePendingReview } from '../composables/usePendingReview';
+import { fmtMs } from '../utils/exportMarkdown';
 
 defineProps<{
   /** 工作台宽度（px），由父组件拖动控制 */
@@ -674,14 +671,6 @@ watch(
   { immediate: true }
 );
 
-/** 毫秒格式化：<1s 显示 ms，>=1s 显示秒 */
-function fmtMs(ms: number | undefined): string {
-  if (!ms || ms <= 0) return '0ms';
-  if (ms < 1000) return ms + 'ms';
-  if (ms < 60000) return (ms / 1000).toFixed(1) + 's';
-  return Math.floor(ms / 60000) + 'm' + Math.floor((ms % 60000) / 1000) + 's';
-}
-
 /** P4-07：token 数量按千位缩写，避免卡片被长数字撑开 */
 function fmtTokens(n: number | undefined): string {
   if (!n || n <= 0) return '0';
@@ -722,127 +711,6 @@ function fmtTime(iso: string | null | undefined): string {
   } catch {
     return '';
   }
-}
-
-/** 第五十五批：导出当前会话为 Markdown 文件 */
-function exportSessionMd() {
-  const sid = chat.currentSessionId;
-  if (!sid) return;
-
-  // 找会话标题（优先从 store 里已加载的 session 取，没有就用当前 id）
-  const sessionInfo = chat.findSession(sid);
-  const title = sessionInfo?.title?.trim() || `会话-${sid}`;
-
-  // 只导出有实际内容的气泡（跳过 hint、failed、空 content 的）
-  const rounds: { q: string; a: string; thinking?: string; tools?: string; changes?: string; duration?: string }[] = [];
-  let curQ = '';
-
-  for (const m of chat.messages) {
-    if (m.role === 'hint') continue;
-    if (m.role === 'user') {
-      curQ = (m.content || '').trim();
-    } else if (m.role === 'assistant') {
-      const answer = (m.content || '').trim();
-      if (!curQ && !answer) continue;
-      const round: typeof rounds[0] = { q: curQ || '（无问题）', a: answer || (m.failed ? '❌ 本轮失败：' + (m.errorText || '') : '（未生成内容）') };
-
-      if (m.thinking?.trim()) round.thinking = m.thinking.trim();
-      if (m.tools?.length) {
-        round.tools = m.tools
-          .map((t) => {
-            const icon = t.status === 'success' ? '✓' : t.status === 'error' ? '✗' : '…';
-            const cost = t.costMs ? ` (${fmtMs(t.costMs)})` : '';
-            return `- ${icon} ${t.name}${cost}`;
-          })
-          .join('\n');
-      }
-      if (m.changes?.length) {
-        round.changes = m.changes
-          .map((c) => `- \`${c.path}\`  +${c.additions} -${c.deletions}`)
-          .join('\n');
-      }
-      if (m.durationMs) round.duration = fmtMs(m.durationMs);
-
-      rounds.push(round);
-      curQ = '';
-    }
-  }
-
-  // 组装 Markdown
-  const now = new Date();
-  const header = [
-    `# ${title}`,
-    '',
-    `> 导出时间：${now.toLocaleString()} | 共 ${rounds.length} 轮问答`,
-    '',
-    '---',
-    ''
-  ].join('\n');
-
-  const body = rounds
-    .map((r, i) => {
-      const parts: string[] = [
-        `## 第 ${i + 1} 轮${r.duration ? ` · ${r.duration}` : ''}`,
-        '',
-        `### 用户`,
-        '',
-        r.q,
-        '',
-        `### 助手`,
-        '',
-        r.a || '_（本轮未完成）_'
-      ];
-      if (r.thinking) {
-        parts.push(
-          '',
-          '<details>',
-          '<summary>思考过程</summary>',
-          '',
-          r.thinking,
-          '',
-          '</details>'
-        );
-      }
-      if (r.tools) {
-        parts.push(
-          '',
-          '<details>',
-          `<summary>工具调用</summary>`,
-          '',
-          r.tools,
-          '',
-          '</details>'
-        );
-      }
-      if (r.changes) {
-        parts.push(
-          '',
-          '<details>',
-          '<summary>文件变更</summary>',
-          '',
-          r.changes,
-          '',
-          '</details>'
-        );
-      }
-      parts.push('', '---', '');
-      return parts.join('\n');
-    })
-    .join('\n');
-
-  const md = header + body;
-
-  // 触发下载
-  const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  const safeTitle = title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
-  a.download = `${safeTitle}-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}.md`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
 }
 
 /** 文件 tab 上只显示文件名，完整路径放 title 里 */
@@ -1406,30 +1274,6 @@ async function closeTab(path: string) {
   letter-spacing: 0;
   color: var(--text-tertiary);
 }
-.trace-overview-wrapper {
-  position: relative;
-  padding-top: 24px; /* 给导出按钮留空间 */
-}
-.trace-export-btn {
-  position: absolute;
-  top: 4px;
-  right: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 7px;
-  border: none;
-  background: var(--surface-2);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  font-weight: 500;
-  cursor: pointer;
-  z-index: 1;
-}
-.trace-export-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
-.trace-export-btn:disabled { opacity: .4; cursor: not-allowed; }
-
 .trace-overview {
   display: grid;
   grid-template-columns: repeat(3, 1fr);

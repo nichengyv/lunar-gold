@@ -42,7 +42,7 @@ test('超过 256MB 熔断的文件变更显示「不支持撤回」并禁用全�
   await expect(badge).toHaveText('不支持撤回');
   await expect(badge).toHaveAttribute('title', /256MB/);
 
-  const revertAll = card.locator('.pfc-head-btn.danger');
+  const revertAll = card.getByRole('button', { name: '全部撤回' });
   await expect(revertAll).toBeDisabled();
   await expect(revertAll).toHaveAttribute('title', /256MB/);
   await page.screenshot({ path: 'test-results/m3-pending-unsupported.png', fullPage: true });

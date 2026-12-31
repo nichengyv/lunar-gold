@@ -189,7 +189,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 <template>
   <div
     class="approval-card"
-    :class="{ resolved: isResolved, selected: selected && !isResolved, expanded }"
+    :class="{ resolved: isResolved, selected: selected && !isResolved, expanded, destructive: !isResolved && approval.risk === 'DESTRUCTIVE' }"
     role="group"
     :aria-label="cardLabel"
     @click="emit('select')"
@@ -235,15 +235,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
       <span class="approval-fill"></span>
 
       <template v-if="!isResolved">
-        <button type="button" class="approval-btn" title="拒绝（快捷键 D）" @click.stop="respond('REJECT')">
+        <el-button class="approval-btn" title="拒绝（快捷键 D）" @click.stop="respond('REJECT')">
           拒绝
-        </button>
-        <button type="button" class="approval-btn primary" title="允许（快捷键 A）" @click.stop="respond('APPROVE')">
+        </el-button>
+        <el-button
+          class="approval-btn"
+          :type="selected && !isResolved ? 'primary' : 'default'"
+          title="允许（快捷键 A）"
+          @click.stop="respond('APPROVE')"
+        >
           允许
-        </button>
+        </el-button>
         <div ref="moreRef" class="approval-more">
-          <button
-            type="button"
+          <el-button
+            text
             class="approval-more-btn"
             title="更多选项"
             aria-label="更多审批选项"
@@ -252,7 +257,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
             @click.stop="moreOpen = !moreOpen"
           >
             ⋯
-          </button>
+          </el-button>
           <div v-if="moreOpen" class="approval-menu" role="menu">
             <button type="button" class="approval-menu-item" role="menuitem" @click.stop="respondRemember">
               本会话总是允许
@@ -274,7 +279,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
           ×
         </button>
       </template>
-      <button v-else type="button" class="approval-btn resolved-btn" disabled>{{ resultLabel }}</button>
+      <el-button v-else class="approval-btn resolved-btn" disabled>{{ resultLabel }}</el-button>
     </div>
 
     <div v-if="!isResolved && expanded" class="approval-details">
@@ -314,25 +319,37 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown));
 
 <style scoped>
 .approval-card {
+  position: relative;
   box-sizing: border-box;
   width: 440px;
   max-width: 100%;
   min-width: min(320px, 100%);
-  padding: 6px 8px;
-  border: 1px solid var(--border);
+  padding: 6px 8px 6px 10px;
+  border: none;
   border-radius: var(--radius-lg);
-  background: var(--surface);
+  background: var(--bg-app);
   box-shadow: var(--shadow-pop);
   flex-shrink: 0;
-  transition: opacity .2s, border-color .2s, background .2s, box-shadow .2s;
+  transition: opacity .2s, background .2s, box-shadow .2s;
 }
-/* P5-10-2：当前选中项用主色描边，亮暗主题都保持可读 */
+/* 左侧 2px 指示条：待处理 warning / 破坏性 danger / 已处理消失 */
+.approval-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  border-radius: var(--radius-xs);
+  background: var(--warning);
+}
+.approval-card.destructive::before { background: var(--danger); }
+.approval-card.resolved::before { display: none; }
+/* 选中项用 surface-active 叠加，不再描橙边 */
 .approval-card.selected {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 18%, transparent), var(--shadow-pop);
+  background-image: linear-gradient(var(--surface-active), var(--surface-active));
 }
 .approval-card.resolved {
-  border-color: var(--border);
   box-shadow: var(--shadow);
   opacity: 0.7;
 }
@@ -410,7 +427,7 @@ button.approval-target:hover { color: var(--primary); }
 button.approval-file:hover .file-name { color: var(--primary); }
 .badge {
   flex-shrink: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 0 4px;
   font-family: inherit;
   font-size: var(--fs-xs);
@@ -426,35 +443,17 @@ button.approval-file:hover .file-name { color: var(--primary); }
   min-width: 4px;
 }
 
-.approval-btn {
+.approval-btn.el-button {
   flex-shrink: 0;
   height: 30px;
+  margin: 0;
   padding: 0 10px;
-  border: none;
   border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text-secondary);
   font-family: inherit;
   font-size: var(--fs-sm);
-  cursor: pointer;
   white-space: nowrap;
-  transition: background .15s, color .15s;
 }
-.approval-btn:hover:not(:disabled) {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-.approval-btn.primary {
-  padding: 0 14px;
-  background: var(--primary);
-  color: var(--on-primary);
-  font-weight: 500;
-}
-.approval-btn.primary:hover:not(:disabled) {
-  background: var(--primary-hover);
-  color: var(--on-primary);
-}
-.approval-btn:disabled {
+.approval-btn.el-button:disabled {
   cursor: default;
   opacity: 0.7;
   text-decoration: line-through;
@@ -494,7 +493,7 @@ button.approval-file:hover .file-name { color: var(--primary); }
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-tertiary);
-  font-size: 16px;
+  font-size: var(--fs-lg);
   line-height: 1;
   cursor: pointer;
   opacity: 0;
@@ -592,9 +591,10 @@ button.approval-file:hover .file-name { color: var(--primary); }
 
 /* 更多选项：低频操作收进菜单，不占主操作位 */
 .approval-more { position: relative; display: flex; flex-shrink: 0; }
-.approval-more-btn {
+.approval-more-btn.el-button {
   width: 24px;
   height: 24px;
+  margin: 0;
   padding: 0;
   border: none;
   background: transparent;
@@ -602,9 +602,8 @@ button.approval-file:hover .file-name { color: var(--primary); }
   color: var(--text-tertiary);
   font-size: var(--fs-sm);
   line-height: 1;
-  cursor: pointer;
 }
-.approval-more-btn:hover { background: var(--surface-hover); color: var(--text); }
+.approval-more-btn.el-button:hover { background: var(--surface-hover); color: var(--text); }
 .approval-menu {
   position: absolute;
   right: 0;
@@ -622,7 +621,7 @@ button.approval-file:hover .file-name { color: var(--primary); }
   width: 100%;
   padding: 6px 8px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   background: none;
   color: var(--text);
   font-family: inherit;

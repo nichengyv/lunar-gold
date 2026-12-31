@@ -6,13 +6,13 @@
   },
   "components/ApprovalCard.vue": {
     "hex": 0,
-    "radius": 2,
-    "fontSize": 1
+    "radius": 0,
+    "fontSize": 0
   },
   "components/AskUserCard.vue": {
     "hex": 0,
-    "radius": 4,
-    "fontSize": 4
+    "radius": 0,
+    "fontSize": 0
   },
   "components/BriefFollowBar.vue": {
     "hex": 0,
@@ -26,8 +26,13 @@
   },
   "components/ChatMessage.vue": {
     "hex": 0,
-    "radius": 4,
-    "fontSize": 2
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/CommandRulesSection.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
   },
   "components/ComposerFace.vue": {
     "hex": 1,
@@ -36,8 +41,8 @@
   },
   "components/ExecutionTimeline.vue": {
     "hex": 0,
-    "radius": 7,
-    "fontSize": 13
+    "radius": 0,
+    "fontSize": 0
   },
   "components/ExperienceDiagnosticsPanel.vue": {
     "hex": 0,
@@ -86,8 +91,8 @@
   },
   "components/PendingChangesCard.vue": {
     "hex": 0,
-    "radius": 5,
-    "fontSize": 4
+    "radius": 0,
+    "fontSize": 0
   },
   "components/RulesFileEditor.vue": {
     "hex": 0,
@@ -135,14 +140,14 @@
     "fontSize": 0
   },
   "styles/style.css": {
-    "hex": 1,
-    "radius": 43,
-    "fontSize": 12
+    "hex": 0,
+    "radius": 6,
+    "fontSize": 4
   },
   "views/ChatView.vue": {
     "hex": 0,
-    "radius": 11,
-    "fontSize": 4
+    "radius": 0,
+    "fontSize": 0
   },
   "views/DownloadView.vue": {
     "hex": 0,

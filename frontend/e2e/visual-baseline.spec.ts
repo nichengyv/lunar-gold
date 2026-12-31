@@ -1,5 +1,5 @@
 import { test, expect, type Page, type TestInfo } from '@playwright/test';
-import { approvalStream, changeSetFixture, mockApi, usageStream, type ApiMockOptions } from './fixtures/api';
+import { approvalStream, changeSetFixture, mockApi, multiApprovalStream, questionStream, usageStream, type ApiMockOptions } from './fixtures/api';
 
 /**
  * UI 重设计基线截图：只生成像素留档，不做像素断言。
@@ -308,5 +308,178 @@ for (const theme of THEMES) {
     await wb.locator('.trace-details summary').click();
     await expect(wb.locator('.trace-card').first()).toBeVisible();
     await snap(page, testInfo, theme, 'V16-trace-details');
+  });
+}
+
+// V18–V24：B5b 对话区视觉统一 + 小功能收口（暗色 / 浅色各一套）
+for (const theme of THEMES) {
+  test(`visual baseline conversation (B5b): ${theme}`, async ({ page }, testInfo) => {
+    test.setTimeout(180_000);
+
+    // V18 完整一轮对话：提问气泡 + 思考链展开 + 代码块 + 文件已更改块 + 用量
+    const trace = {
+      thinking: '先读取 App.java，确认现有入口后再补实现。',
+      reasoning: '用户希望给 App.java 补一个跑马灯函数；先看现有代码风格，再写最小实现并补单测。',
+      tools: [
+        { name: 'read_file', args: '{"path":"src/App.java"}', status: 'success', result: 'ok', costMs: 120 },
+        { name: 'edit_file', args: '{"path":"src/App.java"}', status: 'success', result: 'ok', costMs: 840 }
+      ],
+      changes: [
+        { path: 'src/App.java', action: 'modify', source: 'edit_file', additions: 12, deletions: 3, diff: '' },
+        { path: 'src/App.test.ts', action: 'create', source: 'edit_file', additions: 8, deletions: 0, diff: '' }
+      ],
+      durationMs: 8400,
+      usage: { promptTokens: 1200, completionTokens: 800, totalTokens: 2000 }
+    };
+    const history = [
+      { id: 11, role: 'USER', content: '帮我把 App.java 里加一个跑马灯函数', createTime: '2026-12-31T10:00:00' },
+      {
+        id: 12,
+        role: 'ASSISTANT',
+        content: '已完成修改：\n\n```ts\nconst marquee = (text: string) => text.trim();\n```\n\n并补充了单测。',
+        trace: JSON.stringify(trace),
+        createTime: '2026-12-31T10:00:08'
+      }
+    ];
+    await bootWith(page, theme, VIEWPORTS.desktop, {
+      sessions: VISUAL_SESSIONS,
+      messages: { 1: history }
+    });
+    await page.locator('.session-item', { hasText: '重设计工作台' }).locator('.session-main').click();
+    await expect(page.locator('.message.assistant')).toBeVisible();
+    await page.locator('.progress-toggle').click();
+    await expect(page.locator('.exec-body')).toBeVisible();
+    await page.locator('.work-details-toggle').click();
+    await expect(page.locator('.work-details')).toBeVisible();
+    await page.locator('.fc-summary').click();
+    await expect(page.locator('.file-change-list')).toBeVisible();
+    await expect(page.locator('.msg-usage')).toBeVisible();
+    await page.locator('.messages').evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    await snap(page, testInfo, theme, 'V18-conversation-complete');
+
+    // V19 审批队列 2 卡：选中/未选中 + 一张破坏性 + 停止态发送按钮，且不与底部输入区重叠
+    await bootWith(page, theme, VIEWPORTS.desktop, {
+      sessions: VISUAL_SESSIONS,
+      stream: multiApprovalStream([
+        { id: 'ap-write', tool: 'write_file', risk: 'WRITE', path: 'src/App.ts' },
+        { id: 'ap-destructive', tool: 'run_command', risk: 'DESTRUCTIVE', command: 'rm -rf build' }
+      ]),
+      runEvents: { 102: { runId: 102, state: 'WAITING_APPROVAL', events: [] } }
+    });
+    await sendChat(page, '整理构建产物');
+    await expect(page.locator('.approval-card')).toHaveCount(2);
+    await expect(page.locator('.approval-card.selected')).toContainText('App.ts');
+    await expect(page.locator('.approval-card.destructive')).toContainText('rm -rf build');
+    await expect(page.locator('.btn-stop')).toBeVisible();
+    const approvalBox = await page.locator('.approval-queue').boundingBox();
+    const composerBox = await page.locator('.composer-area').boundingBox();
+    expect(approvalBox).not.toBeNull();
+    expect(composerBox).not.toBeNull();
+    expect(approvalBox!.y + approvalBox!.height).toBeLessThanOrEqual(composerBox!.y + 1);
+    // 两张审批卡必须同宽，且整组卡片不与底部断线恢复提示条重叠
+    const cardWidths = await page
+      .locator('.approval-card')
+      .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+    expect(cardWidths).toHaveLength(2);
+    expect(cardWidths[0]).toBe(cardWidths[1]);
+    await expect(page.locator('.stream-status')).toBeVisible();
+    const noticeBox = await page.locator('.stream-status').boundingBox();
+    expect(noticeBox).not.toBeNull();
+    expect(approvalBox!.y + approvalBox!.height).toBeLessThanOrEqual(noticeBox!.y + 1);
+    await snap(page, testInfo, theme, 'V19-approval-cards');
+
+    // V20 询问卡：推荐项 + 选中项 + 自由输入框同屏
+    await bootWith(page, theme, VIEWPORTS.desktop, {
+      sessions: VISUAL_SESSIONS,
+      stream: questionStream(),
+      runEvents: { 103: { runId: 103, state: 'WAITING_USER_INPUT', events: [] } }
+    });
+    await sendChat(page, '这次改接口还是加包装？');
+    await expect(page.locator('.userq-card')).toBeVisible();
+    await page.locator('.userq-option').first().click();
+    await expect(page.locator('.userq-option.selected')).toBeVisible();
+    await expect(page.locator('.userq-option.recommended')).toBeVisible();
+    await page.locator('.userq-textarea').fill('尽量保留现有调用方式');
+    await snap(page, testInfo, theme, 'V20-ask-user-card');
+
+    // V21 待审查入口 + 抽屉展开（含不支持撤回行）+ 桌宠气泡同屏
+    const reviewSet = changeSetFixture({
+      totals: { files: 2, additions: 12, deletions: 3, pending: 2, accepted: 0, reverted: 0 },
+      changes: [
+        {
+          id: 9201,
+          runId: 101,
+          turnId: 'turn-e2e',
+          filePath: 'src/App.java',
+          action: 'modify',
+          source: 'edit_file',
+          additions: 12,
+          deletions: 3,
+          diffText: '@@ -1 +1 @@\n-old\n+new',
+          status: 'PENDING'
+        },
+        {
+          id: 9202,
+          runId: 101,
+          turnId: 'turn-e2e',
+          filePath: 'data/huge.bin',
+          action: 'modify',
+          source: 'edit_file',
+          additions: 0,
+          deletions: 0,
+          diffText: '@@ -1 +1 @@\n-old\n+new',
+          status: 'PENDING',
+          revertUnsupportedReason: '文件超过 256MB，不支持撤回'
+        }
+      ]
+    });
+    await bootWith(page, theme, VIEWPORTS.desktop, { sessions: VISUAL_SESSIONS, changeSet: reviewSet });
+    await sendChat(page, '修改大文件');
+    await expect(page.locator('.pfc-card')).toBeVisible();
+    await page.locator('.pfc-toggle').click();
+    await expect(page.locator('.pfc-drawer')).toBeVisible();
+    await expect(page.locator('.pfc-unsupported')).toBeVisible();
+    await expect(page.locator('.composer-bubble')).toBeVisible();
+    await snap(page, testInfo, theme, 'V21-review-drawer-pet');
+
+    // V22 设置 → 对话默认 → 命令安全规则：正常态 + 400 错误态
+    await page.setViewportSize(VIEWPORTS.desktop);
+    await mockApi(page, { commandSaveError: '规则 "*" 无效：星号不能单独使用' });
+    await page.addInitScript((mode: string) => {
+      localStorage.setItem('theme', mode);
+      localStorage.setItem('themeVersion', '2');
+    }, theme);
+    await page.goto('/settings?tab=chat');
+    await expect(page.locator('.cmd-rules')).toBeVisible();
+    await page.locator('.cmd-rules').scrollIntoViewIfNeeded();
+    await expect(page.locator('.cmd-mode')).toHaveText('restricted');
+    await snap(page, testInfo, theme, 'V22-command-rules');
+    await page.locator('.cmd-allow').fill('*');
+    await page.locator('.cmd-rules').getByRole('button', { name: '保存' }).click();
+    await expect(page.locator('.cmd-save-error')).toContainText('星号不能单独使用');
+    await expect(page.locator('.cmd-allow')).toHaveValue('*');
+    await snap(page, testInfo, theme, 'V22-command-rules-error');
+
+    // V23 侧栏当前会话 ⋯ 菜单展开（含导出为 Markdown）
+    await bootWith(page, theme, VIEWPORTS.desktop, {
+      sessions: [
+        { id: 1, title: '重设计工作台', projectId: 1, updateTime: '2026-12-31T10:00:00' },
+        { id: 2, title: '历史任务', projectId: 1, updateTime: '2026-12-30T10:00:00' }
+      ]
+    });
+    await page.locator('.session-item', { hasText: '重设计工作台' }).locator('.session-main').click();
+    const activeItem = page.locator('.session-item.active', { hasText: '重设计工作台' });
+    await activeItem.locator('.more-btn').click();
+    await expect(page.locator('.el-dropdown-menu__item', { hasText: '导出为 Markdown' })).toBeVisible();
+    await snap(page, testInfo, theme, 'V23-session-menu-export');
+
+    // V24 设置侧栏显示「扩展工具 (MCP)」+ 页面标题
+    await page.goto('/settings?tab=mcp');
+    await expect(page.locator('.mcp-panel')).toBeVisible();
+    await expect(page.locator('.sidebar').getByText('扩展工具 (MCP)')).toBeVisible();
+    await expect(page.locator('.settings-content').getByRole('heading', { name: '扩展工具 (MCP)' })).toBeVisible();
+    await snap(page, testInfo, theme, 'V24-mcp-naming');
   });
 }

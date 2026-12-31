@@ -240,6 +240,12 @@
                     <template #dropdown>
                       <el-dropdown-menu>
                         <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                        <el-dropdown-item
+                          v-if="s.id === chat.currentSessionId"
+                          command="export"
+                          :disabled="chat.isProcessing"
+                          :title="chat.isProcessing ? '生成结束后可导出' : undefined"
+                        >导出为 Markdown</el-dropdown-item>
                         <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
@@ -440,6 +446,7 @@ import { useProjectStore } from '../stores/project';
 import { useThemeStore } from '../stores/theme';
 import { formatDateTime, formatRelativeTime } from '../utils/format';
 import { confirmFullPermission } from '../utils/fullPermission';
+import { buildSessionMarkdown, downloadMarkdown, exportFileName, resolveSessionTitle } from '../utils/exportMarkdown';
 import * as workspaceApi from '../api/workspace';
 import * as agentApi from '../api/agent';
 import WorkbenchDock from '../components/WorkbenchDock.vue';
@@ -464,7 +471,7 @@ const SETTINGS_TABS = [
   { id: 'chat', label: '对话默认', icon: 'cpu' },
   { id: 'models', label: '模型服务', icon: 'key' },
   { id: 'rules', label: 'Agent 指令', icon: 'file-text' },
-  { id: 'mcp', label: '插件管理', icon: 'cpu' },
+  { id: 'mcp', label: '扩展工具 (MCP)', icon: 'cpu' },
   { id: 'lsp', label: '语言服务', icon: 'code' },
   { id: 'appearance', label: '外观', icon: 'palette' },
   { id: 'account', label: '账号安全', icon: 'user' },
@@ -986,6 +993,13 @@ async function onWorkspaceCommand(command: string, p: ProjectInfo) {
 function onSessionCommand(command: string, id: number, title?: string) {
   if (command === 'rename') onRenameSession(id, title);
   else if (command === 'delete') onDeleteSession(id);
+  else if (command === 'export') {
+    if (id !== chat.currentSessionId || chat.isProcessing) return;
+    const resolved = resolveSessionTitle(title, id);
+    const now = new Date();
+    const md = buildSessionMarkdown(resolved, chat.messages, now);
+    downloadMarkdown(exportFileName(resolved, now), md);
+  }
 }
 
 /** 在指定工作区下新建会话（先切到该工作区，避免会话落到别的项目里） */

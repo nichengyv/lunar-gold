@@ -2527,7 +2527,7 @@ function preventStrayFileDrop(e: DragEvent) {
     width: 280px;
     padding: 10px 12px;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--surface);
     box-shadow: var(--shadow-overlay);
     pointer-events: none;
@@ -2537,7 +2537,7 @@ function preventStrayFileDrop(e: DragEvent) {
     display: -webkit-box;
     overflow: hidden;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--fs-sm);
     font-weight: 700;
     line-height: 1.45;
     -webkit-line-clamp: 2;
@@ -2549,7 +2549,7 @@ function preventStrayFileDrop(e: DragEvent) {
     margin-top: 4px;
     overflow: hidden;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--fs-xs);
     line-height: 1.5;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
@@ -2601,17 +2601,17 @@ function preventStrayFileDrop(e: DragEvent) {
     min-height: 96px;
     padding: 10px 12px;
     border: none;
-    border-radius: 20px 20px 20px 8px;
+    border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble) var(--radius-md);
     background: var(--bg-app);
     box-shadow: var(--shadow-pop);
 }
 
 .composer-bubble.is-right {
-    border-radius: 20px 20px 8px 20px;
+    border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-md) var(--radius-bubble);
 }
 
 .composer-bubble.is-above {
-    border-radius: 20px;
+    border-radius: var(--radius-bubble);
 }
 
 /* 小尖尖由脚本按桌宠中心实时定位：气泡变宽变高或桌宠移动时都指向桌宠 */
@@ -2622,7 +2622,7 @@ function preventStrayFileDrop(e: DragEvent) {
     top: var(--bubble-tail-y);
     width: 14px;
     height: 14px;
-    border-radius: 2px;
+    border-radius: var(--radius-xs);
     background: var(--bg-app);
     transform: translateY(-50%) rotate(45deg);
     pointer-events: none;
@@ -2750,7 +2750,7 @@ function preventStrayFileDrop(e: DragEvent) {
     padding: 3px 5px;
     overflow: hidden;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     text-overflow: ellipsis;
     transition: background var(--dur-fast), color var(--dur-fast);
@@ -2792,7 +2792,7 @@ function preventStrayFileDrop(e: DragEvent) {
     gap: 3px;
     flex-shrink: 0;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--text-secondary);
 }
@@ -2809,7 +2809,7 @@ function preventStrayFileDrop(e: DragEvent) {
     min-width: 28px;
     padding: 4px 6px;
     flex-shrink: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
 }
 
 /* 命令 / @ 引用弹出面板：浮在输入框上方（含附件区），不挤动消息列表 */
@@ -2827,7 +2827,7 @@ function preventStrayFileDrop(e: DragEvent) {
     justify-content: center;
     gap: 6px;
     border: 1px dashed var(--primary);
-    border-radius: 12px;
+    border-radius: var(--radius-md);
     background: color-mix(in srgb, var(--primary) 10%, var(--surface));
     color: var(--primary);
     font-size: var(--fs-sm);
@@ -2917,10 +2917,10 @@ function preventStrayFileDrop(e: DragEvent) {
 .pop-tag {
     flex-shrink: 0;
     padding: 0 6px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--primary) 14%, transparent);
     color: var(--primary);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     line-height: 18px;
 }
 
@@ -2982,7 +2982,7 @@ function preventStrayFileDrop(e: DragEvent) {
     border: none;
     background: transparent;
     color: var(--text-secondary);
-    font-size: 16px;
+    font-size: var(--fs-lg);
     line-height: 1;
     cursor: pointer;
 }
@@ -3001,7 +3001,7 @@ function preventStrayFileDrop(e: DragEvent) {
     padding: 1px 6px;
     border: 1px solid var(--border);
     border-bottom-width: 2px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--surface-2);
     color: var(--text);
     font-family: inherit;
@@ -3020,11 +3020,11 @@ function preventStrayFileDrop(e: DragEvent) {
     text-align: center;
     color: var(--text);
 }
-/* 品牌金：月亮取品牌金令牌，外圈是一层很淡的光晕 */
+/* 空态标识跟随主题主色，品牌金只留给桌宠 */
 .chat-empty-mark {
     display: inline-flex;
-    color: var(--brand-gold);
-    filter: drop-shadow(0 0 16px color-mix(in srgb, var(--brand-gold) 30%, transparent));
+    color: var(--primary);
+    filter: drop-shadow(0 0 16px color-mix(in srgb, var(--primary) 24%, transparent));
 }
 .chat-empty-title {
     margin: 0;
@@ -3115,26 +3115,23 @@ function preventStrayFileDrop(e: DragEvent) {
     text-decoration: underline;
 }
 
-/* 审批队列：Claude Code 式单行确认条，悬浮在输入区上方左侧，避开右下角桌宠与气泡 */
+/* 审批队列：Claude Code 式单行确认条，占据输入区上方的正常文档流，避免压住断线恢复提示条 */
 .approval-queue {
-    position: absolute;
-    left: 20px;
-    bottom: 130px;
-    z-index: 9;
+    align-self: flex-start;
+    margin: 0 20px 6px;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 6px;
-    max-width: min(520px, calc(100% - 400px));
+    max-width: min(520px, calc(100% - 40px));
     pointer-events: none;
     transition: box-shadow .25s, background .25s;
 }
 .approval-queue > * {
     pointer-events: auto;
 }
-/* 新审批到达时只点亮最新一张卡片的描边，不做整块橙色底板 */
+/* 新审批到达时只点亮最新一张卡片的外圈光环，不做整块橙色底板 */
 .approval-queue.is-flashing .approval-card:last-child {
-    border-color: var(--warning);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 28%, transparent), var(--shadow-pop);
 }
 .approval-queue-head {
@@ -3189,9 +3186,8 @@ function preventStrayFileDrop(e: DragEvent) {
 /* 窄窗口：放到桌宠气泡上方并铺满可用宽度，避免与输入气泡争抢横向空间 */
 @media (max-width: 720px) {
     .approval-queue {
-        left: 16px;
-        right: 16px;
-        bottom: 172px;
+        align-self: stretch;
+        margin: 0 16px 6px;
         max-width: none;
     }
     .approval-queue-body {

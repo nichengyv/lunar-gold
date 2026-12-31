@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { ChangeSetView } from '../../src/types/api';
+import type { CommandSettingsState } from '../../src/api/settings';
 
 /**
  * P5-11-1：E2E 后端仿真。
@@ -104,6 +105,20 @@ export type ApiMockOptions = {
   fileWalPending?: unknown[];
   /** M3 第三阶段：WAL 处理响应；不传时按 action 返回成功 */
   fileWalResolve?: (id: string, action: string, url: URL) => unknown;
+  /** B5b：命令安全规则初始值 */
+  commandSettings?: CommandSettingsState;
+  /** B5b：PUT 保存时返回 400 的错误文案 */
+  commandSaveError?: string;
+};
+
+export const defaultCommandSettings: CommandSettingsState = {
+  mode: 'restricted',
+  shellType: 'powershell',
+  shellMode: false,
+  allow: 'mvn test\nnpm run *',
+  deny: 'rm -rf *',
+  defaultAllow: ['git status', 'npm test', 'mvn test'],
+  builtinDeny: ['format *', 'shutdown', 'reg delete *']
 };
 
 export function defaultStream(): string {
@@ -162,6 +177,27 @@ export function multiApprovalStream(
         expiresAt: Date.now() + 120_000
       })}\n\n`;
     })
+  ].join('');
+}
+
+/** B5b：决策询问 SSE；卡片展示推荐项与自由输入 */
+export function questionStream(): string {
+  return [
+    'event: session_id\ndata: 1\n\n',
+    'event: run_id\ndata: 103\n\n',
+    'event: turn_id\ndata: turn-question\n\n',
+    `event: content\ndata: ${JSON.stringify({ text: '这一步需要你确认方向。' })}\n\n`,
+    `event: user_question\ndata: ${JSON.stringify({
+      runId: 103,
+      questionId: 'scope',
+      header: '改动范围',
+      question: '这次改接口还是加一层包装？',
+      multiSelect: false,
+      options: [
+        { label: '改接口定义', description: '同步更新所有调用方', recommended: true },
+        { label: '加 wrapper', description: '不侵入现有接口' }
+      ]
+    })}\n\n`
   ].join('');
 }
 
@@ -298,6 +334,22 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     }
     if (path === '/api/settings/web-search' && method === 'GET') {
       return route.fulfill({ json: ok({ enabled: true, keyConfigured: true, ready: true }) });
+    }
+    if (path === '/api/settings/command') {
+      const current = options.commandSettings ?? defaultCommandSettings;
+      if (method === 'PUT') {
+        if (options.commandSaveError) {
+          return route.fulfill({
+            status: 400,
+            json: { code: 400, message: options.commandSaveError, data: null }
+          });
+        }
+        const body = (request.postDataJSON() ?? {}) as { allow?: string; deny?: string };
+        return route.fulfill({
+          json: ok({ ...current, allow: body.allow ?? current.allow, deny: body.deny ?? current.deny })
+        });
+      }
+      return route.fulfill({ json: ok(current) });
     }
     if (path === '/api/keys' && method === 'GET') {
       return route.fulfill({

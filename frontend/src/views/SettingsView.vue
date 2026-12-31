@@ -53,6 +53,8 @@
             </div>
           </div>
 
+          <CommandRulesSection />
+
           <div class="settings-row settings-row-stack">
             <div class="row-info">
               <h3 class="row-label">快捷键</h3>
@@ -94,7 +96,7 @@
       <!-- ============ tab: MCP / 扩展工具 ============ -->
       <template v-else-if="activeTab === 'mcp'">
         <header class="page-head">
-          <h1 class="page-title">扩展工具</h1>
+          <h1 class="page-title">扩展工具 (MCP)</h1>
           <p class="page-desc">内置文件读写、命令执行、代码编辑等工具链；扩展工具可接入更多外部能力。</p>
         </header>
         <div class="settings-group">
@@ -320,6 +322,7 @@ import * as settingsApi from '../api/settings';
 import * as mcpApi from '../api/mcp';
 import { encryptPassword } from '../utils/crypto';
 import RulesPanel from '../components/RulesPanel.vue';
+import CommandRulesSection from '../components/CommandRulesSection.vue';
 import McpServersPanel from '../components/McpServersPanel.vue';
 import LspServersPanel from '../components/LspServersPanel.vue';
 import ExperienceDiagnosticsPanel from '../components/ExperienceDiagnosticsPanel.vue';
