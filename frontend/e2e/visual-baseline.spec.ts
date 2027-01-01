@@ -79,6 +79,11 @@ for (const theme of THEMES) {
     // V1 首屏空会话
     await boot(page, theme, VIEWPORTS.desktop);
     await expect(page.locator('.chat-empty')).toBeVisible();
+    const gitBadge = page.locator('.git-badge');
+    await expect(gitBadge).toBeVisible();
+    await expect(gitBadge.locator('.git-badge-branch')).toHaveText('main');
+    await expect(gitBadge.locator('.git-badge-count')).toHaveText('3');
+    await expect(gitBadge).toHaveAttribute('title', 'Git 分支 main · 3 个未提交改动（只读）');
     await snap(page, testInfo, theme, 'V1-chat-empty');
 
     // V2 打开任务详情工作台
@@ -86,16 +91,20 @@ for (const theme of THEMES) {
     await expect(page.locator('.workbench')).toBeVisible();
     await snap(page, testInfo, theme, 'V2-chat-workbench');
 
-    // V3 1024×700
+    // V3 1024×700（宽度 = 1024 时仍显示改动计数）
     await page.setViewportSize(VIEWPORTS.medium);
     await page.goto('/chat');
     await expect(page.locator('.chat-empty')).toBeVisible();
+    await expect(gitBadge.locator('.git-badge-branch')).toHaveText('main');
+    await expect(gitBadge.locator('.git-badge-count')).toHaveText('3');
     await snap(page, testInfo, theme, 'V3-chat-1024x700');
 
-    // V4 900×700 侧栏收起态
+    // V4 900×700 侧栏收起态（宽度 <1024 时隐藏计数，只留图标和分支名）
     await page.setViewportSize(VIEWPORTS.narrow);
     await page.goto('/chat');
     await expect(page.locator('.chat-empty')).toBeVisible();
+    await expect(gitBadge.locator('.git-badge-branch')).toHaveText('main');
+    await expect(gitBadge.locator('.git-badge-count')).toHaveCount(0);
     await snap(page, testInfo, theme, 'V4-chat-900x700');
 
     // V5 侧栏「文件」视图：展开多级目录，工具栏提供简报入口，单击文件在右侧工作台打开

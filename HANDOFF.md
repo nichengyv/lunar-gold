@@ -4,16 +4,16 @@
 > 历史流水账见 [docs/worklog.md](docs/worklog.md)，详细方案/排障见 `docs/lessons/`，整理前的完整 HANDOFF 快照见 [docs/archive/handoff-pre-2026-12-24.md](docs/archive/handoff-pre-2026-12-24.md)。  
 > 原则：证据先于结论；一次只改一项；只做被要求的事；UI 改动必须浏览器验证；不改 Flyway 迁移文件内容（会破坏校验和）。
 
-## 0. 当前状态速览（2026-12-31）
+## 0. 当前状态速览（2027-01-01）
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B6a 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d `93a3090` shell 三级命令策略与审批卡打磨、B5e 时间线扁平化 / 设置页去噪 / 提示词微调、B6a 自定义模型 ID + SQLite V2 + KeysView 联调）。B6a 位于当前分支 HEAD，已通过完整门禁并更新本文档；下一步按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6b（工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
+- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B6b 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d `93a3090` shell 三级命令策略与审批卡打磨、B5e `9273edd` 时间线扁平化 / 设置页去噪 / 提示词微调、B6a `1c67412` 自定义模型 ID + SQLite V2 + KeysView 联调、B6b 工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标）。B6b 位于当前分支 HEAD，已通过完整门禁并更新本文档；按用户要求暂不合并 `master`、不推送远程，后续进入最终封箱，详见 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md)、[docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
-- 最近验证：
-  - 后端 `mvn test`：**1341 tests / 0 failures / 0 errors / 14 skipped**（2026-12-31 B6a 门禁，`BUILD SUCCESS`；含 `FlywaySqliteBaselineAcceptanceTest` 3、`ApiKeyServiceTest` 18、`SettingsControllerModelsTest` 9、`PromptCatalogTest` 7、`RuntimeEvalGate` 1）；
-  - 前端 Vitest：**35 files / 247 passed**（B6a 门禁，含对比度 18、styleGuard 2、KeysView 3；styleGuard 基线未上调：hex 33 / radius 27 / font-size 44，`KeysView.vue` 0 / 0 / 0）；
-  - Playwright：**65 passed / 1 skipped / 0 failed / 0 flaky**（B6a 全量 `--retries=0`，`E2E_CHANNEL=chrome`；V8 暗/浅视觉基线已重生成并核验）；
+- 最近验证（B0–B6b 全量最终门禁，2027-01-01）：
+  - 后端完整 `mvn test`：**1355 tests / 0 failures / 0 errors / 14 skipped**（`BUILD SUCCESS`；含新增 `WorkspaceGitServiceTest` 9、`GitToolsTest` 5，以及 `FlywaySqliteBaselineAcceptanceTest` 3、`ApiKeyServiceTest` 18、`SettingsControllerModelsTest` 9、`PromptCatalogTest` 7 等）；另显式执行 `mvn -q "-Dtest=EvalGate,RuntimeEvalGate" test`：**EvalGate 1/1、RuntimeEvalGate 1/1 通过**（Surefire 默认 `*Test` 不匹配 `*Gate`）；
+  - 前端 Vitest：**35 files / 247 passed**（B6b 门禁，含对比度 18、styleGuard 2、KeysView 3 等）；styleGuard 基线总计 **hex 32 / radius 27 / font-size 44**（`AppLayout.vue`、`Icon.vue`、`KeysView.vue` 均 **0 / 0 / 0**；`Icon.vue` hex 1→0 为把 logo 金色星形改为 `--brand-gold` 样式类）；
+  - Playwright：**73 passed / 1 skipped / 0 failed / 0 flaky**（B6b 全量 `--retries=0`，`E2E_CHANNEL=chrome`；新增 `git-badge.spec.ts` 8 例；暗/浅 V1–V24 视觉基线全部重生成，V1/V3/V4 标题栏微标人工核验通过）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -26,9 +26,17 @@
   - `62c1e95` feat(eval): add four offline coding-bench tasks
   - `860ef57` / `141f95b` / `037a35d` docs: 记录新 4 题实测、全量 11 题、重复 A/B 结果
   - `7c62c67` docs: rewrite README for desktop coding agent
-- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘。
+- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘；`56a5cc5` B5b、`11a6f99` B5c、`93a3090` B5d、`9273edd` B5e、`1c67412` B6a；B6b（工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标）为本次收尾提交。
 
 ## 1. 近期完成（不要重做）
+
+### 2027-01-01：B6b 工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标（分支 feat/ui-redesign，已提交）
+
+- **后端只读 Git 服务**：新增 `WorkspaceGitService`（`summary/status/diff/log`），统一 `ProcessBuilder("git", ...)` 无 shell 调用；工作目录与相对路径经 `WorkspaceFileService.resolveInWorkspace` 校验，路径参数置于 `--` 之后；强制 `GIT_OPTIONAL_LOCKS=0`、`GIT_TERMINAL_PROMPT=0`、5 秒超时、UTF-8、64KB 输出硬截断；非 Git 目录、缺 git、超时、空仓库均优雅降级（`summary` 返回 `{ isGitRepo:false, branch:null, dirtyCount:0 }`）；`WorkspaceController` 新增 `GET /api/projects/{projectId}/workspace/git-summary` 且不返回 500；空仓库按本次红线降级为 `isGitRepo=false`。
+- **Agent 只读 Git 工具**：新增 `GitStatusTool` / `GitDiffTool` / `GitLogTool`（均 `readOnly()=true`、`Capability.GIT`、描述严格 1 句、`ToolApprovalRegistry.riskOf` 返回 `null` 免审批）；`AgentPolicy.Reasoning.toolContentLimit` 将 `git_status/git_diff/git_log` 纳入 `LONG_OUTPUT_TOOL_LIMIT`（4096）。
+- **标题栏分支微标**：`AppLayout.vue` 在面包屑工作区名后渲染只读微标（`Icon.vue` 新增 `git-branch`；`dirtyCount=0` 不显示 `· 0`；`<1024px` 隐藏计数只留图标和分支名；带 `-webkit-app-region: no-drag` 与 tooltip）；仅在切换工作区、`chat.isProcessing` true→false（`chat.ts` 新增 `reviewRevision` 信号）、保留/撤回完成三个时机刷新，不轮询；非 Git/404/网络错误静默隐藏且不弹提示；`Icon.vue` logo 星形改用 `--brand-gold` 样式类以保持 styleGuard `0/0/0`。
+- **测试**：新增 `WorkspaceGitServiceTest`（9 例，真实临时仓库，缺 git 时 Assumptions 跳过）覆盖降级/分支与 dirtyCount/暂存与未跟踪/diff/log/越界与 `-` 参数注入/64KB 截断/空仓库/游离 HEAD；新增 `GitToolsTest`（5 例）；扩展 `AgentPolicyTest`；新增 `e2e/git-badge.spec.ts`（8 例）覆盖显示、零改动、非 Git/404 静默、`<1024px` 隐藏计数及三种刷新时机；`e2e/fixtures/api.ts` 与 `visual-baseline.spec.ts` 补充 Git mock/断言。
+- **验证**：后端完整 `mvn test` **1355 tests / 0 failures / 0 errors / 14 skipped**；`EvalGate` 1/1、`RuntimeEvalGate` 1/1 通过；前端 `npm run build` 通过；Vitest **35 files / 247 passed**；Playwright 全量 **73 passed / 1 skipped / 0 failed**；暗/浅 V1–V24 基线全部重生成，V1/V3/V4 标题栏微标人工核验；`styleGuard.baseline.json` 下调 `Icon.vue` hex 1→0，总基线 hex 32 / radius 27 / fontSize 44，`AppLayout.vue` 与 `Icon.vue` 均 `0/0/0`。
 
 ### 2026-12-31：B6a 第三方网关自定义模型 ID（分支 feat/ui-redesign，已提交）
 
@@ -196,7 +204,7 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. **UI 重设计（分支 `feat/ui-redesign`）**：B0–B6a 全部验收并提交（B6a 位于当前分支 HEAD）；下一步按 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 **B6b**（工作区只读 Git 摘要 + Agent 只读 Git 工具 + 标题栏分支微标），之后进入最终封箱。
+1. **UI 重设计（分支 `feat/ui-redesign`）**：B0–B6b 全部验收并提交（B6b 位于当前分支 HEAD）；按用户指示暂不合并 `master`、不推送远程；后续按 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) §3 进入最终封箱（合并、GitHub Actions 绿灯、构建 Windows 安装包与真实 Electron 验收）。
 2. **0.1.8 发布收尾**：本地未见 `v0.1.8` tag；本轮 12-28 新提交尚未 push。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
 3. **产品评审落地（[新文档](docs/plans/2026-12-28-product-review-and-recommendations.md)）**，建议顺序：
    - P0：统一本地数据目录与附件写入位置（附件目前在 `user.dir/uploads/chat-attachments`，应迁入数据根目录）；冷启动专项优化（本机实测后端 Ready 约 12~13s）；同步 `docs/TESTING.md` 过期信息；
@@ -231,9 +239,9 @@
   - 后端需能写 `%APPDATA%\lunargold`（沙箱内会报「保存旧内容快照失败」；本地测试可用 `AGENT_BLOB_DIR` 覆盖，见上）。
 - coding benchmark 离线门禁（0 成本）：`python -B eval/coding-bench/run_bench.py gate`（或 `powershell -ExecutionPolicy Bypass -File scripts\run-coding-bench.ps1`）。
 - 后端全量回归：`mvn test`（审批测试已改为无超时路径，不再需要排除）
-  - Runtime 运行时门禁：`mvn -Dtest=RuntimeEvalGate test`
+  - 评测门禁：`mvn -q "-Dtest=EvalGate,RuntimeEvalGate" test`（Surefire 默认 `*Test` 不匹配 `*Gate`）
   - 定向回归命令集合见 `docs/worklog.md` / `docs/TESTING.md`；SQLite 相关验收（`FlywaySqliteBaselineAcceptanceTest` / `RestartRecoveryAndMultiInstanceAcceptanceTest` / `DbLifecycleManagerTest`）全部使用临时 SQLite 文件，离线可跑，不再需要 `DESKTOP_PG_RUNTIME`。
-- 前端：`npm.cmd run test -- --run`、`npm.cmd run build`；Playwright：`E2E_CHANNEL=chrome npx playwright test`（当前 45 passed / 1 skipped）。
+- 前端：`npm.cmd run test -- --run`（当前 35 files / 247 passed）、`npm.cmd run build`；Playwright：`E2E_CHANNEL=chrome npx playwright test`（当前 73 passed / 1 skipped）。
 
 ## 4. 关键约束与已知踩坑（仍生效）
 

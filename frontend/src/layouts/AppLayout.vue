@@ -15,6 +15,19 @@
       </div>
       <div class="titlebar-breadcrumb" :title="breadcrumbTitle">
         <span class="crumb-workspace">{{ currentWorkspaceName }}</span>
+        <span
+          v-if="showGitBadge"
+          class="git-badge"
+          :title="gitBadgeTitle"
+          :aria-label="gitBadgeTitle"
+        >
+          <Icon name="git-branch" :size="12" />
+          <span class="git-badge-branch">{{ gitBranch }}</span>
+          <template v-if="showGitDirtyCount && gitDirtyCount > 0">
+            <span class="git-badge-sep">·</span>
+            <span class="git-badge-count">{{ gitDirtyCount }}</span>
+          </template>
+        </span>
         <span class="crumb-sep">/</span>
         <span class="crumb-session">{{ currentPageLabel }}</span>
       </div>
@@ -452,7 +465,7 @@ import * as agentApi from '../api/agent';
 import WorkbenchDock from '../components/WorkbenchDock.vue';
 import WorkspaceFileTree from '../components/WorkspaceFileTree.vue';
 import Icon from '../components/Icon.vue';
-import type { FileNode, MessageSearchHit, ProjectInfo } from '../types/api';
+import type { FileNode, MessageSearchHit, ProjectInfo, WorkspaceGitSummary } from '../types/api';
 
 const route = useRoute();
 const router = useRouter();
@@ -465,6 +478,43 @@ const theme = useThemeStore();
 
 /** 网页端（cloud）不提供本地工作区，文件树、工作区管理与文件类入口全部隐藏 */
 const hasLocalWorkspace = computed(() => meta.has('LOCAL_WORKSPACE'));
+
+// ——— B6b：标题栏只读 Git 分支微标 ———
+const gitSummary = ref<WorkspaceGitSummary | null>(null);
+let gitSummaryRequestSeq = 0;
+const gitBranch = computed(() => gitSummary.value?.branch?.trim() || '');
+const gitDirtyCount = computed(() => Math.max(0, gitSummary.value?.dirtyCount ?? 0));
+const showGitBadge = computed(() =>
+  hasLocalWorkspace.value
+  && project.currentProjectId != null
+  && gitSummary.value?.isGitRepo === true
+  && !!gitBranch.value
+);
+/** 窗口宽度 <1024 时隐藏计数，只保留图标和分支名 */
+const showGitDirtyCount = computed(() => viewportWidth.value >= 1024);
+const gitBadgeTitle = computed(() => {
+  if (!gitBranch.value) return '';
+  return gitDirtyCount.value > 0
+    ? `Git 分支 ${gitBranch.value} · ${gitDirtyCount.value} 个未提交改动（只读）`
+    : `Git 分支 ${gitBranch.value}（只读）`;
+});
+
+/** 只在三个时机刷新（切工作区 / 生成结束 / 保留或撤回完成），不轮询；失败静默隐藏不重试 */
+async function refreshGitSummary() {
+  const projectId = project.currentProjectId;
+  const seq = ++gitSummaryRequestSeq;
+  if (!hasLocalWorkspace.value || projectId == null) {
+    gitSummary.value = null;
+    return;
+  }
+  try {
+    const summary = await workspaceApi.getWorkspaceGitSummary(projectId);
+    if (seq !== gitSummaryRequestSeq) return;
+    gitSummary.value = summary?.isGitRepo ? summary : null;
+  } catch {
+    if (seq === gitSummaryRequestSeq) gitSummary.value = null;
+  }
+}
 
 // ——— 设置页侧栏分类导航：与 SettingsView 的 activeTab 保持一致，状态走 URL ?tab= ———
 const SETTINGS_TABS = [
@@ -702,6 +752,32 @@ watch(
   }
 );
 
+// B6b：切换工作区时刷新 Git 微标（含首次加载当前工作区）
+watch(
+  [() => project.currentProjectId, hasLocalWorkspace],
+  () => {
+    gitSummary.value = null;
+    void refreshGitSummary();
+  },
+  { immediate: true }
+);
+
+// B6b：生成本轮回答从进行中变为完成后刷新（文件改动此时已落盘）
+watch(
+  () => chat.isProcessing,
+  (processing, wasProcessing) => {
+    if (wasProcessing && !processing) void refreshGitSummary();
+  }
+);
+
+// B6b：单条或批量保留/撤回完成后刷新
+watch(
+  () => chat.reviewRevision,
+  () => {
+    void refreshGitSummary();
+  }
+);
+
 //工作区设置弹窗状态
 const instructionDialogVisible = ref(false);
 const instructionDraft = ref('');
@@ -769,6 +845,7 @@ const currentPageLabel = computed(() => {
   return pageTitle.value;
 });
 const breadcrumbTitle = computed(() => `${currentWorkspaceName.value} / ${currentPageLabel.value}`);
+
 
 /** 搜索时同时匹配工作区名和其下会话标题；命中会话的工作区也会保留并自动展开 */
 function sessionsOf(projectId: number) {
@@ -912,7 +989,10 @@ onMounted(async () => {
   if (project.currentProjectId != null) expanded[project.currentProjectId] = true;
 });
 
-onUnmounted(() => window.removeEventListener('resize', onWindowResize));
+onUnmounted(() => {
+  gitSummaryRequestSeq += 1;
+  window.removeEventListener('resize', onWindowResize);
+});
 
 /** 工作台里有未保存改动时二次确认，返回 true 表示可以继续 */
 async function confirmDiscardEditor(): Promise<boolean> {
@@ -1181,6 +1261,38 @@ async function onLogout() {
 
 <style scoped>
 .sidebar { transition: width .2s ease; }
+
+/* B6b：标题栏只读 Git 分支微标（不可点击；必须 no-drag 才能触发悬停 tooltip） */
+.git-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 160px;
+    flex-shrink: 1;
+    padding: 2px 6px;
+    border-radius: var(--radius-pill);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    line-height: 1.2;
+    white-space: nowrap;
+    user-select: none;
+    -webkit-app-region: no-drag;
+}
+.git-badge:hover { background: var(--surface-hover); }
+.git-badge-branch {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+}
+.git-badge-sep,
+.git-badge-count {
+    flex-shrink: 0;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
 
 /* 设置页：侧栏接管分类导航 */
 .settings-back {

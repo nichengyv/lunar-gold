@@ -103,6 +103,9 @@ class AgentPolicyTest {
         assertEquals(8192, AgentPolicy.Reasoning.STANDARD.toolContentLimit("run_command"));
         assertEquals(8192, AgentPolicy.Reasoning.STANDARD.toolContentLimit("background_command"));
         assertEquals(4096, AgentPolicy.Reasoning.STANDARD.toolContentLimit("search_files"));
+        assertEquals(4096, AgentPolicy.Reasoning.STANDARD.toolContentLimit("git_status"));
+        assertEquals(4096, AgentPolicy.Reasoning.STANDARD.toolContentLimit("git_diff"));
+        assertEquals(4096, AgentPolicy.Reasoning.STANDARD.toolContentLimit("git_log"));
         assertEquals(4096, AgentPolicy.Reasoning.STANDARD.toolContentLimit("mcp_fetch"));
         assertEquals(1000, AgentPolicy.Reasoning.STANDARD.toolContentLimit("write_file"));
     }

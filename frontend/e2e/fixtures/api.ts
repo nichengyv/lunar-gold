@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { ChangeSetView } from '../../src/types/api';
+import type { ChangeSetView, WorkspaceGitSummary } from '../../src/types/api';
 import type { CommandSettingsState } from '../../src/api/settings';
 
 /**
@@ -19,6 +19,13 @@ export const E2E_PROJECT = {
   workspacePath: 'D:\\e2e-workspace',
   defaultFlag: true,
   defaultPermission: 'AUTO'
+};
+
+/** B6b：默认 Git 摘要（标题栏微标基线场景：main 分支 3 个未提交改动） */
+export const E2E_GIT_SUMMARY: WorkspaceGitSummary = {
+  isGitRepo: true,
+  branch: 'main',
+  dirtyCount: 3
 };
 
 const ok = (data: unknown = null) => ({ code: 200, message: 'ok', data });
@@ -109,6 +116,14 @@ export type ApiMockOptions = {
   commandSettings?: CommandSettingsState;
   /** B5b：PUT 保存时返回 400 的错误文案 */
   commandSaveError?: string;
+  /** B6b：工作区 Git 摘要；null 表示非 Git 仓库，'not-found' 返回 404，函数可按请求次数与项目 id 动态返回 */
+  gitSummary?:
+    | WorkspaceGitSummary
+    | null
+    | 'not-found'
+    | ((requestCount: number, projectId: number) => WorkspaceGitSummary | null);
+  /** B6b：多工作区切换场景的项目列表；默认只有 E2E_PROJECT */
+  projects?: Array<typeof E2E_PROJECT>;
 };
 
 export const defaultCommandSettings: CommandSettingsState = {
@@ -264,6 +279,7 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
 
   let changeSet = options.changeSet ?? null;
   let streamAttempt = 0;
+  let gitSummaryRequests = 0;
   const runEventPolls: Record<number, number> = {};
   // 一旦前端按 runId 拉过运行事件，就认为后端已把完整回答落库
   let runEventsFetched = false;
@@ -295,10 +311,32 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
       return route.fulfill({ json: ok({ token: E2E_TOKEN }) });
     }
     if (path === '/api/projects' && method === 'GET') {
-      return route.fulfill({ json: ok([E2E_PROJECT]) });
+      return route.fulfill({ json: ok(options.projects ?? [E2E_PROJECT]) });
     }
     if (/^\/api\/projects\/\d+$/.test(path)) {
-      return route.fulfill({ json: ok(E2E_PROJECT) });
+      const id = Number(path.split('/')[3]);
+      const project = (options.projects ?? [E2E_PROJECT]).find((p) => p.id === id) ?? E2E_PROJECT;
+      return route.fulfill({ json: ok(project) });
+    }
+    // B6b：标题栏只读 Git 摘要
+    const gitSummaryMatch = path.match(/^\/api\/projects\/(\d+)\/workspace\/git-summary$/);
+    if (gitSummaryMatch && method === 'GET') {
+      gitSummaryRequests += 1;
+      const projectId = Number(gitSummaryMatch[1]);
+      const configured = options.gitSummary;
+      if (configured === 'not-found') {
+        return route.fulfill({ status: 404, json: { code: 404, message: 'Not Found', data: null } });
+      }
+      const summary =
+        typeof configured === 'function'
+          ? configured(gitSummaryRequests, projectId)
+          : configured === undefined
+            ? E2E_GIT_SUMMARY
+            : configured;
+      if (summary === null) {
+        return route.fulfill({ json: ok({ isGitRepo: false, branch: null, dirtyCount: 0 }) });
+      }
+      return route.fulfill({ json: ok(summary) });
     }
     // 工作台文件标签打开时读取文件内容；返回一段文本避免编辑器拿到 null
     if (/^\/api\/projects\/\d+\/workspace\/file$/.test(path) && method === 'GET') {

@@ -154,6 +154,8 @@ export const useChatStore = defineStore('chat', {
     sessionsByProject: {} as Record<number, SessionInfo[]>,
     currentSessionId: null as number | null,
     isProcessing: false,
+    // B6b：保留/撤回成功后递增，供标题栏 Git 分支微标刷新（不轮询）
+    reviewRevision: 0,
     // 消息全文搜索命中后要定位到的后端消息 id；消息加载完成后由 ChatView 滚动过去并清空
     focusMessageId: null as number | null,
     // 右侧工作台打开的文件 tab（相对路径，去重）；activeFilePath 是当前显示的那个
@@ -1091,6 +1093,7 @@ export const useChatStore = defineStore('chat', {
         return false;
       }
       const ok = await useFileChangeStore().revertTask(this.currentSessionId);
+      if (ok) this.reviewRevision += 1;
       await this.refreshChanges();
       return ok;
     },
@@ -1102,6 +1105,7 @@ export const useChatStore = defineStore('chat', {
         return false;
       }
       const ok = await useFileChangeStore().revertRunChanges(this.currentSessionId, runId);
+      if (ok) this.reviewRevision += 1;
       await this.refreshChanges();
       return ok;
     },
@@ -1126,19 +1130,28 @@ export const useChatStore = defineStore('chat', {
 
     async revertChange(id: number): Promise<boolean> {
       const ok = await useFileChangeStore().revertChange(id);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
     async acceptChange(id: number): Promise<boolean> {
       const ok = await useFileChangeStore().acceptChange(id);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
     async acceptAll(projectId: number): Promise<boolean> {
       const ok = await useFileChangeStore().acceptAll(projectId);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
@@ -1148,13 +1161,19 @@ export const useChatStore = defineStore('chat', {
      */
     async acceptChanges(ids: number[]): Promise<boolean> {
       const ok = await useFileChangeStore().acceptChanges(ids);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
     async revertAll(projectId: number): Promise<boolean> {
       const ok = await useFileChangeStore().revertAll(projectId);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
@@ -1169,7 +1188,10 @@ export const useChatStore = defineStore('chat', {
         }
       }
       const ok = await useFileChangeStore().revertTurn(this.currentSessionId, turnId);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     }
   }

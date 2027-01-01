@@ -81,6 +81,13 @@ export interface FileNode {
   relativePath: string;
 }
 
+/** B6b：工作区只读 Git 摘要（标题栏分支微标） */
+export interface WorkspaceGitSummary {
+  isGitRepo: boolean;
+  branch: string | null;
+  dirtyCount: number;
+}
+
 /** 助手消息的执行轨迹（后端 trace JSON 解析后的结构） */
 export interface MessageTrace {
   thinking?: string;
