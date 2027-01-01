@@ -95,6 +95,9 @@ $env:Path = "$JavaHome\bin;$env:Path"
 New-Item -ItemType Directory -Force -Path (Join-Path $buildDir 'ci-tmp') | Out-Null
 $env:TEMP = Join-Path $buildDir 'ci-tmp'
 $env:TMP = $env:TEMP
+# Maven 测试会在临时目录中创建非 Git 夹具；不设上限目录时 git 会向上找到外层仓库 .git，
+# 导致 WorkspaceGitServiceTest 的非 Git 断言误判。
+$env:GIT_CEILING_DIRECTORIES = $env:TEMP
 
 Write-Step '构建前端静态资源'
 Push-Location (Join-Path $repo 'frontend')
