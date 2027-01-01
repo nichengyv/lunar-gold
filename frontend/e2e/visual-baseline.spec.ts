@@ -142,6 +142,10 @@ for (const theme of THEMES) {
     for (const { tab, panel, name } of SETTINGS_TABS) {
       await page.goto(`/settings?tab=${tab}`);
       await expect(page.locator(panel)).toBeVisible();
+      if (tab === 'models') {
+        await expect(page.locator('.key-custom-tag')).toContainText('自定义 2 个');
+        await expect(page.locator('.field-label', { hasText: '自定义模型 ID' })).toBeVisible();
+      }
       await page.waitForTimeout(300);
       await snap(page, testInfo, theme, name);
     }

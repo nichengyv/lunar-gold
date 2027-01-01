@@ -16,7 +16,14 @@
           <div class="key-row">
             <span class="key-provider">{{ k.provider }}</span>
             <div class="key-meta">
-              <span class="key-alias">{{ k.alias || k.provider }}</span>
+              <div class="key-meta-main">
+                <span class="key-alias">{{ k.alias || k.provider }}</span>
+                <span
+                  v-if="customModelList(k.customModels).length"
+                  class="key-custom-tag"
+                  :title="customModelList(k.customModels).join('\n')"
+                >自定义 {{ customModelList(k.customModels).length }} 个</span>
+              </div>
               <span class="key-url" :title="k.baseUrl || '内置地址'">{{ k.baseUrl || '内置地址' }}</span>
             </div>
             <span class="key-time">{{ formatDateTime(k.createTime) }}</span>
@@ -107,6 +114,25 @@
 
         <div class="key-row-field">
           <div class="field-info">
+            <label class="field-label" for="key-custom-models">自定义模型 ID <span class="optional">可选</span></label>
+            <p class="field-hint">上游不提供 /models 时手动填写，会与自动拉取的列表合并去重</p>
+          </div>
+          <div class="field-control">
+            <el-select
+              id="key-custom-models"
+              v-model="customModels"
+              multiple
+              filterable
+              allow-create
+              default-first-option
+              class="full-width"
+              placeholder="输入模型 ID 后回车"
+            />
+          </div>
+        </div>
+
+        <div class="key-row-field">
+          <div class="field-info">
             <label class="field-label" for="key-alias">别名 <span class="optional">可选</span></label>
           </div>
           <div class="field-control field-control-short">
@@ -158,6 +184,7 @@ const loadError = ref('');
 const formEl = ref<HTMLElement | null>(null);
 const provider = ref('DEEPSEEK');
 const baseUrl = ref('');
+const customModels = ref<string[]>([]);
 /** provider 建议来自后端内置目录，避免前后端各维护一份名单 */
 const providerOptions = ref<string[]>(['DEEPSEEK', 'SILICONFLOW', 'OPENAI', 'ANTHROPIC', 'OLLAMA', 'TAVILY']);
 const apiKey = ref('');
@@ -236,6 +263,15 @@ async function focusTavily() {
   document.getElementById('key-api-key')?.focus();
 }
 
+/** 解析列表行的自定义模型字段；缺省/空值按未配置处理 */
+function customModelList(raw?: string | null): string[] {
+  if (!raw) return [];
+  return raw
+    .split(/[,，\r\n]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
 /** 把后端/网络错误整理成用户能直接照做的说明 */
 function describeError(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
@@ -264,12 +300,14 @@ async function onSave() {
       provider: provider.value,
       apiKey: apiKey.value,
       alias: alias.value || provider.value,
-      baseUrl: baseUrl.value || undefined
+      baseUrl: baseUrl.value || undefined,
+      customModels: customModels.value.length ? customModels.value.join(',') : undefined
     });
     setStatus('保存成功，已加入上方列表');
     apiKey.value = '';
     alias.value = '';
     baseUrl.value = '';
+    customModels.value = [];
     await Promise.all([loadKeys(), loadWebSearch()]);
   } catch (e) {
     setStatus(describeError(e), true);
@@ -432,12 +470,31 @@ async function onDelete(id: number) {
   gap: 2px;
 }
 
+.key-meta-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .key-alias {
+  min-width: 0;
   font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key-custom-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-3);
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
   white-space: nowrap;
 }
 

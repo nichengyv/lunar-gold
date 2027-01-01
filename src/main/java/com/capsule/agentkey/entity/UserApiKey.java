@@ -38,6 +38,13 @@ public class UserApiKey {
     @Column(length = 500)
     private String baseUrl;
 
+    /**
+     * 用户手填的自定义模型 ID（英文逗号拼接，由服务层归一化）；
+     * 用于上游不提供 /models 的代理网关或私有部署。
+     */
+    @Column(columnDefinition = "TEXT")
+    private String customModels;
+
     @CreatedDate//首次插入数据库时，自动填充创建时间，后续不再修改
     private LocalDateTime createTime;
 

@@ -152,6 +152,8 @@ export interface KeyInfo {
   alias?: string;
   /** 自定义 OpenAI 兼容 base-url；为空表示使用内置厂商地址 */
   baseUrl?: string;
+  /** 用户手填的自定义模型 ID（逗号拼接）；缺省/null 表示未配置 */
+  customModels?: string | null;
   createTime?: string;
 }
 

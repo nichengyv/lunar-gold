@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A：空库执行 SQLite 全量迁移（V1__init.sql 基线）的验收：
+ * A：空库执行 SQLite 全量迁移（V1__init.sql 基线 + V2 增量）的验收：
  * 断言 14 张业务表、关键列类型/可空性、唯一约束/索引、外键约束与幂等性。
  *
  * <p>全环境统一 SQLite 后不再依赖外部 PostgreSQL 运行时，测试使用临时 SQLite 文件离线运行。</p>
@@ -46,8 +46,8 @@ class FlywaySqliteBaselineAcceptanceTest {
     @Test
     void 空库全量迁移到基线且结构完整() throws SQLException {
         assertNotNull(flyway.migrate());
-        assertEquals("1", flyway.info().current().getVersion().getVersion(), "应只有 V1 基线");
-        assertEquals(1, flyway.info().applied().length, "V1 基线共 1 条迁移");
+        assertEquals("2", flyway.info().current().getVersion().getVersion(), "应迁移到 V2");
+        assertEquals(2, flyway.info().applied().length, "V1 基线 + V2 增量共 2 条迁移");
 
         try (Connection connection = DriverManager.getConnection(jdbcUrl);
              Statement statement = connection.createStatement()) {
@@ -88,6 +88,9 @@ class FlywaySqliteBaselineAcceptanceTest {
             assertColumn(statement, "tool_approval", "client_id", "VARCHAR(32)", false);
             assertColumn(statement, "tool_approval", "approval_id", "VARCHAR(32)", true);
             assertNamedIndex(statement, "idx_tool_approval_state", false);
+
+            // B6a V2：第三方网关自定义模型 ID 列可空 TEXT
+            assertColumn(statement, "user_api_key", "custom_models", "TEXT", false);
 
             // 部分唯一索引：同一用户只能有一个默认项目
             assertNamedIndex(statement, "uq_project_user_default", true);

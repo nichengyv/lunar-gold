@@ -369,6 +369,7 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
             provider: 'DEEPSEEK',
             alias: '默认 DeepSeek',
             baseUrl: '',
+            customModels: 'deepseek-custom-1,deepseek-custom-2',
             createTime: '2026-12-20T10:00:00'
           }
         ])

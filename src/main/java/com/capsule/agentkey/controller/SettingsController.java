@@ -156,8 +156,8 @@ public class SettingsController {
      *
      * <p>规则：
      * <ul>
-     *   <li>有 Key 的 provider → 走 ApiKeyService 的 60s 缓存拉远端 /models 实时列表；
-     *       拉不到时该 provider 返回空（不硬编码兜底）</li>
+     *   <li>有 Key 的 provider → 走 ApiKeyService 的 60s 缓存拉远端 /models 实时列表，再追加该 Key 手填的
+     *       自定义模型（LinkedHashSet 保序去重）；远端失败或为空时仍返回自定义模型（不硬编码兜底）</li>
      *   <li>各 provider 用虚拟线程并行拉取，互相不阻塞——一个慢/不可达的 provider
      *       不再串行拖累整个列表（修复前最坏 5s 连接 + 10s 读超时 × provider 数）</li>
      *   <li>Ollama 本地 → 不需要 Key 也算 available（但也不硬编码具体模型名，由用户自己配）</li>
@@ -168,17 +168,27 @@ public class SettingsController {
     public ApiResponse<List<Map<String, Object>>> listModels() {
         Long userId = CurrentUser.requireId();
         List<UserApiKey> myKeys = apiKeyService.listByUserId(userId);
-        Set<String> configuredProviders = new HashSet<>();
+        Set<String> configuredProviders = new LinkedHashSet<>();
+        Map<String, LinkedHashSet<String>> customModelsByProvider = new LinkedHashMap<>();
         for (UserApiKey k : myKeys) {
-            if (k.getEncryptedKey() != null && !k.getEncryptedKey().isBlank()) {
-                configuredProviders.add(k.getProvider().toUpperCase());
+            if (k.getEncryptedKey() == null || k.getEncryptedKey().isBlank()) {
+                continue;
+            }
+            String provider = k.getProvider().toUpperCase(Locale.ROOT);
+            // Tavily 是搜索服务，不是对话 provider，混进模型列表只会产生无意义告警
+            if ("TAVILY".equals(provider)) {
+                continue;
+            }
+            configuredProviders.add(provider);
+            String customModels = k.getCustomModels();
+            if (customModels != null && !customModels.isBlank()) {
+                customModelsByProvider
+                        .computeIfAbsent(provider, ignored -> new LinkedHashSet<>())
+                        .addAll(apiKeyService.parseCustomModels(customModels));
             }
         }
 
-        // Tavily 是搜索服务，不是对话 provider，混进模型列表只会产生无意义告警
-        List<String> chatProviders = configuredProviders.stream()
-                .filter(p -> !"TAVILY".equals(p))
-                .toList();
+        List<String> chatProviders = new ArrayList<>(configuredProviders);
         Map<String, List<String>> modelsByProvider = new ConcurrentHashMap<>();
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             for (String provider : chatProviders) {
@@ -189,10 +199,16 @@ public class SettingsController {
             }
         } // close() 等待全部拉取完成；任务内异常已被 listRemoteModelsCached 吞掉，不会中断其它 provider
 
-        // 按 provider 集合的稳定顺序回填，保证列表顺序确定
+        // 按 provider 的稳定顺序回填；远端在前、自定义追加在后，LinkedHashSet 保序去重
         List<Map<String, Object>> models = new ArrayList<>();
         for (String provider : chatProviders) {
-            for (String id : modelsByProvider.getOrDefault(provider, List.of())) {
+            LinkedHashSet<String> merged = new LinkedHashSet<>(
+                    modelsByProvider.getOrDefault(provider, List.of()));
+            LinkedHashSet<String> custom = customModelsByProvider.get(provider);
+            if (custom != null) {
+                merged.addAll(custom);
+            }
+            for (String id : merged) {
                 addModel(models, id, id, provider, true);
             }
         }

@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 //把用户填写的第三方API-KEY加密后存入数据库
@@ -32,7 +33,14 @@ public class ApiKeyService {
     //且 delete+insert 会导致主键变化；改为查询命中则原地更新（upsert）
     @Transactional
     public void saveApiKey(Long userId, String provider, String plainKey, String alias) throws Exception {
-        saveApiKey(userId, provider, plainKey, alias, null);
+        saveApiKey(userId, provider, plainKey, alias, null, null);
+    }
+
+    /** 保留旧 5 参重载，内部委托到带 customModels 的新签名。 */
+    @Transactional
+    public void saveApiKey(Long userId, String provider, String plainKey, String alias,
+                           String baseUrl) throws Exception {
+        saveApiKey(userId, provider, plainKey, alias, baseUrl, null);
     }
 
     /**
@@ -40,10 +48,12 @@ public class ApiKeyService {
      *
      * @param baseUrl 自定义 OpenAI 兼容 base-url；为空表示使用内置厂商地址。
      *                传空串也会清空已有覆盖地址，便于用户改回内置。
+     * @param customModels 自定义模型 ID 列表（支持中英文逗号/换行分隔）；传空会清空已有自定义模型。
      */
     @Transactional
     public void saveApiKey(Long userId, String provider, String plainKey, String alias,
-                           String baseUrl) throws Exception {
+                           String baseUrl, String customModels) throws Exception {
+        String normalizedCustomModels = normalizeCustomModels(customModels);
         String normalized = ProviderCatalog.normalizeProvider(provider);
         UserApiKey key = repo.findByUserIdAndProvider(userId, normalized)
                 .orElseGet(() -> {
@@ -62,10 +72,64 @@ public class ApiKeyService {
             providerCatalog.resolve(normalized, normalizedBaseUrl);
         }
         key.setBaseUrl(normalizedBaseUrl);
+        key.setCustomModels(normalizedCustomModels);
         repo.save(key);//存在则更新，不存在则插入
         modelsCache.remove(modelsCacheKey(userId, normalized));
         log.info("API Key 已保存 [userId={}, provider={}, baseUrl={}]",
                 userId, normalized, normalizedBaseUrl == null ? "内置" : normalizedBaseUrl);
+    }
+
+    private static final int MAX_CUSTOM_MODEL_ID_LENGTH = 128;
+    private static final int MAX_CUSTOM_MODELS = 50;
+
+    /**
+     * 归一化用户手填的自定义模型 ID：支持中英文逗号与换行分隔，逐项去空白、过滤空串、保序去重；
+     * 单个 ID 不超过 128 字符、每个 Key 最多 50 个；全空归一化为 null，便于清空已有配置。
+     */
+    public String normalizeCustomModels(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (String part : raw.split("[,\uFF0C\r\n]+")) {
+            String id = part.trim();
+            if (id.isEmpty()) {
+                continue;
+            }
+            if (id.length() > MAX_CUSTOM_MODEL_ID_LENGTH) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "自定义模型 ID 不能超过 " + MAX_CUSTOM_MODEL_ID_LENGTH + " 个字符");
+            }
+            if (id.chars().anyMatch(ch -> Character.isWhitespace(ch)
+                    || Character.isSpaceChar(ch) || Character.isISOControl(ch))) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "自定义模型 ID 不能包含空白或控制字符");
+            }
+            ids.add(id);
+        }
+        if (ids.isEmpty()) {
+            return null;
+        }
+        if (ids.size() > MAX_CUSTOM_MODELS) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "自定义模型最多 " + MAX_CUSTOM_MODELS + " 个");
+        }
+        return String.join(",", ids);
+    }
+
+    /** 解析落库的自定义模型 ID；空或历史脏数据返回空列表，保序去重。 */
+    public List<String> parseCustomModels(String stored) {
+        if (stored == null || stored.isBlank()) {
+            return List.of();
+        }
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (String part : stored.split("[,\uFF0C\r\n]+")) {
+            String id = part.trim();
+            if (!id.isEmpty()) {
+                ids.add(id);
+            }
+        }
+        return List.copyOf(ids);
     }
 
     /** 兼容旧数据：历史行可能以小写 provider 保存，先按归一化名查，再按原文兜底 */

@@ -8,12 +8,12 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B5e 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d `93a3090` shell 三级命令策略与审批卡打磨、B5e 时间线扁平化 / 设置页去噪 / 提示词微调）。B5e 位于当前分支 HEAD，已通过完整门禁并更新本文档；下一步按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6a（尚未开始），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
+- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B6a 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d `93a3090` shell 三级命令策略与审批卡打磨、B5e 时间线扁平化 / 设置页去噪 / 提示词微调、B6a 自定义模型 ID + SQLite V2 + KeysView 联调）。B6a 位于当前分支 HEAD，已通过完整门禁并更新本文档；下一步按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6b（工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
-  - 后端 `mvn test`：**1333 tests / 0 failures / 0 errors / 14 skipped**（2026-12-31 B5e 门禁，`BUILD SUCCESS`；含 `PromptCatalogTest` 7、`RuntimeEvalGate` 1）；
-  - 前端 Vitest：**34 files / 244 passed**（B5e 门禁，含对比度 18、styleGuard 2；styleGuard 基线未上调：hex 33 / radius 27 / font-size 44）；
-  - Playwright：**65 passed / 1 skipped / 0 failed / 0 flaky**（B5e 全量 `--retries=0`，`E2E_CHANNEL=chrome`；受影响暗/浅视觉基线已重生成并核验）；
+  - 后端 `mvn test`：**1341 tests / 0 failures / 0 errors / 14 skipped**（2026-12-31 B6a 门禁，`BUILD SUCCESS`；含 `FlywaySqliteBaselineAcceptanceTest` 3、`ApiKeyServiceTest` 18、`SettingsControllerModelsTest` 9、`PromptCatalogTest` 7、`RuntimeEvalGate` 1）；
+  - 前端 Vitest：**35 files / 247 passed**（B6a 门禁，含对比度 18、styleGuard 2、KeysView 3；styleGuard 基线未上调：hex 33 / radius 27 / font-size 44，`KeysView.vue` 0 / 0 / 0）；
+  - Playwright：**65 passed / 1 skipped / 0 failed / 0 flaky**（B6a 全量 `--retries=0`，`E2E_CHANNEL=chrome`；V8 暗/浅视觉基线已重生成并核验）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -29,6 +29,13 @@
 - 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-31：B6a 第三方网关自定义模型 ID（分支 feat/ui-redesign，已提交）
+
+- **SQLite V2 增量**：新增 `src/main/resources/db/migration/V2__add_custom_models.sql`，仅执行 `ALTER TABLE user_api_key ADD COLUMN custom_models TEXT;`，`V1__init.sql` 未改动；`FlywaySqliteBaselineAcceptanceTest` 更新为版本 2、共 2 条迁移并校验可空 `TEXT` 列。
+- **后端**：`UserApiKey` 新增 `customModels`；`ApiKeyService.saveApiKey` 保留旧 5 参重载并新增 6 参重载，`normalizeCustomModels` 支持中英文逗号/换行分隔、trim、去重保序、单 ID ≤ 128 字符、上限 50 个、拒绝内部空白控制字符、全空归一为 `null`，`parseCustomModels` 解析回读；`ApiKeyController` 的 POST 接收可选 `customModels`、GET 返回 `customModels`（空为 `null`）；`SettingsController` 对非 `TAVILY` provider 使用 `LinkedHashSet` 合并远端 `/models` 与自定义模型，远端失败/为空仍返回自定义模型且保序去重。
+- **前端**：`api/keys.ts` / `types/api.ts` 补充 `customModels`；`KeysView.vue` 在 Base URL 后新增「自定义模型 ID 可选」多选标签输入（说明：`上游不提供 /models 时手动填写，会与自动拉取的列表合并去重`），Key 列表显示 `自定义 N 个` 标签并支持悬停查看 ID，缺字段优雅降级；`KeysView.test.ts` 3 条单测覆盖标签、表单与保存请求体；`e2e/fixtures/api.ts` 与 `visual-baseline.spec.ts` 同步 V8 断言。
+- **验证**：后端完整 `mvn test` **1341 tests / 0 failures / 0 errors / 14 skipped**；前端 `npm run build` 通过；Vitest **35 files / 247 passed**；Playwright 全量 **65 passed / 1 skipped / 0 failed**；V8 暗/浅视觉基线已重生成并核验对齐；`styleGuard.baseline.json` 未改动，`KeysView.vue` 保持 `0 / 0 / 0`。
 
 ### 2026-12-31：UI 重设计 B5e（分支 feat/ui-redesign，已提交）
 
@@ -189,7 +196,7 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. **UI 重设计（分支 `feat/ui-redesign`）**：B0–B5e 全部验收并提交（B5e 位于当前分支 HEAD）；下一步按 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 **B6a**（第三方网关自定义模型 ID：SQLite V2 + 后端 + KeysView 联调），之后再做 B6b。
+1. **UI 重设计（分支 `feat/ui-redesign`）**：B0–B6a 全部验收并提交（B6a 位于当前分支 HEAD）；下一步按 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 **B6b**（工作区只读 Git 摘要 + Agent 只读 Git 工具 + 标题栏分支微标），之后进入最终封箱。
 2. **0.1.8 发布收尾**：本地未见 `v0.1.8` tag；本轮 12-28 新提交尚未 push。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
 3. **产品评审落地（[新文档](docs/plans/2026-12-28-product-review-and-recommendations.md)）**，建议顺序：
    - P0：统一本地数据目录与附件写入位置（附件目前在 `user.dir/uploads/chat-attachments`，应迁入数据根目录）；冷启动专项优化（本机实测后端 Ready 约 12~13s）；同步 `docs/TESTING.md` 过期信息；
@@ -230,7 +237,7 @@
 
 ## 4. 关键约束与已知踩坑（仍生效）
 
-- **数据库（全环境 SQLite）**：默认 `./data/lunargold.db`（`DB_PATH` 覆盖，dev 用 `./build/dev-db/lunargold.db`），桌面端 `<data-dir>/db/lunargold.db`；非 desktop 由 `SqliteDataDirectoryInitializer` 启动前自动创建父目录；JDBC URL 参数 `journal_mode=WAL&busy_timeout=5000&foreign_keys=on`，连接池 4/1；SQLite 自增主键必须是 `INTEGER PRIMARY KEY`；Hibernate validate 需 `com.capsule.agentkey.config.SqliteDialect`（修正 BIGINT/INTEGER 等价误报）；Flyway 仅 `V1__init.sql` 基线，旧 PG V2~V40 与旧桌面 PG 数据不迁移；旧 trigram 索引已去掉，搜索走 LIKE。若并行子智能体/SSE 偶发 `SQLITE_BUSY_SNAPSHOT`，将连接池调为 1 或 URL 加 `transaction_mode=IMMEDIATE`。
+- **数据库（全环境 SQLite）**：默认 `./data/lunargold.db`（`DB_PATH` 覆盖，dev 用 `./build/dev-db/lunargold.db`），桌面端 `<data-dir>/db/lunargold.db`；非 desktop 由 `SqliteDataDirectoryInitializer` 启动前自动创建父目录；JDBC URL 参数 `journal_mode=WAL&busy_timeout=5000&foreign_keys=on`，连接池 4/1；SQLite 自增主键必须是 `INTEGER PRIMARY KEY`；Hibernate validate 需 `com.capsule.agentkey.config.SqliteDialect`（修正 BIGINT/INTEGER 等价误报）；Flyway 为 `V1__init.sql` 基线 + `V2__add_custom_models.sql` 增量（`user_api_key.custom_models`；已执行迁移文件不得修改内容），旧 PG V2~V40 与旧桌面 PG 数据不迁移；旧 trigram 索引已去掉，搜索走 LIKE。若并行子智能体/SSE 偶发 `SQLITE_BUSY_SNAPSHOT`，将连接池调为 1 或 URL 加 `transaction_mode=IMMEDIATE`。
 - **后端启动期**：`WorkspaceFileService.walService` 的 `@Lazy` 与 `FileBlobStore(@Value String)` 构造器的 `@Autowired` 是 Spring 启动必需，不要移除。
 - **沙箱**：Trae Shell 沙箱不允许写 `%APPDATA%\lunargold`；在沙箱内启动后端会导致 blob 保存失败并触发「保存旧内容快照失败」。真实运行需在沙箱外/授权目录；本地临时评测可把 `AGENT_BLOB_DIR` 指向工作区内（仅测试旁路，不改产品默认）。
 - **WAL 文件保留**：正常完成后按设计保留 `<workspace>/.lunargold/wal/*.json` 审计文件（`FileWriteWalServiceTest` 明确断言）。benchmark 只忽略 `.lunargold/wal` 前缀，**不要整体忽略 `.lunargold`**（会漏掉受保护文件 `.lunargold/verify.json`）。
