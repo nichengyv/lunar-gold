@@ -1,20 +1,33 @@
 <template>
   <div class="lsp-panel">
     <div class="lsp-toolbar">
-      <div v-if="status" class="lsp-runtime">
-        <span v-if="status.node.available" class="lsp-runtime-ok">
-          Node 运行时：{{ status.node.version || '已找到' }}（{{ status.node.path }}）
-        </span>
-        <span v-else class="lsp-runtime-warn">
+      <button
+        v-if="status"
+        class="lsp-env-toggle"
+        :aria-expanded="envOpen ? 'true' : 'false'"
+        @click="envOpen = !envOpen"
+      >
+        <Icon :name="envOpen ? 'chevron-down' : 'chevron-right'" :size="12" />
+        <span>环境信息</span>
+        <span v-if="!status.node.available && !envOpen" class="lsp-runtime-warn">
           <Icon name="alert" :size="12" /> {{ status.node.error || '未找到 Node.js 运行时' }}
         </span>
-        <span class="lsp-runtime-dir">数据目录：{{ status.dataDir }}</span>
-      </div>
+      </button>
       <div class="lsp-header-actions">
         <el-button size="small" :loading="refreshing" @click="refresh">
           {{ refreshing ? '探测中…' : '重新探测' }}
         </el-button>
       </div>
+    </div>
+
+    <div v-if="status && envOpen" class="lsp-env">
+      <span v-if="status.node.available" class="lsp-runtime-ok">
+        Node 运行时：{{ status.node.version || '已找到' }}（{{ status.node.path }}）
+      </span>
+      <span v-else class="lsp-runtime-warn">
+        <Icon name="alert" :size="12" /> {{ status.node.error || '未找到 Node.js 运行时' }}
+      </span>
+      <span class="lsp-runtime-dir">数据目录：{{ status.dataDir }}</span>
     </div>
 
     <div v-if="loading && !status" class="lsp-empty">加载中…</div>
@@ -93,17 +106,6 @@
         </div>
       </div>
 
-      <p class="lsp-footnote">
-        启动时不弹出安装提示；语言服务未安装或调用失败时会自动降级到内置扫描、轻量索引与 javac 诊断，并在工具结果里说明。
-        <el-button link type="primary" size="small" @click="expandInfo = !expandInfo">
-          {{ expandInfo ? '收起说明' : '更多说明' }}
-        </el-button>
-      </p>
-      <div v-if="expandInfo" class="lsp-info">
-        <p>· 内置目录覆盖 TypeScript/JavaScript、Python、Java、Go、Rust；TS/JS 与 Python 支持按需安装，Java/Go/Rust 需本机已有或填写自定义命令。</p>
-        <p>· 自定义命令优先级最高，仅使用此处填写的配置；不会读取仓库内命令配置，也不会执行仓库指定的程序。</p>
-        <p>· 其他语言可在内置项里填写自定义命令，并把扩展名覆盖为对应后缀；启动参数与扩展名留空时使用内置默认值。</p>
-      </div>
     </template>
 
     <el-dialog
@@ -197,7 +199,7 @@ const loading = ref(false);
 const refreshing = ref(false);
 const loadError = ref('');
 const busyId = ref<string | null>(null);
-const expandInfo = ref(false);
+const envOpen = ref(false);
 
 const dialogVisible = ref(false);
 const editing = ref<LspServerStatus | null>(null);
@@ -478,13 +480,30 @@ function errorText(error: unknown) {
   margin-left: auto;
 }
 
-.lsp-runtime {
-  flex: 1;
-  min-width: 0;
+.lsp-env-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+
+.lsp-env-toggle:hover {
+  color: var(--text);
+}
+
+.lsp-env {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  padding-top: 4px;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
   font-size: var(--fs-xs);
   line-height: 1.5;
   color: var(--text-secondary);
@@ -645,28 +664,6 @@ function errorText(error: unknown) {
 
 .lsp-server-actions .el-switch {
   margin-right: var(--space-2);
-}
-
-.lsp-footnote {
-  margin: 0;
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--border-subtle);
-  font-size: var(--fs-xs);
-  line-height: 1.7;
-  color: var(--text-secondary);
-}
-
-.lsp-info {
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  font-size: var(--fs-xs);
-  line-height: 1.7;
-  color: var(--text-secondary);
-  background: var(--surface-2);
-}
-
-.lsp-info p {
-  margin: 0;
 }
 
 .lsp-form {

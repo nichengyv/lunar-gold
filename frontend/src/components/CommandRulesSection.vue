@@ -1,83 +1,78 @@
 <template>
   <section class="cmd-rules">
-    <header class="cmd-head">
-      <h3 class="cmd-title">命令安全规则</h3>
-      <p class="cmd-desc">控制 Agent 可以自动执行的终端命令；修改后点击保存生效</p>
-    </header>
+    <button
+      class="cmd-rules-toggle"
+      :aria-expanded="open ? 'true' : 'false'"
+      @click="open = !open"
+    >
+      <span>高级：命令允许 / 拒绝规则</span>
+      <Icon :name="open ? 'chevron-down' : 'chevron-right'" :size="12" />
+    </button>
 
-    <div v-if="loading" class="cmd-loading">加载中…</div>
+    <div v-if="open" class="cmd-body">
+      <div v-if="loading" class="cmd-loading">加载中…</div>
 
-    <div v-else-if="loadError" class="cmd-load-error">
-      <span class="cmd-error">{{ loadError }}</span>
-      <el-button text @click="load">重试</el-button>
-    </div>
-
-    <template v-else>
-      <div class="cmd-row">
-        <span class="cmd-label">执行模式</span>
-        <el-tooltip effect="light" :content="modeHint" placement="top">
-          <span class="cmd-mode">{{ state?.mode || '—' }}</span>
-        </el-tooltip>
+      <div v-else-if="loadError" class="cmd-load-error">
+        <span class="cmd-error">{{ loadError }}</span>
+        <el-button text @click="load">重试</el-button>
       </div>
 
-      <p v-if="state && !state.shellMode" class="cmd-note">当前为受限模式，以下规则在桌面 shell 模式下生效</p>
+      <template v-else>
+        <div class="cmd-field">
+          <label class="cmd-label" for="cmd-allow">允许规则</label>
+          <textarea
+            id="cmd-allow"
+            v-model="allow"
+            class="cmd-textarea cmd-allow"
+            :rows="allowRows"
+            spellcheck="false"
+            placeholder="每行一条；星号只能放在末尾"
+          ></textarea>
+          <p class="cmd-hint cmd-allow-hint">留空用内置白名单；未命中命令将弹窗确认</p>
+        </div>
 
-      <div class="cmd-field">
-        <label class="cmd-label" for="cmd-allow">允许规则</label>
-        <textarea
-          id="cmd-allow"
-          v-model="allow"
-          class="cmd-textarea cmd-allow"
-          :rows="allowRows"
-          spellcheck="false"
-          placeholder="每行一条；星号只能放在末尾"
-        ></textarea>
-        <p class="cmd-hint cmd-allow-hint">
-          留空使用内置开发工具白名单；命中允许规则的普通命令在自动审批下自动放行，未命中的普通命令会先弹窗请您确认；拒绝规则始终拦截
-        </p>
-      </div>
+        <div class="cmd-field">
+          <label class="cmd-label" for="cmd-deny">拒绝规则</label>
+          <textarea
+            id="cmd-deny"
+            v-model="deny"
+            class="cmd-textarea cmd-deny"
+            :rows="denyRows"
+            spellcheck="false"
+            placeholder="每行一条关键词，如 rm -rf"
+          ></textarea>
+        </div>
 
-      <div class="cmd-field">
-        <label class="cmd-label" for="cmd-deny">拒绝规则</label>
-        <textarea
-          id="cmd-deny"
-          v-model="deny"
-          class="cmd-textarea cmd-deny"
-          :rows="denyRows"
-          spellcheck="false"
-          placeholder="每行一条；星号只能放在末尾"
-        ></textarea>
-      </div>
+        <p v-if="saveError" class="cmd-error cmd-save-error">{{ saveError }}</p>
 
-      <p v-if="saveError" class="cmd-error cmd-save-error">{{ saveError }}</p>
-
-      <div class="cmd-defaults-wrap">
-        <el-button text class="cmd-defaults-toggle" @click="showDefaults = !showDefaults">
-          {{ showDefaults ? '收起内置默认规则' : '查看内置默认规则' }}
-        </el-button>
-        <div v-if="showDefaults" class="cmd-defaults">
-          <div class="cmd-defaults-group">
-            <div class="cmd-defaults-title">内置允许规则</div>
-            <pre class="cmd-defaults-code">{{ (state?.defaultAllow || []).join("\n") || "（无）" }}</pre>
-          </div>
-          <div class="cmd-defaults-group">
-            <div class="cmd-defaults-title">内置拒绝规则</div>
-            <pre class="cmd-defaults-code">{{ (state?.builtinDeny || []).join("\n") || "（无）" }}</pre>
+        <div class="cmd-defaults-wrap">
+          <el-button text class="cmd-defaults-toggle" @click="showDefaults = !showDefaults">
+            {{ showDefaults ? '收起内置默认规则' : '查看内置默认规则' }}
+          </el-button>
+          <div v-if="showDefaults" class="cmd-defaults">
+            <div class="cmd-defaults-group">
+              <div class="cmd-defaults-title">内置允许规则</div>
+              <pre class="cmd-defaults-code">{{ (state?.defaultAllow || []).join("\n") || "（无）" }}</pre>
+            </div>
+            <div class="cmd-defaults-group">
+              <div class="cmd-defaults-title">内置拒绝规则</div>
+              <pre class="cmd-defaults-code">{{ (state?.builtinDeny || []).join("\n") || "（无）" }}</pre>
+            </div>
           </div>
         </div>
-      </div>
 
-      <div class="cmd-actions">
-        <el-button text class="cmd-reset" :disabled="!dirty || saving" @click="reset">恢复</el-button>
-        <el-button
-          type="primary"
-          class="cmd-save"
-          :disabled="!dirty || saving"
-          :loading="saving"
-          @click="save"
-        >保存</el-button>
-      </div>
-    </template>
+        <div class="cmd-actions">
+          <el-button text class="cmd-reset" :disabled="!dirty || saving" @click="reset">恢复</el-button>
+          <el-button
+            type="primary"
+            class="cmd-save"
+            :disabled="!dirty || saving"
+            :loading="saving"
+            @click="save"
+          >保存</el-button>
+        </div>
+      </template>
+    </div>
   </section>
 </template>
 
@@ -86,12 +81,14 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import * as settingsApi from '../api/settings';
 import type { CommandSettingsState } from '../api/settings';
+import Icon from './Icon.vue';
 
 const state = ref<CommandSettingsState | null>(null);
 const loading = ref(false);
 const loadError = ref('');
 const saving = ref(false);
 const saveError = ref('');
+const open = ref(false);
 const showDefaults = ref(false);
 const allow = ref('');
 const deny = ref('');
@@ -99,12 +96,6 @@ const savedAllow = ref('');
 const savedDeny = ref('');
 
 const dirty = computed(() => allow.value !== savedAllow.value || deny.value !== savedDeny.value);
-const modeHint = computed(() => {
-  const s = state.value;
-  if (!s) return '';
-  const modeText = s.shellMode ? '桌面 shell 模式' : '受限模式';
-  return `${modeText} · shell: ${s.shellType || '未知'} · mode: ${s.mode || '未知'}`;
-});
 
 function linesOf(text: string): number {
   return Math.max(1, text.split('\n').length + 1);
@@ -165,46 +156,42 @@ onMounted(load);
   border-top: 1px solid var(--border-subtle);
 }
 
-.cmd-head {
+.cmd-rules-toggle {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
 }
 
-.cmd-title {
-  margin: 0;
-  font-size: var(--fs-sm);
-  font-weight: 600;
+.cmd-rules-toggle:hover {
   color: var(--text);
 }
 
-.cmd-desc,
-.cmd-note,
-.cmd-hint,
-.cmd-loading {
+.cmd-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cmd-loading,
+.cmd-hint {
   margin: 0;
   font-size: var(--fs-xs);
   color: var(--text-tertiary);
 }
 
-.cmd-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
 .cmd-label {
   font-size: var(--fs-sm);
   color: var(--text-secondary);
-}
-
-.cmd-mode {
-  padding: 2px 8px;
-  border-radius: var(--radius-xs);
-  background: var(--surface-3);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
 }
 
 .cmd-field {

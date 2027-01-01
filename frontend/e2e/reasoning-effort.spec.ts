@@ -99,11 +99,17 @@ test('设置页展示命令安全规则，并加载一次命令设置接口', as
   await expect(shortcutTable).not.toContainText('批准当前审批');
   await expect(shortcutTable).not.toContainText('拒绝当前审批');
   await expect(shortcutTable).not.toContainText('切换待审批');
-  await expect(page.getByRole('heading', { name: '命令安全规则' })).toBeVisible();
+  const rulesToggle = page.locator('.cmd-rules-toggle');
+  await expect(rulesToggle).toBeVisible();
+  await expect(rulesToggle).toContainText('高级：命令允许 / 拒绝规则');
+  await expect(rulesToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.cmd-allow')).toHaveCount(0);
+  await rulesToggle.click();
+  await expect(rulesToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('.cmd-mode')).toHaveCount(0);
   await expect(page.locator('.cmd-allow')).toHaveValue('mvn test\nnpm run *');
-  await expect(page.locator('.cmd-mode')).toHaveText('restricted');
-  await expect(page.locator('.cmd-allow-hint')).toContainText('拒绝规则始终拦截');
-  await expect(page.locator('.cmd-allow-hint')).toContainText('未命中的普通命令会先弹窗请您确认');
+  await expect(page.locator('.cmd-deny')).toHaveAttribute('placeholder', '每行一条关键词，如 rm -rf');
+  await expect(page.locator('.cmd-allow-hint')).toHaveText('留空用内置白名单；未命中命令将弹窗确认');
   expect(commandSettingRequests).toBe(1);
   expect(browserErrors).toEqual([]);
 

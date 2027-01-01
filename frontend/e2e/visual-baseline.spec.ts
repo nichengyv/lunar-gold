@@ -349,8 +349,7 @@ for (const theme of THEMES) {
     await expect(page.locator('.message.assistant')).toBeVisible();
     await page.locator('.progress-toggle').click();
     await expect(page.locator('.exec-body')).toBeVisible();
-    await page.locator('.work-details-toggle').click();
-    await expect(page.locator('.work-details')).toBeVisible();
+    await expect(page.locator('.timeline')).toBeVisible();
     await page.locator('.fc-summary').click();
     await expect(page.locator('.file-change-list')).toBeVisible();
     await expect(page.locator('.msg-usage')).toBeVisible();
@@ -444,7 +443,7 @@ for (const theme of THEMES) {
     await expect(page.locator('.composer-bubble')).toBeVisible();
     await snap(page, testInfo, theme, 'V21-review-drawer-pet');
 
-    // V22 设置 → 对话默认 → 命令安全规则：正常态 + 400 错误态
+    // V22 设置 → 对话默认 → 命令安全规则：默认折叠为一行，展开后正常态 + 400 错误态
     await page.setViewportSize(VIEWPORTS.desktop);
     await mockApi(page, { commandSaveError: '规则 "*" 无效：星号不能单独使用' });
     await page.addInitScript((mode: string) => {
@@ -452,14 +451,20 @@ for (const theme of THEMES) {
       localStorage.setItem('themeVersion', '2');
     }, theme);
     await page.goto('/settings?tab=chat');
-    await expect(page.locator('.cmd-rules')).toBeVisible();
-    await page.locator('.cmd-rules').scrollIntoViewIfNeeded();
-    await expect(page.locator('.cmd-mode')).toHaveText('restricted');
+    const rules = page.locator('.cmd-rules');
+    await expect(rules).toBeVisible();
+    await rules.scrollIntoViewIfNeeded();
+    await expect(page.locator('.cmd-rules-toggle')).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('.cmd-allow')).toHaveCount(0);
+    await page.locator('.cmd-rules-toggle').click();
+    await expect(page.locator('.cmd-allow')).toHaveValue('mvn test\nnpm run *');
+    await rules.scrollIntoViewIfNeeded();
     await snap(page, testInfo, theme, 'V22-command-rules');
     await page.locator('.cmd-allow').fill('*');
-    await page.locator('.cmd-rules').getByRole('button', { name: '保存' }).click();
+    await rules.getByRole('button', { name: '保存' }).click();
     await expect(page.locator('.cmd-save-error')).toContainText('星号不能单独使用');
     await expect(page.locator('.cmd-allow')).toHaveValue('*');
+    await rules.scrollIntoViewIfNeeded();
     await snap(page, testInfo, theme, 'V22-command-rules-error');
 
     // V23 侧栏当前会话 ⋯ 菜单展开（含导出为 Markdown）

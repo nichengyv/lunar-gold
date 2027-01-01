@@ -33,7 +33,7 @@
 
     <div v-if="loading" class="mcp-empty">加载中…</div>
     <div v-else-if="servers.length === 0" class="mcp-empty">
-      还没有配置 MCP server。粘贴配置 JSON 即可接入，配置可从 mcp.so 等目录获取。
+      还没有配置扩展工具
     </div>
 
     <div v-for="server in servers" :key="server.id" class="mcp-server">
@@ -99,12 +99,7 @@
             <el-radio-button value="json">粘贴 JSON</el-radio-button>
             <el-radio-button value="form">表单填写</el-radio-button>
           </el-radio-group>
-          <span class="mcp-mode-hint">也可以切到表单逐项填写</span>
         </div>
-
-        <p v-if="isJsonMode" class="mcp-dialog-desc">
-          请从 MCP Server 的介绍页复制配置 JSON（优先使用 npx 或 uvx 配置），粘贴到下方输入框。
-        </p>
 
         <template v-if="isJsonMode">
           <el-input
@@ -120,7 +115,7 @@
           </div>
           <div class="mcp-warning">
             <Icon name="alert" :size="13" />
-            配置前请确认来源，甄别风险。
+            仅添加可信来源，命令将以本机权限执行
           </div>
         </template>
 
@@ -128,12 +123,10 @@
           <label class="mcp-field">
             <span>名称</span>
             <el-input v-model="form.name" placeholder="例如 github、postgres" maxlength="40" />
-            <small>用于工具名前缀，添加后不要随意修改。</small>
           </label>
           <label class="mcp-field">
             <span>命令</span>
             <el-input v-model="form.command" placeholder="例如 npx、uvx、node" />
-            <small>Windows 下 npx / npm / pnpm / yarn 会自动补 .cmd，其他命令请写完整名称。</small>
           </label>
           <label class="mcp-field">
             <span>启动参数</span>
@@ -152,7 +145,7 @@
               :rows="3"
               :placeholder="envPlaceholder"
             />
-            <small>每行一个 KEY=VALUE；值只写不读，保存后不再回显。</small>
+            <small>每行一个 KEY=VALUE（保存后不回显）</small>
           </label>
           <div v-if="editingId != null && existingEnvKeys.length" class="mcp-env-existing">
             已保存：{{ existingEnvKeys.join(', ') }}
@@ -166,7 +159,7 @@
           </label>
           <div class="mcp-warning">
             <Icon name="alert" :size="13" />
-            命令会以当前用户权限在本机执行。只添加可信来源，并要求其通过审批后才会被模型调用。
+            仅添加可信来源，命令将以本机权限执行
           </div>
         </template>
       </div>
@@ -747,11 +740,6 @@ function errorText(error: unknown) {
   flex-wrap: wrap;
 }
 
-.mcp-mode-hint {
-  font-size: var(--fs-xs);
-  color: var(--text-secondary);
-}
-
 .mcp-json-error {
   display: flex;
   align-items: flex-start;
@@ -811,10 +799,4 @@ function errorText(error: unknown) {
   text-decoration: none;
 }
 
-.mcp-dialog-desc {
-  margin: 0;
-  font-size: var(--fs-xs);
-  line-height: 1.6;
-  color: var(--text-secondary);
-}
 </style>

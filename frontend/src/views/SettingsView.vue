@@ -6,14 +6,12 @@
       <template v-if="activeTab === 'chat'">
         <header class="page-head">
           <h1 class="page-title">对话默认</h1>
-          <p class="page-desc">新会话启动时使用的默认参数，不影响已有会话</p>
         </header>
 
         <div class="settings-group">
           <div class="settings-row">
             <div class="row-info">
               <h3 class="row-label">默认模型</h3>
-              <p class="row-desc">新会话默认选中的模型，开始对话后仍可在会话顶部切换</p>
             </div>
             <div class="row-control">
               <el-select
@@ -42,7 +40,7 @@
           <div class="settings-row">
             <div class="row-info">
               <h3 class="row-label">默认工作权限</h3>
-              <p class="row-desc">项目级默认权限优先于此处，工作区设置过的权限会覆盖这里</p>
+              <p class="row-desc">工作区单独设置的权限优先</p>
             </div>
             <div class="row-control">
               <el-radio-group v-model="local.defaultPermission" @change="saveChatDefaults">
@@ -53,12 +51,9 @@
             </div>
           </div>
 
-          <CommandRulesSection />
-
           <div class="settings-row settings-row-stack">
             <div class="row-info">
               <h3 class="row-label">快捷键</h3>
-              <p class="row-desc">常用键盘操作速查</p>
             </div>
             <table class="shortcuts">
               <tbody>
@@ -72,6 +67,8 @@
               </tbody>
             </table>
           </div>
+
+          <CommandRulesSection />
         </div>
       </template>
 
@@ -79,7 +76,6 @@
       <template v-else-if="activeTab === 'models'">
         <header class="page-head">
           <h1 class="page-title">模型服务</h1>
-          <p class="page-desc">配置 API Key，保存后新对话即可使用对应模型</p>
         </header>
         <KeysView />
       </template>
@@ -88,7 +84,7 @@
       <template v-else-if="activeTab === 'rules'">
         <header class="page-head">
           <h1 class="page-title">Agent 指令</h1>
-          <p class="page-desc">为所有会话或单个工作区补充项目约定与行为约束</p>
+          <p class="page-desc">为所有会话或单个工作区补充约定</p>
         </header>
         <RulesPanel />
       </template>
@@ -103,7 +99,6 @@
           <div class="settings-row">
             <div class="row-info">
               <h3 class="row-label">启用扩展工具</h3>
-              <p class="row-desc">关掉后仅使用内置工具；通常保持开启即可</p>
             </div>
             <div class="row-control row-control-end">
               <el-switch
@@ -133,14 +128,12 @@
       <template v-else-if="activeTab === 'appearance'">
         <header class="page-head">
           <h1 class="page-title">外观</h1>
-          <p class="page-desc">自定义界面主题和字体大小</p>
         </header>
 
         <div class="settings-group">
           <div class="settings-row">
             <div class="row-info">
               <h3 class="row-label">主题</h3>
-              <p class="row-desc">暗色与浅色即时切换</p>
             </div>
             <div class="row-control">
               <div class="theme-options">
@@ -167,7 +160,6 @@
           <div class="settings-row">
             <div class="row-info">
               <h3 class="row-label">字体大小</h3>
-              <p class="row-desc">仅作用于会话内容，范围 12–18px，默认 14px</p>
             </div>
             <div class="row-control">
               <div class="font-size-row">
@@ -189,7 +181,6 @@
           <div class="settings-row">
             <div class="row-info">
               <h3 class="row-label">消息密度</h3>
-              <p class="row-desc">紧凑档缩小工具调用行与表格内边距</p>
             </div>
             <div class="row-control">
               <el-radio-group
@@ -206,7 +197,7 @@
           <div class="settings-row">
             <div class="row-info">
               <h3 class="row-label">减少动效</h3>
-              <p class="row-desc">默认跟随系统设置；开启后关闭过渡动画与平滑滚动</p>
+              <p class="row-desc">关闭界面过渡动画</p>
             </div>
             <div class="row-control">
               <el-switch
@@ -276,7 +267,6 @@
       <template v-else-if="activeTab === 'about'">
         <header class="page-head">
           <h1 class="page-title">应用信息</h1>
-          <p class="page-desc">查看当前应用版本</p>
         </header>
 
         <div class="settings-group">

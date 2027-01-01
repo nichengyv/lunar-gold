@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest';
 import type { ToolInvocation } from '../types/api';
 import {
   buildExecutionGroups,
-  buildThoughtMonologue,
   commandPurpose,
   currentActionText,
   readRangeLabel,
   settleRunningTools,
-  toolActionSummary,
   toolGroupLabel
 } from './executionTimeline';
 import type { PendingApproval } from '../types/api';
@@ -16,61 +14,7 @@ function tool(name: string, status: ToolInvocation['status'] = 'success', args =
   return { name, args, status };
 }
 
-describe('toolActionSummary 执行摘要', () => {
-  it('按文件、搜索、目录、命令、联网聚合计数', () => {
-    const tools = [
-      tool('read_file'),
-      tool('read_file'),
-      tool('edit_file'),
-      tool('write_file'),
-      tool('edit_files', 'success', JSON.stringify({ edits: [{ path: 'a' }, { path: 'b' }] })),
-      tool('search_files'),
-      tool('find_files'),
-      tool('find_references'),
-      tool('repo_map'),
-      tool('list_dir'),
-      tool('run_command'),
-      tool('web_search'),
-      tool('mcp_demo_read')
-    ];
-
-    expect(toolActionSummary(tools)).toBe(
-      '已读取 2 个文件，编辑 4 个文件，搜索代码 1 次，按文件名查找 1 次，查找引用 1 次，查看结构 1 次，查看 1 次目录，执行 1 条命令，联网 1 次，调用 1 次外部工具'
-    );
-  });
-
-  it('失败调用不计入，纯对话工具返回空串', () => {
-    expect(toolActionSummary([tool('read_file', 'error'), tool('calculator')])).toBe('');
-    expect(toolActionSummary(undefined)).toBe('');
-  });
-
-  it('读取文件数按去重路径统计', () => {
-    const tools = [
-      tool('read_file', 'success', '{"path":"a.java","offset":1,"limit":20}'),
-      tool('read_file', 'success', '{"path":"a.java","offset":21,"limit":20}'),
-      tool('read_file', 'success', '{"path":"b.java"}')
-    ];
-    expect(toolActionSummary(tools)).toBe('已读取 2 个文件');
-  });
-});
-
-describe('思考链与工作详情文案', () => {
-  it('优先使用模型真实思考，没有时按计划与工具轨迹合成', () => {
-    expect(buildThoughtMonologue({
-      reasoning: '模型真实思考',
-      tools: [tool('read_file', 'success', '{"path":"a.java"}')]
-    })).toBe('模型真实思考');
-
-    const fallback = buildThoughtMonologue({
-      thinking: '准备阶段：确认工作区结构',
-      plan: { steps: [{ id: 's1', title: '梳理执行模式', status: 'completed' }] } as never,
-      tools: [tool('read_file', 'success', '{"path":"a.java"}')]
-    });
-    expect(fallback).toContain('准备阶段：确认工作区结构');
-    expect(fallback).toContain('执行计划：1. 梳理执行模式');
-    expect(fallback).toContain('本轮已读取 1 个文件，最后给出回答');
-  });
-
+describe('命令目的与分组文案', () => {
   it('读取范围、命令目的与分组文案', () => {
     const rangeTool = tool('read_file', 'success', '{"path":"a.java","offset":215,"limit":60}');
     expect(readRangeLabel(rangeTool)).toBe('第 215-274 行');
@@ -93,9 +37,31 @@ describe('思考链与工作详情文案', () => {
       ]
     });
     const items = groups[0].items;
-    expect(items.every((item) => item.kind === 'tool-group')).toBe(true);
+    expect(items).toHaveLength(2);
+    expect(items[0].kind).toBe('tool-group');
     expect(toolGroupLabel(items[0])).toBe('已读取 1 个文件（2 次）');
-    expect(toolGroupLabel(items[1])).toBe('执行 1 条命令');
+    // 单条命令不再收成「执行 1 条命令」分组，直接平铺为工具行
+    expect(items[1].kind).toBe('tool');
+    expect(items[1].tool?.name).toBe('run_command');
+  });
+
+  it('同类工具达到 2 条才合并分组，单条保持平铺', () => {
+    const single = buildExecutionGroups({
+      tools: [tool('run_command', 'success', '{"command":"mvn test"}')]
+    });
+    expect(single[0].items).toHaveLength(1);
+    expect(single[0].items[0].kind).toBe('tool');
+    expect(single[0].items[0].tool?.name).toBe('run_command');
+
+    const pair = buildExecutionGroups({
+      tools: [
+        tool('run_command', 'success', '{"command":"mvn test"}'),
+        tool('run_command', 'success', '{"command":"npm run build"}')
+      ]
+    });
+    expect(pair[0].items).toHaveLength(1);
+    expect(pair[0].items[0].kind).toBe('tool-group');
+    expect(toolGroupLabel(pair[0].items[0])).toBe('执行 2 条命令');
   });
 });
 

@@ -52,7 +52,6 @@
         <div class="key-row-field">
           <div class="field-info">
             <label class="field-label" for="key-provider">服务商</label>
-            <p class="field-hint">选择或输入服务商名称</p>
           </div>
           <div class="field-control field-control-short">
             <el-select
@@ -62,7 +61,7 @@
               allow-create
               default-first-option
               class="full-width"
-              placeholder="选择或输入服务商名称"
+              placeholder="选择服务商"
             >
               <el-option v-for="p in providerOptions" :key="p" :label="p" :value="p" />
             </el-select>
@@ -72,7 +71,6 @@
         <div class="key-row-field">
           <div class="field-info">
             <label class="field-label" for="key-api-key">API Key</label>
-            <p class="field-hint">只保存在本机配置中，不会上传到外部服务</p>
           </div>
           <div class="field-control">
             <el-input
@@ -110,7 +108,6 @@
         <div class="key-row-field">
           <div class="field-info">
             <label class="field-label" for="key-alias">别名 <span class="optional">可选</span></label>
-            <p class="field-hint">用于在对话页区分多个 Key</p>
           </div>
           <div class="field-control field-control-short">
             <el-input v-model.trim="alias" id="key-alias" type="text" placeholder="例如：个人账号 / 公司代理" />

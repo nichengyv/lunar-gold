@@ -5,39 +5,28 @@
       <span v-if="isActive" class="steps-spinner"></span>
       <Icon v-else name="sparkles" :size="13" />
       <span class="progress-text" :title="summaryText">{{ summaryText }}</span>
-      <span v-if="actionSummary" class="progress-actions" :title="actionSummary">{{ actionSummary }}</span>
-      <span class="steps-chevron">{{ open ? '收起' : '查看思考链' }}</span>
+      <Icon class="steps-chevron" :name="open ? 'chevron-down' : 'chevron-right'" :size="12" />
     </button>
 
     <div v-if="open" class="progress-body exec-body">
-      <!-- 区域一：简要思考与决策独白；模型返回真实思考时优先展示，否则按执行轨迹合成 -->
-      <div class="exec-thought">
-        <div class="exec-thought-head">
+      <!-- 仅在真实模型思考或准备阶段提示存在时展示思考区，不再合成假总结 -->
+      <div v-if="hasThinking" class="exec-thought">
+        <div v-if="hasModelReasoning" class="exec-thought-head">
           <Icon name="sparkles" :size="12" />
           <span>思考过程</span>
-          <span v-if="!hasModelReasoning" class="exec-thought-hint">基于执行轨迹的简要总结</span>
         </div>
         <!-- 准备阶段提示（截图转写、引用历史会话等），不是模型推理 -->
         <div v-if="thinkingParagraphs.length" class="exec-prep">
           <div v-for="(p, i) in thinkingParagraphs" :key="i" class="exec-prep-line">{{ p }}</div>
         </div>
         <div
-          class="thinking-content progress-thinking exec-reasoning-text exec-monologue"
-          :class="{ 'is-live': isActive && hasModelReasoning }"
-        >{{ thoughtMonologue }}</div>
+          v-if="hasModelReasoning"
+          class="thinking-content progress-thinking exec-reasoning-text"
+          :class="{ 'is-live': isActive }"
+        >{{ props.msg.reasoning }}</div>
       </div>
 
-      <!-- 区域二入口：无边框按钮，点击后才展示工作过程 -->
-      <button
-        class="work-details-toggle"
-        :aria-expanded="workOpen ? 'true' : 'false'"
-        @click="toggleWork"
-      >
-        <span>工作详情</span>
-        <Icon :name="workOpen ? 'chevron-down' : 'chevron-right'" :size="12" />
-      </button>
-
-      <div v-if="workOpen" class="timeline work-details">
+      <div class="timeline">
         <!-- 计划是骨架：每一步一个分组，工具与子任务挂在对应步骤下 -->
         <div v-for="group in groups" :key="group.key" class="exec-group" :class="'is-' + (group.status ?? 'other')">
           <div v-if="group.title" class="exec-group-head">
@@ -73,6 +62,10 @@
                   />
                 </button>
                 <div v-if="toolOpen[item.key] && hasToolDetail(item.tool)" class="step-detail">
+                  <div v-if="item.tool.name === 'run_command'" class="step-detail-row">
+                    <span class="step-detail-label">为什么执行</span>
+                    <span class="step-detail-text">{{ commandPurpose(item.tool, msg.plan) }}</span>
+                  </div>
                   <div v-if="stepParams(item.tool)" class="step-detail-row">
                     <span class="step-detail-label">参数</span>
                     <span class="step-detail-text">{{ stepParams(item.tool) }}</span>
@@ -122,14 +115,14 @@
                         :size="11"
                       />
                     </button>
-                    <div v-if="t.name === 'run_command'" class="tool-group-purpose">
-                      <span class="tool-group-purpose-label">为什么执行</span>
-                      <span class="tool-group-purpose-text">{{ commandPurpose(t, msg.plan) }}</span>
-                    </div>
                     <div
                       v-if="toolOpen[groupItemKey(item.key, idx)] && hasToolDetail(t)"
                       class="step-detail is-nested"
                     >
+                      <div v-if="t.name === 'run_command'" class="step-detail-row">
+                        <span class="step-detail-label">为什么执行</span>
+                        <span class="step-detail-text">{{ commandPurpose(t, msg.plan) }}</span>
+                      </div>
                       <div v-if="stepParams(t)" class="step-detail-row">
                         <span class="step-detail-label">参数</span>
                         <span class="step-detail-text">{{ stepParams(t) }}</span>
@@ -276,7 +269,6 @@ import type { ExecutionItem } from '../utils/executionTimeline';
 import {
   buildExecutionGroups,
   buildTailNodes,
-  buildThoughtMonologue,
   commandPurpose,
   compactionGroupSummary,
   compactionSummary,
@@ -293,7 +285,6 @@ import {
   subtaskRoleLabel,
   subtaskStatusLabel,
   subtaskTone,
-  toolActionSummary,
   toolGroupLabel,
   toolGroupStatus,
   verifySummary
@@ -305,12 +296,13 @@ const props = defineProps<{ msg: UiMessage }>();
 const groups = computed(() => buildExecutionGroups(props.msg));
 const tailNodes = computed(() => buildTailNodes(props.msg));
 const thinkingParagraphs = computed(() => splitThoughtParagraphs(props.msg.thinking));
+const hasModelReasoning = computed(() => !!props.msg.reasoning?.trim());
+const hasThinking = computed(() => hasModelReasoning.value || thinkingParagraphs.value.length > 0);
 const hasAnything = computed(
   () =>
     groups.value.some((group) => group.items.length > 0 || !!group.title)
     || tailNodes.value.length > 0
-    || !!props.msg.reasoning
-    || thinkingParagraphs.value.length > 0
+    || hasThinking.value
 );
 
 const interrupted = computed(() => !!props.msg.failed || !!props.msg.stopped);
@@ -342,64 +334,30 @@ function groupStatusText(item: ExecutionItem): string {
 // 运行中默认展开、完成后默认收起；用户手动点过之后不再被自动状态覆盖
 const open = ref(isActive.value);
 const userToggled = ref(false);
-// 工作详情：运行中默认展开便于看进度，完成后折叠，需点「工作详情」按钮再展开
-const workOpen = ref(isActive.value);
-const userToggledWork = ref(false);
 watch(isActive, (active) => {
   if (!userToggled.value) open.value = active;
-  if (!userToggledWork.value) workOpen.value = active;
 });
 function toggleOpen() {
   userToggled.value = true;
   open.value = !open.value;
 }
-function toggleWork() {
-  userToggledWork.value = true;
-  workOpen.value = !workOpen.value;
-}
 
-// 运行中的实时计时统一放在聊天区三点打字动画后；时间线只在结束后展示总耗时;
-
-const statusText = computed(() => {
-  if (isActive.value) return '执行中';
-  // 只分已完成 / 未完成：停止、失败、未验证与未完成都算未完成
-  if (props.msg.stopped || props.msg.failed) return '未完成';
-  if (props.msg.completion?.status === 'COMPLETED') return '已完成';
-  if (props.msg.completion) return '未完成';
-  return '已完成';
-});
-
-// 结束后固定展示本轮总耗时；运行中不显示实时时间（实时计时在三点打字动画后）
-const durationText = computed(() => (
-  isActive.value ? '' : formatDuration(props.msg.durationMs)
-));
-
-const summaryText = computed(() =>
-  durationText.value ? `${statusText.value} · ${durationText.value}` : statusText.value
+// 运行中的实时计时统一放在聊天区三点打字动画后；时间线只在结束后展示总耗时
+const incomplete = computed(
+  () => interrupted.value || (!!props.msg.completion && props.msg.completion.status !== 'COMPLETED')
 );
 
-/** 文件/命令/联网操作的聚合摘要，不展开也能看到这一步做了什么 */
-const actionSummary = computed(() => toolActionSummary(props.msg.tools));
-
-const hasModelReasoning = computed(() => !!props.msg.reasoning?.trim());
-
-/** 运行中只露推理末尾，避免外层摘要被长思考撑高 */
-const reasoningTail = computed(() => {
-  const text = props.msg.reasoning ?? '';
-  return text.length > 400 ? `…${text.slice(-400)}` : text;
+// 结束后固定展示本轮总耗时；运行中不显示实时时间（实时计时在三点打字动画后）
+const durationText = computed(() => {
+  if (isActive.value) return '';
+  return formatDuration(props.msg.durationMs).replace(/(\d+)(?=[秒分])/g, '$1 ');
 });
 
-/** 区域一内容：模型真实思考优先（运行中只露末尾），没有则按计划与工具轨迹合成简要总结 */
-const thoughtMonologue = computed(() => {
-  if (isActive.value && hasModelReasoning.value) return reasoningTail.value;
-  return buildThoughtMonologue({
-    reasoning: props.msg.reasoning,
-    thinking: props.msg.thinking,
-    streaming: isActive.value,
-    tools: props.msg.tools ?? [],
-    subtasks: props.msg.subtasks,
-    plan: props.msg.plan
-  });
+const summaryText = computed(() => {
+  if (isActive.value) return '执行中';
+  const duration = durationText.value;
+  if (incomplete.value) return duration ? `未完成 · ${duration}` : '未完成';
+  return duration ? `用时 ${duration}` : '执行过程';
 });
 
 /** 工具行展开状态：按 item.key 记录，避免切会话后串台 */
@@ -415,7 +373,7 @@ function toggleTail(key: string) {
 }
 
 function hasToolDetail(tool: ToolInvocation): boolean {
-  return !!(stepParams(tool) || stepOutput(tool));
+  return tool.name === 'run_command' || !!(stepParams(tool) || stepOutput(tool));
 }
 
 function groupItemKey(groupKey: string, index: number): string {
@@ -787,21 +745,6 @@ function subtaskCost(task: SubtaskUpdate): string {
   white-space: nowrap;
 }
 
-/* 文件/命令操作的聚合摘要：和状态、耗时同一行，窄窗下可换行 */
-.progress-actions {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-}
-
-.progress-actions::before {
-  content: '·';
-  margin: 0 6px;
-}
-
 .exec-body {
   display: flex;
   flex-direction: column;
@@ -943,18 +886,7 @@ function subtaskCost(task: SubtaskUpdate): string {
   color: var(--text-secondary);
 }
 
-.exec-monologue {
-  max-height: 240px;
-  overflow-y: auto;
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  line-height: 1.6;
-  font-size: var(--fs-sm);
-}
-
-.exec-monologue.is-live {
+.exec-reasoning-text.is-live {
   max-height: 120px;
   overflow: hidden;
   color: var(--text-tertiary);
@@ -966,36 +898,6 @@ function subtaskCost(task: SubtaskUpdate): string {
   gap: 6px;
   color: var(--text-secondary);
   font-size: var(--fs-xs);
-}
-
-.exec-thought-hint {
-  color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-}
-
-/* 区域二入口：无边框按钮 */
-.work-details-toggle {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 0;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--fs-xs);
-  cursor: pointer;
-}
-
-.work-details-toggle:hover {
-  color: var(--primary);
-}
-
-.work-details {
-  display: flex;
-  flex-direction: column;
-  gap: var(--density-gap);
 }
 
 /* 准备阶段提示 */
@@ -1060,25 +962,6 @@ function subtaskCost(task: SubtaskUpdate): string {
   color: var(--text-tertiary);
   font-size: var(--fs-xs);
   white-space: nowrap;
-}
-
-.tool-group-purpose {
-  display: flex;
-  gap: 6px;
-  margin: 0 4px 2px 10px;
-  font-size: var(--fs-xs);
-  line-height: 1.45;
-  color: var(--text-tertiary);
-}
-
-.tool-group-purpose-label {
-  flex-shrink: 0;
-  color: var(--text-secondary);
-}
-
-.tool-group-purpose-text {
-  min-width: 0;
-  word-break: break-word;
 }
 
 .step-detail.is-nested {

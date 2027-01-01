@@ -8,12 +8,12 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B5d 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d shell 三级命令策略与审批卡打磨）。B5d 位于当前分支 HEAD，已通过完整门禁并更新本文档；下一步按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6（尚未开始），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
+- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B5e 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d `93a3090` shell 三级命令策略与审批卡打磨、B5e 时间线扁平化 / 设置页去噪 / 提示词微调）。B5e 位于当前分支 HEAD，已通过完整门禁并更新本文档；下一步按 [2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6a（尚未开始），详见 [docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
 - 最近验证：
-  - 后端 `mvn test`：**1333 tests / 0 failures / 0 errors / 14 skipped**（2026-12-31 B5d 门禁，`BUILD SUCCESS`）；
-  - 前端 Vitest：**34 files / 246 passed**（B5d 门禁，含对比度 18、styleGuard 2；styleGuard 基线未上调：hex 33 / radius 27 / font-size 44）；
-  - Playwright：**65 passed / 1 skipped / 0 failed / 0 flaky**（B5d 全量 `--retries=0`，`E2E_CHANNEL=chrome`）；
+  - 后端 `mvn test`：**1333 tests / 0 failures / 0 errors / 14 skipped**（2026-12-31 B5e 门禁，`BUILD SUCCESS`；含 `PromptCatalogTest` 7、`RuntimeEvalGate` 1）；
+  - 前端 Vitest：**34 files / 244 passed**（B5e 门禁，含对比度 18、styleGuard 2；styleGuard 基线未上调：hex 33 / radius 27 / font-size 44）；
+  - Playwright：**65 passed / 1 skipped / 0 failed / 0 flaky**（B5e 全量 `--retries=0`，`E2E_CHANNEL=chrome`；受影响暗/浅视觉基线已重生成并核验）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
@@ -29,6 +29,14 @@
 - 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘。
 
 ## 1. 近期完成（不要重做）
+
+### 2026-12-31：UI 重设计 B5e（分支 feat/ui-redesign，已提交）
+
+- **执行时间线精简扁平化**：`ExecutionTimeline.vue` 顶栏去掉「已完成」、`actionSummary` 与「查看思考链 / 收起」文字，改为状态文案 + chevron 箭头（运行中 `执行中`、完成 `用时 X 秒` / `执行过程`、中断或失败 `未完成 · X 秒` / `未完成`）；删除「工作详情」二级折叠，展开后直接平铺思考区 + 时间线 + 尾部诊断/验证/压缩；无真实模型推理且无 thinking 准备提示时不展示「思考过程」标题、不合成假总结；`executionTimeline.ts` 删除 `toolActionSummary` / `buildThoughtMonologue`，工具分组阈值改为 ≥ 2，单条工具直接平铺为单行，命令「为什么执行」、参数与结果统一收进点击详情。
+- **设置页文案与布局去噪**：`CommandRulesSection.vue` 收至「对话默认」底部并默认折叠为 `高级：命令允许 / 拒绝规则` 一行，删除执行模式只读行，修正拒绝规则 placeholder 与允许规则说明；`LspServersPanel.vue` 删除底部重复脚注，将 Node 运行时与数据目录收进默认折叠的「环境信息」（Node 不可用时保留提醒）；`McpServersPanel.vue` 压缩空态、弹窗说明、环境变量与风险提示；`SettingsView.vue` / `KeysView.vue` 删除指定冗余副标题，保留 BaseURL 版本前缀、默认工作权限、Agent 指令与语言服务高价值短说明。
+- **系统提示词微调**：`coding/system-v2.md` 将 Java 绑定规范改为语言无关务实表述并删除 LaTeX 输出规范；`tool-notes/terminal-v1.md` 第 3 条改为优先简洁单条命令；同步更新 `prompts/index.json` 两文件 sha256。
+- **测试迁移**：重写 `ExecutionTimeline.test.ts`（9 条）与 `CommandRulesSection.test.ts`，更新 `executionTimeline.test.ts`、`ChatMessage.test.ts`、`execution-summary.spec.ts`、`desktop-sse.spec.ts`、`reasoning-effort.spec.ts`、`visual-baseline.spec.ts`，覆盖新顶栏、扁平展开、分组阈值、默认折叠与环境信息折叠。
+- **验证**：后端完整 `mvn test` **1333 tests / 0 failures / 0 errors / 14 skipped**；前端 `npm run build` 通过；Vitest **34 files / 244 passed**；Playwright 全量 **65 passed / 1 skipped / 0 failed**；受影响暗/浅视觉基线已重生成并人工核验；`styleGuard.baseline.json` 未改动（33 / 27 / 44，只降不升）。
 
 ### 2026-12-31：UI 重设计 B5d（分支 feat/ui-redesign，已提交）
 
@@ -181,7 +189,7 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. **UI 重设计（分支 `feat/ui-redesign`）**：B0–B5b 已验收并提交（B5b `56a5cc5`），B5c 已提交待验收；下一步执行 **B5d**（审批卡文案瘦身 + Shell 命令三级策略），之后按 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 B6。
+1. **UI 重设计（分支 `feat/ui-redesign`）**：B0–B5e 全部验收并提交（B5e 位于当前分支 HEAD）；下一步按 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) 推进 **B6a**（第三方网关自定义模型 ID：SQLite V2 + 后端 + KeysView 联调），之后再做 B6b。
 2. **0.1.8 发布收尾**：本地未见 `v0.1.8` tag；本轮 12-28 新提交尚未 push。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
 3. **产品评审落地（[新文档](docs/plans/2026-12-28-product-review-and-recommendations.md)）**，建议顺序：
    - P0：统一本地数据目录与附件写入位置（附件目前在 `user.dir/uploads/chat-attachments`，应迁入数据根目录）；冷启动专项优化（本机实测后端 Ready 约 12~13s）；同步 `docs/TESTING.md` 过期信息；

@@ -61,7 +61,7 @@ describe('ChatMessage P5-10-3', () => {
       tools: [{ name: 'list_dir', args: '{}', status: 'success' }]
     }));
 
-    expect(wrapper.find('.progress-text').text()).toBe('未完成 · 18秒');
+    expect(wrapper.find('.progress-text').text()).toBe('未完成 · 18 秒');
   });
 
   it('配置类失败在提问气泡左侧给出「去设置」入口', async () => {
@@ -276,9 +276,9 @@ describe('ChatMessage P5-09 工具运行耗时', () => {
       })
     });
     await wrapper.vm.$nextTick();
-    // 成功步骤不再显示「已完成」，只保留进行中/失败；总耗时回到思考链按钮
+    // 成功步骤不再显示「已完成」，只保留进行中/失败；总耗时回到顶栏按钮
     expect(wrapper.find('.step-state').exists()).toBe(false);
-    expect(wrapper.find('.progress-text').text()).toBe('已完成 · 8秒');
+    expect(wrapper.find('.progress-text').text()).toBe('用时 8 秒');
     expect(wrapper.find('.typing-elapsed').exists()).toBe(false);
   });
 });
