@@ -680,6 +680,63 @@ class WorkspaceFileServiceTest {
         assertThrows(BusinessException.class, () -> service.editFiles(workspace.toString(), edits));
     }
 
+    @Test
+    void 编辑CRLF文件时LF入参自动适配且保持CRLF() throws Exception {
+        Path file = workspace.resolve("Crlf.java");
+        Files.writeString(file, "class Crlf {\r\n    void oldName() {}\r\n}\r\n");
+
+        var outcome = service.editFile(workspace.toString(), "Crlf.java",
+                "class Crlf {\n    void oldName() {}",
+                "class Crlf {\n    void newName() {}", false);
+
+        assertEquals(1, outcome.replaced());
+        String content = Files.readString(file);
+        assertEquals("class Crlf {\r\n    void newName() {}\r\n}\r\n", content);
+        assertFalse(content.replace("\r\n", "").contains("\n"), "CRLF 文件改完必须仍是 CRLF");
+    }
+
+    @Test
+    void 批量编辑CRLF文件时LF入参自动适配且保持CRLF() throws Exception {
+        Path file = workspace.resolve("BatchCrlf.java");
+        Files.writeString(file, "class BatchCrlf {\r\n    int a = 1;\r\n    int b = 2;\r\n}\r\n");
+
+        var outcomes = service.editFiles(workspace.toString(), List.of(
+                new WorkspaceFileService.BatchEdit("BatchCrlf.java",
+                        "int a = 1;\n    int b = 2;",
+                        "int a = 10;\n    int b = 20;", false)));
+
+        assertEquals(1, outcomes.size());
+        assertEquals(1, outcomes.get(0).replaced());
+        String content = Files.readString(file);
+        assertEquals("class BatchCrlf {\r\n    int a = 10;\r\n    int b = 20;\r\n}\r\n", content);
+        assertFalse(content.replace("\r\n", "").contains("\n"), "CRLF 文件改完必须仍是 CRLF");
+    }
+
+    @Test
+    void 编辑LF文件时CRLF入参自动适配且保持LF() throws Exception {
+        Path file = workspace.resolve("Lf.java");
+        Files.writeString(file, "class Lf {\n    void oldName() {}\n}\n");
+
+        var outcome = service.editFile(workspace.toString(), "Lf.java",
+                "class Lf {\r\n    void oldName() {}",
+                "class Lf {\r\n    void newName() {}", false);
+
+        assertEquals(1, outcome.replaced());
+        String content = Files.readString(file);
+        assertEquals("class Lf {\n    void newName() {}\n}\n", content);
+        assertFalse(content.contains("\r"), "LF 文件改完必须仍是 LF");
+    }
+
+    @Test
+    void CRLF文件多处匹配仍按唯一匹配语义拒绝() throws Exception {
+        Path file = workspace.resolve("DupCrlf.java");
+        Files.writeString(file, "a\r\nb\r\n---\r\na\r\nb\r\n");
+
+        assertThrows(BusinessException.class, () -> service.editFile(
+                workspace.toString(), "DupCrlf.java", "a\nb", "x", false));
+        assertEquals("a\r\nb\r\n---\r\na\r\nb\r\n", Files.readString(file));
+    }
+
     private boolean createLink(Path link, Path target) {
         try {
             Files.createSymbolicLink(link, target);

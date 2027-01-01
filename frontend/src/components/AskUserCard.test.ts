@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent } from 'vue';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import AskUserCard from './AskUserCard.vue';
@@ -33,8 +34,19 @@ const freeText: UserQuestion & { runId: number } = {
   multiSelect: false
 };
 
+const elButtonStub = defineComponent({
+  name: 'ElButton',
+  inheritAttrs: false,
+  props: { disabled: { type: Boolean, default: false } },
+  emits: ['click'],
+  template: '<button v-bind="$attrs" :disabled="disabled" @click="$emit(\'click\')"><slot /></button>'
+});
+
 function mountCard(question: UserQuestion & { runId: number }) {
-  return mount(AskUserCard, { props: { question } });
+  return mount(AskUserCard, {
+    props: { question },
+    global: { stubs: { 'el-button': elButtonStub } }
+  });
 }
 
 describe('AskUserCard', () => {

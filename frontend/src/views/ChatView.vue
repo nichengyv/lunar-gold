@@ -2,7 +2,7 @@
   <div class="page active chat-page">
     <div class="chat-layout">
       <div class="chat-body">
-        <div class="chat-main">
+        <div ref="mainEl" class="chat-main">
           <FileWalRecoveryBanner v-if="hasLocalWorkspace" />
           <!-- 缩略导航以消息区为定位基准：固定在消息区右侧，不随输入栏变高而移动 -->
           <div class="messages-zone">
@@ -19,10 +19,46 @@
               @retry="chat.reloadCurrentSession()"
               @export-diagnostics="exportDiagnostics"
             />
-            <!-- P5-12-1：空态只留金月标识与一句欢迎，不再堆任务列表与快捷键提示 -->
+            <!-- 空态：保留金月标识；未打开项目时引导选文件夹，已打开时给出仓库感知的任务提示 -->
             <div v-else-if="chat.messages.length === 0" class="chat-empty">
               <span class="chat-empty-mark" aria-hidden="true"><Icon name="logo" :size="46" /></span>
-              <p class="chat-empty-greeting">您好，想和金月聊些什么</p>
+              <template v-if="hasLocalWorkspace && !hasOpenedProject">
+                <p class="chat-empty-title">还没有打开项目文件夹</p>
+                <p class="chat-empty-desc">选择一个项目文件夹，金月就能读取代码、修改文件并运行验证。</p>
+                <button
+                  class="chat-empty-cta"
+                  :disabled="pickingProject"
+                  @click="openProjectFolder"
+                >
+                  <Icon name="folder" :size="15" />
+                  {{ pickingProject ? '等待选择…' : '打开项目文件夹' }}
+                </button>
+              </template>
+              <template v-else>
+                <p class="chat-empty-title">在「{{ currentWorkspaceName }}」里做什么？</p>
+                <div
+                  v-if="repoHints.length"
+                  class="chat-empty-hints"
+                  role="list"
+                  aria-label="可以这样开始"
+                >
+                  <button
+                    v-for="hint in repoHints"
+                    :key="hint"
+                    class="chat-empty-hint"
+                    role="listitem"
+                    :title="`填入输入框：${hint}`"
+                    @click="fillHint(hint)"
+                  >{{ hint }}</button>
+                </div>
+              </template>
+              <button
+                v-if="modelsLoaded && modelOptions.length === 0"
+                class="chat-empty-config"
+                @click="goConfigureModel"
+              >
+                还没有配置模型服务，去配置 →
+              </button>
             </div>
             <!-- data-msg-id 供全文搜索定位：点击侧栏「正文命中」后滚动到具体那一条 -->
             <template v-else>
@@ -94,7 +130,7 @@
             :class="{ 'is-flashing': approvalFlash }"
           >
             <div v-if="activeApprovals.length > 1" class="approval-queue-head">
-              <Icon name="shield" :size="12" />
+              <Icon name="shield" :size="12" class="approval-queue-shield" />
               <span>待审批 {{ activeApprovals.length }} 项</span>
               <button
                 v-if="batchableApprovals.length >= 2"
@@ -104,7 +140,6 @@
               >
                 允许全部低风险（{{ batchableApprovals.length }}）
               </button>
-              <span class="approval-queue-hint">J/K 切换 · A 允许 / D 拒绝</span>
             </div>
             <div class="approval-queue-body">
               <ApprovalCard
@@ -112,8 +147,8 @@
                 :key="a.approvalId"
                 :approval="a"
                 :data-approval-id="a.approvalId"
-                :shortcut-active="a.approvalId === selectedApprovalId"
-                :selected="a.approvalId === selectedApprovalId"
+                :primary-action="activeApprovals.length === 1 || a.approvalId === selectedApprovalId"
+                :selected="activeApprovals.length > 1 && a.approvalId === selectedApprovalId"
                 @select="selectApproval(a.approvalId)"
               />
             </div>
@@ -136,21 +171,42 @@
           </div>
 
           <div class="composer-area">
-            <!-- 待审查入口与输入框同排；展开后文件抽屉向入口右侧延伸 -->
-            <PendingChangesCard v-if="hasLocalWorkspace" />
-            <div
-              class="input-bar composer-dock"
-              :class="composerExpanded ? 'is-expanded' : 'is-collapsed'"
-            >
-            <ComposerFace :expanded="composerExpanded" @toggle="toggleComposer" />
-            <div v-if="composerExpanded" id="chat-composer-bubble" class="composer-bubble">
-            <!-- 未配置 Key：输入框整体换成配置引导，避免用户输入后才被拦下 -->
+            <!-- 待审查入口固定在底部；桌宠只携带输入气泡移动 -->
+            <div ref="reviewDockEl" class="review-dock">
+              <PendingChangesCard v-if="hasLocalWorkspace" />
+            </div>
+          </div>
+
+          <!-- 桌宠输入区：应用内自由拖动，拖动时气泡收起、松手展开 -->
+          <ComposerFace
+            class="pet-dock"
+            :style="petStyle"
+            :expanded="composerExpanded"
+            :state="petState"
+            :dragging="petDragging"
+            @toggle="onPetToggle"
+            @pointerdown="onPetPointerDown"
+          />
+          <div
+            v-if="composerExpanded && !petDragging"
+            id="chat-composer-bubble"
+            ref="bubbleEl"
+            class="composer-bubble"
+            :class="bubbleLayout.cls"
+            :style="bubbleStyle"
+          >
             <button
-              v-if="modelsLoaded && modelOptions.length === 0"
-              class="model-setup-hint"
-              @click="goConfigureModel"
-            >你还没有配置 key 哦，点击开始配置你的模型</button>
-            <template v-else>
+              v-if="resizeCorner"
+              type="button"
+              class="composer-resize-grip"
+              :class="`is-${resizeCorner}`"
+              tabindex="-1"
+              title="拖动调整气泡大小，双击恢复默认"
+              aria-label="拖动调整输入气泡大小，双击恢复默认"
+              @pointerdown.stop="onBubbleResizeStart"
+              @dblclick.stop="onBubbleResizeReset"
+              @click.stop
+            ></button>
             <!-- 上排：textarea + 右侧紧凑按钮 -->
             <div class="input-bar-row-top">
               <div
@@ -222,7 +278,7 @@
                   ref="inputEl"
                   v-model="inputText"
                   rows="1"
-                  :placeholder="chat.pendingUserQuestion ? '输入回答…' : '输入消息…'"
+                  :placeholder="composerPlaceholder"
                   title="输入消息；/ 查看命令；@ 引用文件或会话"
                   @keydown="onKeydown"
                   @input="autoResize"
@@ -274,6 +330,7 @@
                   v-else
                   :to="{ path: '/settings', query: { tab: 'models' } }"
                   class="chat-pill chat-pill-btn model-picker"
+                  :class="{ 'needs-setup': modelsLoaded }"
                   title="尚未配置模型，前往 设置 → 模型服务 添加 API Key"
                 >
                   <Icon name="cpu" :size="11" /> 配置模型
@@ -288,9 +345,24 @@
                   </span>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="MANUAL">手动审批</el-dropdown-item>
-                      <el-dropdown-item command="AUTO">自动审批</el-dropdown-item>
-                      <el-dropdown-item command="FULL">完全权限</el-dropdown-item>
+                      <el-dropdown-item command="MANUAL">
+                        <span class="permission-option">
+                          <span class="permission-option-title">手动审批</span>
+                          <span class="permission-option-desc">每次修改文件或执行命令前都要你确认</span>
+                        </span>
+                      </el-dropdown-item>
+                      <el-dropdown-item command="AUTO">
+                        <span class="permission-option">
+                          <span class="permission-option-title">自动审批</span>
+                          <span class="permission-option-desc">低风险修改与命令自动放行，高风险仍询问</span>
+                        </span>
+                      </el-dropdown-item>
+                      <el-dropdown-item command="FULL">
+                        <span class="permission-option">
+                          <span class="permission-option-title">完全权限</span>
+                          <span class="permission-option-desc">跳过全部审批，谨慎使用</span>
+                        </span>
+                      </el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -302,9 +374,6 @@
                 </button>
 
               </div>
-            </div>
-            </template>
-            </div>
             </div>
           </div>
         </div>
@@ -352,8 +421,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch, type ComponentPublicInstance } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch, type ComponentPublicInstance } from 'vue';
 import { useRouter } from 'vue-router';
+import { storeToRefs } from 'pinia';
 import { ElMessage } from 'element-plus';
 import { isBatchApprovable, useChatStore } from '../stores/chat';
 import { confirmFullPermission } from '../utils/fullPermission';
@@ -361,7 +431,6 @@ import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
 import * as workspaceApi from '../api/workspace';
 import * as settingsApi from '../api/settings';
-import type { ModelInfo } from '../api/settings';
 import type { UiMessage } from '../types/api';
 import { createFrameThrottle } from '../utils/frameThrottle';
 import { trapTabKey } from '../utils/focusTrap';
@@ -422,6 +491,643 @@ function toggleComposer() {
   focusComposer();
 }
 
+// ——— 桌宠输入区：应用内自由拖动，拖动时收起、松手展开 ———
+type PetState = 'idle' | 'running' | 'waiting' | 'done' | 'error';
+const PET_SIZE = 48;
+const PET_GAP = 12;
+const PET_MARGIN = 8;
+const PET_SIDE_GAP = 20;
+const PET_BOTTOM_GAP = 10;
+const BUBBLE_WIDTH = 320;
+const BUBBLE_MIN_WIDTH = 220;
+const BUBBLE_MIN_HEIGHT = 96;
+const BUBBLE_SIZE_STORAGE = 'chat.bubbleSize';
+const PET_POS_STORAGE = 'chat.petPosition';
+
+const mainEl = ref<HTMLElement>();
+const reviewDockEl = ref<HTMLElement>();
+const bubbleEl = ref<HTMLElement>();
+const mainSize = reactive({ width: 0, height: 0 });
+/** 底部固定的待审查卡片在主区域坐标系里的位置，用于让输入气泡避让它 */
+const reviewRect = reactive({ left: 0, top: 0, width: 0, height: 0 });
+/** 输入气泡在主区域坐标系里的实际位置与尺寸，用于让气泡小尖尖始终指向桌宠 */
+const bubbleBox = reactive({ left: 0, top: 0, width: 0, height: 0 });
+let reviewResizeObserver: ResizeObserver | null = null;
+let bubbleResizeObserver: ResizeObserver | null = null;
+const petPos = ref<{ x: number; y: number } | null>(readStoredPetPos());
+/** 用户手动拖拽后的气泡尺寸；未设置时宽度默认 320、高度随内容自适应 */
+const bubbleSize = ref<{ width?: number; height?: number } | null>(readStoredBubbleSize());
+const bubbleResizing = ref(false);
+const petDragging = ref(false);
+const petState = ref<PetState>('idle');
+let petDoneTimer: number | undefined;
+let mainResizeObserver: ResizeObserver | null = null;
+
+function readStoredBubbleSize(): { width?: number; height?: number } | null {
+  try {
+    const raw = localStorage.getItem(BUBBLE_SIZE_STORAGE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { width?: unknown; height?: unknown };
+    const size: { width?: number; height?: number } = {};
+    if (typeof parsed.width === 'number' && Number.isFinite(parsed.width)) size.width = parsed.width;
+    if (typeof parsed.height === 'number' && Number.isFinite(parsed.height)) size.height = parsed.height;
+    return size.width != null || size.height != null ? size : null;
+  } catch {
+    // 本地存储损坏或被禁用时回到默认尺寸
+  }
+  return null;
+}
+
+function readStoredPetPos(): { x: number; y: number } | null {
+  try {
+    const raw = localStorage.getItem(PET_POS_STORAGE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
+    if (
+      typeof parsed.x === 'number' && Number.isFinite(parsed.x)
+      && typeof parsed.y === 'number' && Number.isFinite(parsed.y)
+    ) {
+      return { x: parsed.x, y: parsed.y };
+    }
+  } catch {
+    // 本地存储损坏或被禁用时回落到默认位置
+  }
+  return null;
+}
+
+function clampPet(pos: { x: number; y: number }) {
+  const maxX = Math.max(PET_MARGIN, mainSize.width - PET_SIZE - PET_MARGIN);
+  const maxY = Math.max(PET_MARGIN, mainSize.height - PET_SIZE - PET_MARGIN);
+  return {
+    x: Math.min(Math.max(pos.x, PET_MARGIN), maxX),
+    y: Math.min(Math.max(pos.y, PET_MARGIN), maxY)
+  };
+}
+
+const resolvedPet = computed(() => {
+  if (petPos.value) return clampPet(petPos.value);
+  return clampPet({
+    x: mainSize.width - PET_SIDE_GAP - PET_SIZE,
+    y: mainSize.height - PET_BOTTOM_GAP - PET_SIZE
+  });
+});
+
+const petStyle = computed(() => ({
+  left: `${resolvedPet.value.x}px`,
+  top: `${resolvedPet.value.y}px`
+}));
+
+/** 手动拖拽高度：未设置时让内容自适应，设置后限制在当前对话区高度内 */
+const fixedBubbleHeight = computed(() => {
+  const stored = bubbleSize.value?.height;
+  if (!stored) return 0;
+  const maxH = Math.max(BUBBLE_MIN_HEIGHT, mainSize.height - PET_MARGIN * 2);
+  return Math.min(Math.max(stored, BUBBLE_MIN_HEIGHT), maxH);
+});
+
+function bubbleLayoutResult(cls: string, style: Record<string, string>) {
+  const height = fixedBubbleHeight.value;
+  return {
+    cls: height ? `${cls} has-fixed-height` : cls,
+    style: height ? { ...style, height: `${height}px` } : style
+  };
+}
+
+/** 输入气泡锚定在桌宠旁：优先左侧，其次右侧；两侧都放不下时浮在上方或下方。
+ *  底部固定的待审查卡片不移动，气泡在空间不足时收窄或抬到卡片上方，避免遮住按钮。 */
+const bubbleLayout = computed(() => {
+  if (!composerExpanded.value || petDragging.value || mainSize.width <= 0 || mainSize.height <= 0) {
+    return { cls: 'is-left', style: {} as Record<string, string> };
+  }
+  const maxWidth = Math.max(BUBBLE_MIN_WIDTH, mainSize.width - PET_MARGIN * 2);
+  const manualWidth = bubbleSize.value?.width;
+  const width = manualWidth
+    ? Math.min(Math.max(manualWidth, BUBBLE_MIN_WIDTH), maxWidth)
+    : Math.min(BUBBLE_WIDTH, maxWidth);
+  const pet = resolvedPet.value;
+  const vertical: Record<string, string> = pet.y < 160
+    ? { top: `${pet.y}px` }
+    : { bottom: `${Math.max(PET_MARGIN, mainSize.height - pet.y - PET_SIZE)}px` };
+  const leftSpace = pet.x - PET_GAP - PET_MARGIN;
+  const rightSpace = mainSize.width - (pet.x + PET_SIZE) - PET_GAP - PET_MARGIN;
+
+  const review = reviewRect;
+  const hasReview = review.width > 0 && review.height > 0;
+  const nearBottom = hasReview && pet.y + PET_SIZE + 130 > review.top;
+  const overlapsReview = (left: number, w: number) =>
+    nearBottom
+    && left < review.left + review.width + PET_MARGIN
+    && left + w > review.left - PET_MARGIN;
+
+  if (leftSpace >= width && !overlapsReview(pet.x - PET_GAP - width, width)) {
+    return bubbleLayoutResult('is-left', {
+      width: `${width}px`,
+      left: `${pet.x - PET_GAP - width}px`,
+      ...vertical
+    });
+  }
+  // 桌宠右侧若是卡片占位，优先收窄气泡贴在卡片右侧与桌宠之间，保持与审查入口同排
+  if (hasReview && nearBottom && pet.x >= review.left + review.width) {
+    const available = pet.x - PET_GAP - PET_MARGIN - (review.left + review.width);
+    if (available >= BUBBLE_MIN_WIDTH) {
+      const narrowed = Math.min(width, available);
+      return bubbleLayoutResult('is-left', {
+        width: `${narrowed}px`,
+        left: `${pet.x - PET_GAP - narrowed}px`,
+        ...vertical
+      });
+    }
+  }
+  if (rightSpace >= width && !overlapsReview(pet.x + PET_SIZE + PET_GAP, width)) {
+    return bubbleLayoutResult('is-right', {
+      width: `${width}px`,
+      left: `${pet.x + PET_SIZE + PET_GAP}px`,
+      ...vertical
+    });
+  }
+  // 下方空间被固定卡片占满：把气泡抬到卡片上方，保留左右锚定
+  if (hasReview && nearBottom && pet.y >= review.top + review.height) {
+    const liftedBottom = Math.max(PET_MARGIN, mainSize.height - review.top + PET_GAP);
+    const left = Math.min(
+      Math.max(pet.x + PET_SIZE - PET_GAP - width, PET_MARGIN),
+      Math.max(PET_MARGIN, mainSize.width - width - PET_MARGIN)
+    );
+    return bubbleLayoutResult('is-above is-raised', {
+      width: `${width}px`,
+      left: `${left}px`,
+      bottom: `${liftedBottom}px`
+    });
+  }
+  const left = Math.min(
+    Math.max(pet.x + PET_SIZE - width, PET_MARGIN),
+    Math.max(PET_MARGIN, mainSize.width - width - PET_MARGIN)
+  );
+  const spaceAbove = pet.y - PET_GAP - PET_MARGIN;
+  if (spaceAbove >= 140) {
+    return bubbleLayoutResult('is-above', {
+      width: `${width}px`,
+      left: `${left}px`,
+      bottom: `${mainSize.height - pet.y + PET_GAP}px`
+    });
+  }
+  return bubbleLayoutResult('is-above is-below', {
+    width: `${width}px`,
+    left: `${left}px`,
+    top: `${pet.y + PET_SIZE + PET_GAP}px`
+  });
+});
+
+/** 拖动气泡外角调整大小：侧边布局时手柄在远离桌宠的外侧，垂直方向随气泡伸缩方向换到自由角 */
+const resizeCorner = computed(() => {
+  if (!composerExpanded.value || petDragging.value) return '';
+  const cls = bubbleLayout.value.cls;
+  if (!cls || cls.includes('is-above')) return '';
+  const side = cls.includes('is-right') ? 'right' : 'left';
+  const growsDown = resolvedPet.value.y < 160;
+  return `${growsDown ? 'bottom' : 'top'}-${side}`;
+});
+
+/** 小尖尖永远指向桌宠中心：按气泡实际盒子和桌宠中心计算相对位置 */
+const bubbleTailStyle = computed(() => {
+  const box = bubbleBox;
+  if (!box.width || !box.height) return {} as Record<string, string>;
+  const pad = 18;
+  const petCenterX = resolvedPet.value.x + PET_SIZE / 2;
+  const petCenterY = resolvedPet.value.y + PET_SIZE / 2;
+  return {
+    '--bubble-tail-x': `${Math.min(Math.max(petCenterX - box.left, pad), Math.max(pad, box.width - pad))}px`,
+    '--bubble-tail-y': `${Math.min(Math.max(petCenterY - box.top, pad), Math.max(pad, box.height - pad))}px`
+  };
+});
+
+const bubbleStyle = computed(() => ({
+  ...bubbleLayout.value.style,
+  ...bubbleTailStyle.value
+}));
+
+interface BubbleResizeDrag {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  startW: number;
+  startH: number;
+  side: 'left' | 'right';
+  growsDown: boolean;
+  hadHeight: boolean;
+}
+let bubbleResizeDrag: BubbleResizeDrag | null = null;
+
+function onBubbleResizeStart(e: PointerEvent) {
+  if (e.button !== 0 || !bubbleEl.value) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const rect = bubbleEl.value.getBoundingClientRect();
+  const cls = bubbleLayout.value.cls;
+  bubbleResizeDrag = {
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    startW: rect.width,
+    startH: rect.height,
+    side: cls.includes('is-right') ? 'right' : 'left',
+    growsDown: resolvedPet.value.y < 160,
+    hadHeight: bubbleSize.value?.height != null
+  };
+  bubbleResizing.value = true;
+  window.addEventListener('pointermove', onBubbleResizeMove);
+  window.addEventListener('pointerup', onBubbleResizeEnd);
+  window.addEventListener('pointercancel', onBubbleResizeEnd);
+}
+
+function onBubbleResizeMove(e: PointerEvent) {
+  const drag = bubbleResizeDrag;
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  const dx = e.clientX - drag.startX;
+  const dy = e.clientY - drag.startY;
+  const pet = resolvedPet.value;
+  const sideSpace = drag.side === 'left'
+    ? pet.x - PET_GAP - PET_MARGIN
+    : mainSize.width - (pet.x + PET_SIZE) - PET_GAP - PET_MARGIN;
+  const maxW = Math.max(BUBBLE_MIN_WIDTH, Math.min(mainSize.width - PET_MARGIN * 2, sideSpace));
+  const rawW = drag.side === 'left' ? drag.startW - dx : drag.startW + dx;
+  const width = Math.round(Math.min(Math.max(rawW, BUBBLE_MIN_WIDTH), maxW));
+  const next: { width?: number; height?: number } = { width };
+  if (drag.hadHeight || Math.abs(dy) >= 3) {
+    const maxH = Math.max(BUBBLE_MIN_HEIGHT, mainSize.height - PET_MARGIN * 2);
+    const rawH = drag.growsDown ? drag.startH + dy : drag.startH - dy;
+    next.height = Math.round(Math.min(Math.max(rawH, BUBBLE_MIN_HEIGHT), maxH));
+  }
+  bubbleSize.value = next;
+}
+
+function onBubbleResizeEnd(e: PointerEvent) {
+  if (!bubbleResizeDrag || e.pointerId !== bubbleResizeDrag.pointerId) return;
+  bubbleResizeDrag = null;
+  bubbleResizing.value = false;
+  window.removeEventListener('pointermove', onBubbleResizeMove);
+  window.removeEventListener('pointerup', onBubbleResizeEnd);
+  window.removeEventListener('pointercancel', onBubbleResizeEnd);
+  persistBubbleSize();
+  void nextTick(() => updateBubbleBox());
+}
+
+function persistBubbleSize() {
+  try {
+    if (bubbleSize.value) {
+      localStorage.setItem(BUBBLE_SIZE_STORAGE, JSON.stringify(bubbleSize.value));
+    } else {
+      localStorage.removeItem(BUBBLE_SIZE_STORAGE);
+    }
+  } catch {
+    // 尺寸记忆失败不影响本次调整
+  }
+}
+
+function onBubbleResizeReset() {
+  bubbleSize.value = null;
+  persistBubbleSize();
+  void nextTick(() => resizeInput());
+}
+
+function updateBubbleBox() {
+  const el = bubbleEl.value;
+  const main = mainEl.value;
+  if (!el || !main) {
+    bubbleBox.width = 0;
+    bubbleBox.height = 0;
+    return;
+  }
+  const r = el.getBoundingClientRect();
+  const m = main.getBoundingClientRect();
+  bubbleBox.left = r.left - m.left;
+  bubbleBox.top = r.top - m.top;
+  bubbleBox.width = r.width;
+  bubbleBox.height = r.height;
+}
+
+watch(bubbleEl, (el, prev) => {
+  if (prev && bubbleResizeObserver) bubbleResizeObserver.unobserve(prev);
+  if (el && typeof ResizeObserver !== 'undefined') {
+    if (!bubbleResizeObserver) bubbleResizeObserver = new ResizeObserver(updateBubbleBox);
+    bubbleResizeObserver.observe(el);
+    void nextTick(updateBubbleBox);
+  } else {
+    bubbleBox.width = 0;
+    bubbleBox.height = 0;
+  }
+});
+
+watch(
+  [
+    () => bubbleLayout.value.cls,
+    () => bubbleLayout.value.style,
+    () => resolvedPet.value.x,
+    () => resolvedPet.value.y
+  ],
+  () => { void nextTick(updateBubbleBox); }
+);
+
+watch(
+  () => bubbleSize.value?.height != null,
+  (manual) => {
+    if (!manual) void nextTick(() => resizeInput());
+  }
+);
+
+interface PetDragState {
+  pointerId: number;
+  startX: number;
+  startY: number;
+  originX: number;
+  originY: number;
+  moved: boolean;
+}
+let petDrag: PetDragState | null = null;
+let suppressPetToggle = false;
+let suppressToggleTimer: number | undefined;
+
+function onPetPointerDown(e: PointerEvent) {
+  if (e.button !== 0 || petDragging.value) return;
+  const origin = resolvedPet.value;
+  petDrag = {
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    originX: origin.x,
+    originY: origin.y,
+    moved: false
+  };
+  window.addEventListener('pointermove', onPetPointerMove);
+  window.addEventListener('pointerup', onPetRelease);
+  window.addEventListener('pointercancel', onPetRelease);
+}
+
+function onPetPointerMove(e: PointerEvent) {
+  if (!petDrag || e.pointerId !== petDrag.pointerId) return;
+  const dx = e.clientX - petDrag.startX;
+  const dy = e.clientY - petDrag.startY;
+  if (!petDrag.moved) {
+    if (Math.hypot(dx, dy) < 4) return;
+    petDrag.moved = true;
+    petDragging.value = true;
+    composerExpanded.value = false;
+  }
+  petPos.value = clampPet({ x: petDrag.originX + dx, y: petDrag.originY + dy });
+}
+
+function onPetRelease(e: PointerEvent) {
+  if (!petDrag || e.pointerId !== petDrag.pointerId) return;
+  const moved = petDrag.moved;
+  petDrag = null;
+  window.removeEventListener('pointermove', onPetPointerMove);
+  window.removeEventListener('pointerup', onPetRelease);
+  window.removeEventListener('pointercancel', onPetRelease);
+  petDragging.value = false;
+  if (!moved) return;
+  persistPetPos();
+  // 拖动结束浏览器仍可能补发一次 click，短暂屏蔽避免刚拖完又被收起
+  suppressPetToggle = true;
+  if (suppressToggleTimer) window.clearTimeout(suppressToggleTimer);
+  suppressToggleTimer = window.setTimeout(() => {
+    suppressPetToggle = false;
+    suppressToggleTimer = undefined;
+  }, 0);
+  composerExpanded.value = true;
+  void nextTick(() => resizeInput());
+}
+
+function onPetToggle() {
+  if (suppressPetToggle) return;
+  toggleComposer();
+}
+
+function persistPetPos() {
+  if (!petPos.value) return;
+  try {
+    localStorage.setItem(PET_POS_STORAGE, JSON.stringify(petPos.value));
+  } catch {
+    // 位置记忆失败不影响本次拖动
+  }
+}
+
+function updateReviewRect() {
+  const dock = reviewDockEl.value;
+  const main = mainEl.value;
+  if (!dock || !main) {
+    reviewRect.width = 0;
+    reviewRect.height = 0;
+    return;
+  }
+  // 卡片本体未渲染时（没有待审查改动）按宽高 0 处理
+  const card = dock.firstElementChild as HTMLElement | null;
+  if (!card) {
+    reviewRect.width = 0;
+    reviewRect.height = 0;
+    return;
+  }
+  const r = card.getBoundingClientRect();
+  const m = main.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) {
+    reviewRect.width = 0;
+    reviewRect.height = 0;
+    return;
+  }
+  reviewRect.left = r.left - m.left;
+  reviewRect.top = r.top - m.top;
+  reviewRect.width = r.width;
+  reviewRect.height = r.height;
+}
+
+function updateMainSize() {
+  const el = mainEl.value;
+  if (!el) return;
+  mainSize.width = el.clientWidth;
+  mainSize.height = el.clientHeight;
+  updateReviewRect();
+  updateBubbleBox();
+}
+
+/** 待审查卡片是否可见：与 PendingChangesCard 的 visible 判定保持一致 */
+const hasPendingReview = computed(() => {
+  const cs = chat.changeSet;
+  if (cs) return cs.changes.some((c) => c.status === 'PENDING');
+  return chat.pendingChanges.length > 0;
+});
+
+watch(
+  [hasPendingReview, () => chat.changeSet?.changes?.length ?? 0],
+  () => {
+    // 等卡片挂载 / 抽屉展开改变尺寸后刷新避让矩形
+    void nextTick(() => {
+      updateReviewRect();
+      window.setTimeout(updateReviewRect, 0);
+    });
+  }
+);
+
+onMounted(() => {
+  updateMainSize();
+  if (mainEl.value && typeof ResizeObserver !== 'undefined') {
+    mainResizeObserver = new ResizeObserver(updateMainSize);
+    mainResizeObserver.observe(mainEl.value);
+  }
+  if (reviewDockEl.value && typeof ResizeObserver !== 'undefined') {
+    reviewResizeObserver = new ResizeObserver(updateReviewRect);
+    reviewResizeObserver.observe(reviewDockEl.value);
+    const card = reviewDockEl.value.firstElementChild;
+    if (card) reviewResizeObserver.observe(card);
+  }
+  window.addEventListener('resize', updateMainSize);
+});
+
+onUnmounted(() => {
+  mainResizeObserver?.disconnect();
+  mainResizeObserver = null;
+  reviewResizeObserver?.disconnect();
+  reviewResizeObserver = null;
+  bubbleResizeObserver?.disconnect();
+  bubbleResizeObserver = null;
+  window.removeEventListener('resize', updateMainSize);
+  window.removeEventListener('pointermove', onPetPointerMove);
+  window.removeEventListener('pointerup', onPetRelease);
+  window.removeEventListener('pointercancel', onPetRelease);
+  window.removeEventListener('pointermove', onBubbleResizeMove);
+  window.removeEventListener('pointerup', onBubbleResizeEnd);
+  window.removeEventListener('pointercancel', onBubbleResizeEnd);
+  if (suppressToggleTimer) window.clearTimeout(suppressToggleTimer);
+  if (petDoneTimer) window.clearTimeout(petDoneTimer);
+});
+
+// ——— 空态：打开项目文件夹 + 仓库感知提示 ———
+const DEFAULT_HINTS = [
+  '解释这个项目的结构和入口',
+  '运行现有测试并处理失败',
+  '找出并修复一个小 bug'
+];
+const HINT_PRESETS: { files: string[]; hints: string[] }[] = [
+  {
+    files: ['pom.xml', 'build.gradle', 'build.gradle.kts'],
+    hints: ['梳理项目的模块结构和入口', '编译并运行现有测试，修掉失败项', '给核心业务加一个小功能']
+  },
+  {
+    files: ['package.json'],
+    hints: ['解释项目的启动入口和主要模块', '运行现有测试并修复失败', '排查并修复一个小 bug']
+  },
+  {
+    files: ['pyproject.toml', 'requirements.txt', 'setup.py', 'pipfile'],
+    hints: ['检查项目结构和依赖配置', '运行测试并修复失败用例', '为现有函数补充边界处理和测试']
+  },
+  {
+    files: ['go.mod'],
+    hints: ['梳理项目的包结构和入口', '运行 go test 并修复失败', '排查并修复一个小问题']
+  },
+  {
+    files: ['cargo.toml'],
+    hints: ['梳理 crate 结构和入口', '运行 cargo test 并修复失败', '排查并修复一个小问题']
+  }
+];
+
+const rootEntryNames = ref<string[]>([]);
+const repoHints = ref<string[]>(DEFAULT_HINTS.slice());
+const pickingProject = ref(false);
+let repoHintsSeq = 0;
+
+function buildRepoHints(files: string[]): string[] {
+  const lower = new Set(files.map((n) => n.toLowerCase()));
+  const matched = HINT_PRESETS.find((preset) => preset.files.some((f) => lower.has(f)));
+  return (matched ? matched.hints : DEFAULT_HINTS).slice(0, 3);
+}
+
+const currentProjectSessions = computed(() => {
+  const id = project.currentProjectId;
+  return id == null ? [] : (chat.sessionsByProject[id] ?? []);
+});
+
+/** 默认项目仍指向数据目录下的空工作区、且名称未被改过时，视为「还没有打开项目」 */
+const hasOpenedProject = computed(() => {
+  if (!hasLocalWorkspace.value) return true;
+  const p = project.currentProject;
+  if (!p || !p.workspacePath) return false;
+  const untouchedDefault = p.defaultFlag && p.name === '默认项目'
+    && !p.instruction && currentProjectSessions.value.length === 0;
+  return !untouchedDefault || rootEntryNames.value.length > 0;
+});
+
+const currentWorkspaceName = computed(() => project.currentProject?.name || '当前工作区');
+
+const composerPlaceholder = computed(() => {
+  if (modelsLoaded.value && modelOptions.value.length === 0) return '先配置模型服务，再开始…';
+  return chat.pendingUserQuestion ? '输入回答…' : '输入消息…';
+});
+
+async function refreshRepoHints() {
+  const seq = ++repoHintsSeq;
+  const p = project.currentProject;
+  if (!p || !hasLocalWorkspace.value || !p.workspacePath) {
+    rootEntryNames.value = [];
+    repoHints.value = DEFAULT_HINTS.slice();
+    return;
+  }
+  try {
+    const entries = await workspaceApi.listWorkspaceFiles(p.id, '', false);
+    if (seq !== repoHintsSeq) return;
+    rootEntryNames.value = entries.map((e) => e.name);
+    repoHints.value = buildRepoHints(entries.filter((e) => !e.isDirectory).map((e) => e.name));
+  } catch {
+    if (seq !== repoHintsSeq) return;
+    rootEntryNames.value = [];
+    repoHints.value = DEFAULT_HINTS.slice();
+  }
+}
+
+watch(
+  () => [project.currentProjectId, project.currentProject?.workspacePath, project.currentProject?.name, project.currentProject?.instruction],
+  () => { void refreshRepoHints(); },
+  { immediate: true }
+);
+
+function fillHint(hint: string) {
+  inputText.value = hint;
+  focusComposer();
+}
+
+function folderBaseName(path: string): string {
+  const trimmed = path.replace(/[\\/]+$/, '');
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] || '新工作区';
+}
+
+async function openProjectFolder() {
+  if (pickingProject.value) return;
+  pickingProject.value = true;
+  try {
+    const picked = await workspaceApi.pickFolder();
+    if (!picked) return;
+    const p = project.currentProject;
+    if (!p) return;
+    const folderName = folderBaseName(picked).slice(0, 100);
+    const untouchedDefault = p.defaultFlag && p.name === '默认项目'
+      && !p.instruction && currentProjectSessions.value.length === 0;
+    if (untouchedDefault) {
+      // 默认项目还是空的：直接绑定并把名称改成文件夹名，避免侧栏出现两个重复项目
+      await project.setWorkspacePath(picked);
+      if (folderName && folderName !== p.name) await project.rename(p.id, folderName);
+      await refreshRepoHints();
+      ElMessage.success(`已打开项目「${folderName || p.name}」`);
+    } else {
+      const created = await project.create(folderName);
+      await project.setWorkspacePath(picked);
+      chat.onProjectChanged();
+      await chat.loadAllSessions();
+      ElMessage.success(`已打开项目「${created.name}」`);
+    }
+  } catch (e) {
+    ElMessage.error(e instanceof Error && e.message ? e.message : '打开项目文件夹失败');
+  } finally {
+    pickingProject.value = false;
+  }
+}
+
 // ——— P5-11-3：长会话窗口化渲染 ———
 /** 超过这个条数才启用窗口化；更短的会话保持全量渲染，行为与改造前一致 */
 const VIRTUAL_MESSAGE_THRESHOLD = 200;
@@ -464,8 +1170,8 @@ const permissionLabel = computed(() => PERMISSION_LABELS[chat.permission] ?? '�
 
 // ——— 推理强度：只有模型原生支持时才放出低/中/高 ———
 // 模型目录：全部从后端 /api/settings/models 拉取；拉不到时显示空列表让界面提示先配 Key
-const FALLBACK_MODELS: ModelInfo[] = [];
-const modelOptions = ref<ModelInfo[]>(FALLBACK_MODELS);
+// 存在 chat store 里，工作台上下文胶囊复用同一份目录，不新增请求
+const { modelOptions } = storeToRefs(chat);
 
 const currentModelInfo = computed(() => modelOptions.value.find((m) => m.id === chat.model));
 // 模型目录里查不到（未配 Key / 列表未加载）时不武断禁用；真正发参数时后端会明确报错，不静默改档
@@ -799,6 +1505,8 @@ const draftKey = computed(() =>
 function resizeInput() {
   const el = inputEl.value;
   if (!el) return;
+  // 气泡被手动拉高时，输入区填满剩余空间并内部滚动，不再自动撑高
+  if (bubbleSize.value?.height) return;
   el.style.height = 'auto';
   el.style.height = Math.min(el.scrollHeight, 140) + 'px';
 }
@@ -900,6 +1608,50 @@ const activeApprovals = computed(() => {
   );
 });
 
+// ——— 桌宠眼睛状态：等待确认 > 运行中 > 出错 / 完成（短时反馈后回到常态） ———
+const lastAssistantMessage = computed(() => {
+  for (let i = chat.messages.length - 1; i >= 0; i--) {
+    if (chat.messages[i].role === 'assistant') return chat.messages[i];
+  }
+  return undefined;
+});
+
+function computePetState(): PetState {
+  if (activeApprovals.value.length > 0 || chat.pendingUserQuestion) return 'waiting';
+  if (chat.isProcessing) return 'running';
+  if (lastAssistantMessage.value?.failed) return 'error';
+  return 'idle';
+}
+
+watch(
+  [
+    () => chat.isProcessing,
+    () => chat.pendingUserQuestion,
+    () => activeApprovals.value.length,
+    () => lastAssistantMessage.value?.failed,
+    () => lastAssistantMessage.value?.id
+  ],
+  () => {
+    const next = computePetState();
+    if (next === 'idle' && petState.value === 'running') {
+      // 刚跑完：先给一次完成反馈，再回到常态；完成反馈不盖住等待/出错
+      if (petDoneTimer) window.clearTimeout(petDoneTimer);
+      petState.value = 'done';
+      petDoneTimer = window.setTimeout(() => {
+        petDoneTimer = undefined;
+        if (computePetState() === 'idle') petState.value = 'idle';
+      }, 3200);
+      return;
+    }
+    if (petDoneTimer) {
+      window.clearTimeout(petDoneTimer);
+      petDoneTimer = undefined;
+    }
+    petState.value = next;
+  },
+  { immediate: true }
+);
+
 // P5-10-2：当前选中审批 + 可批量允许的低风险项（判定与后端白名单一致）
 const selectedApprovalId = ref<string | null>(null);
 const batchableApprovals = computed(() => activeApprovals.value.filter(isBatchApprovable));
@@ -935,24 +1687,8 @@ function scrollSelectedApproval() {
   });
 }
 
-/** J/K 在当前队列内移动，到边界后停止，不循环 */
-function moveApprovalSelection(delta: number) {
-  const list = activeApprovals.value;
-  if (!list.length) return;
-  const idx = list.findIndex((a) => a.approvalId === selectedApprovalId.value);
-  const next = Math.max(0, Math.min(list.length - 1, (idx < 0 ? 0 : idx) + delta));
-  selectedApprovalId.value = list[next].approvalId;
-  scrollSelectedApproval();
-}
-
 function approveLowRiskBatch() {
   void chat.approveBatch(batchableApprovals.value.map((a) => a.approvalId));
-}
-
-/** P5-10-2：输入框内打字不触发 J/K 移动 */
-function isTypingTarget(target: EventTarget | null): boolean {
-  const el = target as HTMLElement | null;
-  return !!el?.closest('input, textarea, select, [contenteditable="true"]');
 }
 
 // P5-12-4：轨迹面板点「待审批」步骤时，滚到审批区并短暂高亮
@@ -1336,9 +2072,6 @@ let shortcutReturnFocus: HTMLElement | null = null;
 const shortcutList = [
   { label: '聚焦输入框', keys: ['Ctrl', 'K'] },
   { label: '连续按两次停止生成', keys: ['Esc', 'Esc'] },
-  { label: '批准当前审批', keys: ['A'] },
-  { label: '拒绝当前审批', keys: ['D'] },
-  { label: '切换待审批', keys: ['J', 'K'] },
   { label: '发送消息', keys: ['Enter'] },
   { label: '换行', keys: ['Shift', 'Enter'] },
   { label: '引用文件 / 资料 / 会话', keys: ['@'] },
@@ -1383,7 +2116,7 @@ watch(
 watch(
   () => activeApprovals.value.length,
   (count, prev) => {
-    if (count > 0) liveAnnounce.value = `有 ${count} 项审批待确认，按 A 允许、D 拒绝、J/K 切换`;
+    if (count > 0) liveAnnounce.value = `有 ${count} 项审批待确认`;
     else if (prev) liveAnnounce.value = '审批已处理完';
   }
 );
@@ -1415,16 +2148,6 @@ function onGlobalKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && shortcutsOpen.value) {
     closeShortcuts();
     return;
-  }
-  // P5-10-2：J/K 在当前会话审批队列中移动；输入态或带修饰键时让给原行为
-  if (!e.metaKey && !e.ctrlKey && !e.altKey && !isTypingTarget(e.target)) {
-    const key = e.key.toLowerCase();
-    if (key === 'j' || key === 'k') {
-      if (!activeApprovals.value.length) return;
-      e.preventDefault();
-      moveApprovalSelection(key === 'j' ? 1 : -1);
-      return;
-    }
   }
   if (e.key !== 'Escape') return;
   if (e.defaultPrevented || document.querySelector('.el-overlay')) {
@@ -1496,6 +2219,14 @@ async function onSend() {
   // 斜杠命令不发给模型，本地执行；生成中也允许切换模型 / 查看帮助
   if (raw.trim().startsWith('/')) {
     runSlashCommand(raw);
+    return;
+  }
+  // 未配置模型服务：保留输入框，发送时引导去配置，避免用户输入后才被莫名拦下
+  if (modelsLoaded.value && modelOptions.value.length === 0) {
+    if (raw.trim()) {
+      ElMessage.warning('先配置模型服务，再开始任务');
+      goConfigureModel();
+    }
     return;
   }
   // 生成中再按发送：给出明确提示，而不是静默吞掉（草稿仍保留在输入框里）
@@ -1662,16 +2393,16 @@ function preventStrayFileDrop(e: DragEvent) {
     justify-content: center;
     border: 1px solid var(--border);
     border-radius: 50%;
-    background: var(--overlay-bg, var(--surface));
-    backdrop-filter: var(--overlay-blur, none);
+    background: var(--overlay-bg);
+    backdrop-filter: var(--overlay-blur);
     color: var(--text);
-    box-shadow: var(--shadow-overlay, 0 4px 12px rgba(0, 0, 0, 0.12));
+    box-shadow: var(--shadow-overlay);
     cursor: pointer;
     transition: transform 0.15s ease, background 0.15s ease;
 }
 
 .scroll-bottom-btn:hover {
-    background: var(--surface-hover, var(--surface));
+    background: var(--surface-hover);
     transform: translateY(-2px);
 }
 
@@ -1766,9 +2497,9 @@ function preventStrayFileDrop(e: DragEvent) {
     width: 280px;
     padding: 10px 12px;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: var(--radius-md);
     background: var(--surface);
-    box-shadow: var(--shadow-overlay, 0 6px 20px rgba(0, 0, 0, 0.16));
+    box-shadow: var(--shadow-overlay);
     pointer-events: none;
 }
 
@@ -1776,7 +2507,7 @@ function preventStrayFileDrop(e: DragEvent) {
     display: -webkit-box;
     overflow: hidden;
     color: var(--text);
-    font-size: 13px;
+    font-size: var(--fs-sm);
     font-weight: 700;
     line-height: 1.45;
     -webkit-line-clamp: 2;
@@ -1788,7 +2519,7 @@ function preventStrayFileDrop(e: DragEvent) {
     margin-top: 4px;
     overflow: hidden;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--fs-xs);
     line-height: 1.5;
     -webkit-line-clamp: 3;
     -webkit-box-orient: vertical;
@@ -1800,190 +2531,255 @@ function preventStrayFileDrop(e: DragEvent) {
     gap: 4px;
 }
 
-/* 圆脸输入区：收起时停在会话右下角，展开后由圆脸引出漫画发言气泡 */
-/* 审查入口、输入气泡与圆脸共用底部一行；没有审查任务时布局与原来一致 */
+/* 桌宠输入区：桌宠在对话区内自由拖动，输入气泡锚定在它旁边；
+   底部只预留高度给待审查入口、审批卡与选择卡，它们不跟随桌宠移动 */
 .composer-area {
     display: flex;
     align-items: flex-end;
     justify-content: flex-start;
     gap: 12px;
     flex-shrink: 0;
+    box-sizing: border-box;
     min-width: 0;
+    min-height: 118px;
     padding: 12px 20px 10px;
 }
 
-.input-bar.composer-dock {
-    box-sizing: border-box;
-    align-self: auto;
-    flex-shrink: 0;
-    gap: 0;
-    margin-left: auto;
-    padding: 0;
-    background: transparent;
-}
-
-.input-bar.composer-dock.is-collapsed {
-    width: 64px;
-    height: 64px;
-    align-items: center;
-    justify-content: center;
-}
-
-.input-bar.composer-dock.is-expanded {
-    display: grid;
-    flex: 0 1 396px;
-    grid-template-columns: minmax(0, 1fr) 64px;
-    align-items: end;
-    gap: 12px;
-    width: 396px;
-    max-width: calc(100% - 16px);
+.composer-area .review-dock {
+    display: flex;
+    align-items: flex-end;
+    flex: 0 1 auto;
+    width: fit-content;
     min-width: 0;
+    max-width: 100%;
 }
 
-.composer-dock .composer-face {
-    grid-column: 2;
-    grid-row: 1;
+.chat-main button.pet-dock {
+    position: absolute;
+    z-index: 8;
+    margin: 0;
 }
 
 .composer-bubble {
-    position: relative;
-    grid-column: 1;
-    grid-row: 1;
+    position: absolute;
+    z-index: 7;
     display: flex;
     flex-direction: column;
     gap: 8px;
     box-sizing: border-box;
     min-width: 0;
-    min-height: 94px;
+    min-height: 96px;
     padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: 20px 20px 20px 8px;
-    background: var(--surface);
+    border: none;
+    border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-bubble) var(--radius-md);
+    background: var(--bg-app);
+    box-shadow: var(--shadow-pop);
 }
 
+.composer-bubble.is-right {
+    border-radius: var(--radius-bubble) var(--radius-bubble) var(--radius-md) var(--radius-bubble);
+}
+
+.composer-bubble.is-above {
+    border-radius: var(--radius-bubble);
+}
+
+/* 小尖尖由脚本按桌宠中心实时定位：气泡变宽变高或桌宠移动时都指向桌宠 */
 .composer-bubble::before {
     content: '';
     position: absolute;
-    right: -8px;
-    bottom: 18px;
-    width: 16px;
-    height: 16px;
-    border-right: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-    border-bottom-right-radius: 4px;
-    background: var(--surface);
-    transform: rotate(-45deg);
+    right: -6px;
+    top: var(--bubble-tail-y);
+    width: 14px;
+    height: 14px;
+    border-radius: var(--radius-xs);
+    background: var(--bg-app);
+    transform: translateY(-50%) rotate(45deg);
+    pointer-events: none;
 }
 
-/* 未配置 Key：输入区变成一条可点击的配置提示 */
-.model-setup-hint {
+.composer-bubble.is-right::before {
+    right: auto;
+    left: -6px;
+}
+
+.composer-bubble.is-above::before {
+    right: auto;
+    left: var(--bubble-tail-x);
+    top: auto;
+    bottom: -6px;
+    transform: translateX(-50%) rotate(45deg);
+}
+
+.composer-bubble.is-above.is-below::before {
+    bottom: auto;
+    top: -6px;
+}
+
+.composer-bubble .input-bar-row-top,
+.composer-bubble .input-wrapper,
+.composer-bubble .input-bar-row-bottom,
+.composer-bubble .input-bar-footer {
+    min-width: 0;
+}
+
+.composer-bubble .input-bar-row-top { flex: 1; }
+.composer-bubble .input-wrapper { flex: 1; }
+
+/* 输入区无边框无焦点框，读起来像气泡本身在说话 */
+.composer-bubble textarea,
+.composer-bubble textarea:focus,
+.composer-bubble textarea:focus-visible {
+    box-sizing: border-box;
     flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
     width: 100%;
-    min-height: 72px;
-    padding: 0 8px;
+    min-width: 0;
+    min-height: 40px;
+    max-height: 140px;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 0;
+    outline: none;
+    box-shadow: none;
+    background: transparent;
+    resize: none;
+    color: var(--text);
+    font-family: inherit;
+    font-size: var(--fs-base);
+    line-height: 1.5;
+}
+
+/* 手动拉高气泡时：输入区填满剩余空间，超出内部滚动 */
+.composer-bubble.has-fixed-height .input-bar-row-top {
+    flex: 1;
+    min-height: 0;
+    align-items: stretch;
+}
+
+.composer-bubble.has-fixed-height .input-wrapper {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+.composer-bubble.has-fixed-height textarea {
+    min-height: 0;
+    max-height: none;
+    height: auto !important;
+    overflow-y: auto;
+}
+
+/* 气泡外角拖拽手柄：悬停时显现三颗小点，双击恢复默认尺寸 */
+.composer-resize-grip {
+    position: absolute;
+    z-index: 3;
+    width: 18px;
+    height: 18px;
+    padding: 0;
     border: none;
     background: transparent;
-    color: var(--text-muted);
-    font-size: var(--fs-sm);
-    font-family: inherit;
-    text-align: center;
-    cursor: pointer;
-    transition: color .2s;
+    opacity: 0;
+    cursor: nwse-resize;
+    transition: opacity var(--dur-fast);
 }
 
-.model-setup-hint:hover {
-    color: var(--primary);
+.composer-bubble:hover .composer-resize-grip,
+.composer-resize-grip:focus-visible {
+    opacity: .7;
 }
 
-.composer-dock .input-bar-row-top,
-.composer-dock .input-wrapper,
-.composer-dock .input-bar-row-bottom,
-.composer-dock .input-bar-footer {
-    min-width: 0;
+.composer-resize-grip::after {
+    content: '';
+    position: absolute;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--text-tertiary);
+    box-shadow: 4px 4px 0 var(--text-tertiary), 8px 8px 0 var(--text-tertiary);
 }
 
-.composer-dock .input-bar-row-top { flex: 1; }
-.composer-dock .input-wrapper { flex: 1; }
+.composer-resize-grip.is-top-left { top: 5px; left: 5px; cursor: nwse-resize; }
+.composer-resize-grip.is-top-left::after { top: 2px; left: 2px; }
+.composer-resize-grip.is-top-right { top: 5px; right: 5px; cursor: nesw-resize; }
+.composer-resize-grip.is-top-right::after { top: 2px; right: 2px; transform: scaleX(-1); }
+.composer-resize-grip.is-bottom-left { bottom: 5px; left: 5px; cursor: nesw-resize; }
+.composer-resize-grip.is-bottom-left::after { bottom: 2px; left: 2px; transform: scaleY(-1); }
+.composer-resize-grip.is-bottom-right { bottom: 5px; right: 5px; cursor: nwse-resize; }
+.composer-resize-grip.is-bottom-right::after { bottom: 2px; right: 2px; transform: scale(-1); }
 
-.input-bar.composer-dock textarea,
-.input-bar.composer-dock textarea:focus {
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    padding: 8px 10px;
-    background: transparent;
-}
-
-.composer-dock .input-bar-footer {
+.composer-bubble .input-bar-footer {
     width: 100%;
     flex-wrap: nowrap;
     gap: 2px;
     overflow: visible;
 }
 
-.composer-dock .input-bar-footer .chat-pill {
+.composer-bubble .input-bar-footer .chat-pill {
     min-width: 0;
     padding: 3px 5px;
     overflow: hidden;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: transparent;
     text-overflow: ellipsis;
     transition: background var(--dur-fast), color var(--dur-fast);
 }
 
-.composer-dock .input-bar-footer .chat-pill:hover {
+.composer-bubble .input-bar-footer .chat-pill:hover {
     border: none;
     background: var(--surface-hover);
     color: var(--text);
 }
 
-.composer-dock .input-bar-footer .pill-chevron {
+.composer-bubble .input-bar-footer .pill-chevron {
     display: inline-flex;
     flex-shrink: 0;
     opacity: .6;
 }
 
-.composer-dock .input-bar-footer .model-picker {
+.composer-bubble .input-bar-footer .model-picker {
     flex: 1 1 auto;
     min-width: 0;
 }
 
-.composer-dock .input-bar-footer .model-picker.chat-pill,
-.composer-dock .input-bar-footer .model-picker .chat-pill {
+.composer-bubble .input-bar-footer .model-picker.needs-setup {
+    color: var(--primary);
+    font-weight: 600;
+}
+
+.composer-bubble .input-bar-footer .model-picker.chat-pill,
+.composer-bubble .input-bar-footer .model-picker .chat-pill {
     max-width: 100%;
 }
 
-.composer-dock .input-bar-footer > .pill-dropdown:not(.model-picker) { flex-shrink: 0; }
+.composer-bubble .input-bar-footer > .pill-dropdown:not(.model-picker) { flex-shrink: 0; }
 
-.composer-dock .input-bar-footer .btn-attach.btn-mini {
+.composer-bubble .input-bar-footer .btn-attach.btn-mini {
     min-width: 0;
     height: 26px;
     padding: 3px 5px;
     gap: 3px;
     flex-shrink: 0;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--text-secondary);
 }
 
-.composer-dock .input-bar-footer .btn-attach.btn-mini:hover {
+.composer-bubble .input-bar-footer .btn-attach.btn-mini:hover {
     border: none;
     background: var(--surface-hover);
     color: var(--text);
 }
 
-.composer-dock .input-bar-footer .btn-send.btn-mini,
-.composer-dock .input-bar-footer .btn-stop.btn-mini {
+.composer-bubble .input-bar-footer .btn-send.btn-mini,
+.composer-bubble .input-bar-footer .btn-stop.btn-mini {
     height: 26px;
     min-width: 28px;
     padding: 4px 6px;
     flex-shrink: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
 }
 
 /* 命令 / @ 引用弹出面板：浮在输入框上方（含附件区），不挤动消息列表 */
@@ -2001,7 +2797,7 @@ function preventStrayFileDrop(e: DragEvent) {
     justify-content: center;
     gap: 6px;
     border: 1px dashed var(--primary);
-    border-radius: 12px;
+    border-radius: var(--radius-md);
     background: color-mix(in srgb, var(--primary) 10%, var(--surface));
     color: var(--primary);
     font-size: var(--fs-sm);
@@ -2091,10 +2887,10 @@ function preventStrayFileDrop(e: DragEvent) {
 .pop-tag {
     flex-shrink: 0;
     padding: 0 6px;
-    border-radius: 6px;
+    border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--primary) 14%, transparent);
     color: var(--primary);
-    font-size: 11px;
+    font-size: var(--fs-xs);
     line-height: 18px;
 }
 
@@ -2139,9 +2935,9 @@ function preventStrayFileDrop(e: DragEvent) {
     width: min(380px, 90vw);
     padding: 14px 16px 10px;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
     background: var(--surface);
-    box-shadow: var(--shadow-lg, 0 12px 32px rgb(0 0 0 / 18%));
+    box-shadow: var(--shadow-lg);
     color: var(--text);
     font-size: var(--fs-sm);
 }
@@ -2156,7 +2952,7 @@ function preventStrayFileDrop(e: DragEvent) {
     border: none;
     background: transparent;
     color: var(--text-secondary);
-    font-size: 16px;
+    font-size: var(--fs-lg);
     line-height: 1;
     cursor: pointer;
 }
@@ -2175,63 +2971,157 @@ function preventStrayFileDrop(e: DragEvent) {
     padding: 1px 6px;
     border: 1px solid var(--border);
     border-bottom-width: 2px;
-    border-radius: 4px;
+    border-radius: var(--radius-xs);
     background: var(--surface-2);
     color: var(--text);
     font-family: inherit;
     font-size: var(--fs-xs);
     text-align: center;
 }
-/* P5-12-1：空态只留金月标识与一句欢迎，垂直居中、轻量 */
+/* 空态：保留金月标识，按是否已打开项目给引导或仓库感知提示 */
 .chat-empty {
     flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 18px;
-    padding-bottom: 4vh;
+    gap: 14px;
+    padding: 0 24px 8vh;
+    text-align: center;
     color: var(--text);
 }
-/* 品牌金：月亮取品牌金 #f5c451，外圈是一层很淡的光晕 */
+/* 空态标识跟随主题主色，品牌金只留给桌宠 */
 .chat-empty-mark {
     display: inline-flex;
-    color: #f5c451;
-    filter: drop-shadow(0 0 16px rgb(245 196 81 / 26%));
+    color: var(--primary);
+    filter: drop-shadow(0 0 16px color-mix(in srgb, var(--primary) 24%, transparent));
 }
-.chat-empty-greeting {
+.chat-empty-title {
     margin: 0;
     font-size: var(--fs-lg);
-    font-weight: 500;
+    font-weight: 600;
+    color: var(--text);
+    letter-spacing: .01em;
+}
+.chat-empty-desc {
+    margin: -6px 0 0;
+    max-width: 420px;
     color: var(--text-secondary);
-    letter-spacing: .02em;
+    font-size: var(--fs-sm);
+    line-height: var(--lh-base);
 }
-
-/* P5-12-4：审批队列——多项时不被互相遮蔽，超出高度内部滚动 */
-.approval-queue {
-    flex-shrink: 0;
-    margin: 0 20px 6px;
-    border-radius: var(--radius-sm);
-    transition: box-shadow .25s, background .25s;
-}
-.approval-queue.is-flashing {
-    background: color-mix(in srgb, var(--warning) 12%, transparent);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 45%, transparent);
-}
-.approval-queue-head {
-    display: flex;
+.chat-empty-cta {
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    margin-bottom: 4px;
-    padding: 0 2px;
-    font-size: var(--fs-xs);
-    color: var(--warning);
+    height: 36px;
+    padding: 0 16px;
+    margin-top: 2px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-md);
+    background: var(--primary-strong);
+    color: var(--on-primary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
     font-weight: 600;
+    cursor: pointer;
+    box-shadow: var(--shadow);
+    transition: background var(--dur-fast), transform var(--dur-fast);
 }
-.approval-queue-hint {
-    margin-left: auto;
-    color: var(--text-tertiary);
-    font-weight: 400;
+.chat-empty-cta:hover:not(:disabled) {
+    background: var(--primary-hover);
+}
+.chat-empty-cta:active:not(:disabled) {
+    transform: translateY(1px);
+}
+.chat-empty-cta:disabled {
+    opacity: .65;
+    cursor: default;
+}
+.chat-empty-cta:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+.chat-empty-hints {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    max-width: 560px;
+    margin-top: 2px;
+}
+.chat-empty-hint {
+    padding: 7px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    transition: border-color var(--dur-fast), color var(--dur-fast), background var(--dur-fast);
+}
+.chat-empty-hint:hover {
+    border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+    background: var(--surface-hover);
+    color: var(--text);
+}
+.chat-empty-hint:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+}
+.chat-empty-config {
+    margin-top: 2px;
+    padding: 2px 4px;
+    border: none;
+    background: transparent;
+    color: var(--primary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+}
+.chat-empty-config:hover {
+    color: var(--primary-hover);
+    text-decoration: underline;
+}
+
+/* 审批队列：与对话正文列（720px）居中对齐，占据输入区上方正常文档流，避免压住断线恢复提示条 */
+.approval-queue {
+    align-self: center;
+    width: min(720px, calc(100% - 40px));
+    margin: 0 0 6px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    pointer-events: none;
+    transition: box-shadow .25s, background .25s;
+}
+.approval-queue > * {
+    pointer-events: auto;
+}
+/* 新审批到达时只点亮最新一张卡片的外圈光环，不做整块橙色底板 */
+.approval-queue.is-flashing .approval-card:last-child {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--warning) 28%, transparent), var(--shadow-pop);
+}
+.approval-queue-head {
+    align-self: flex-start;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 100%;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: var(--text-secondary);
+}
+.approval-queue-shield {
+    flex-shrink: 0;
+    color: var(--warning);
 }
 /* P5-10-2：低风险批量允许入口，只影响白名单内的写/编辑审批 */
 .approval-batch-btn {
@@ -2249,14 +3139,28 @@ function preventStrayFileDrop(e: DragEvent) {
     background: color-mix(in srgb, var(--primary) 18%, transparent);
 }
 .approval-queue-body {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    width: 100%;
     max-height: 42vh;
     overflow-y: auto;
+    overflow-x: hidden;
+    padding: 4px;
+    margin: -4px;
 }
-/* 卡片自带左右外边距，队列里改由队列统一控制，避免双重缩进 */
 .approval-queue-body :deep(.approval-card) {
-    margin: 0 0 6px;
+    margin: 0;
+    width: 100%;
 }
-.approval-queue-body :deep(.approval-card:last-child) {
-    margin-bottom: 0;
+
+/* 窄窗口：放到桌宠气泡上方并铺满可用宽度，避免与输入气泡争抢横向空间 */
+@media (max-width: 720px) {
+    .approval-queue {
+        align-self: stretch;
+        width: auto;
+        margin: 0 16px 6px;
+    }
 }
 </style>

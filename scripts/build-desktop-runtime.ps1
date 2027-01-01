@@ -32,6 +32,7 @@ param(
     [string[]]$Modules = @(
         'java.base',
         'java.compiler',          # Spring 运行时字节码/注解处理兜底
+        'jdk.compiler',           # javac 工具链与 com.sun.source.tree（find_references/诊断依赖）
         'java.desktop',           # java.beans 内省（Spring 绑定）
         'java.instrument',
         'java.management',        # Tomcat/Actuator JMX
@@ -118,7 +119,13 @@ if (-not (Test-Path -LiteralPath $javaExe)) { throw "裁剪结果缺少 bin\java
 
 # 4. 快速自检：裁剪 JRE 能跑、关键模块在
 Write-Step "裁剪 JRE 版本: $(Get-JavaVersionLine $javaExe)"
-& $javaExe --list-modules | Select-String -Pattern 'java.sql|jdk.crypto.ec|jdk.localedata' | ForEach-Object { Write-Step "含模块: $($_.Line)" }
+$moduleOutput = & $javaExe --list-modules
+if ($LASTEXITCODE -ne 0) { throw "无法读取裁剪 JRE 模块清单 (exit=$LASTEXITCODE)" }
+$presentModules = @($moduleOutput | ForEach-Object { ($_ -split '@')[0].Trim() })
+foreach ($required in @('jdk.compiler', 'java.sql', 'jdk.crypto.ec', 'jdk.localedata')) {
+    if ($presentModules -notcontains $required) { throw "裁剪 JRE 缺少必需模块: $required" }
+    Write-Step "含模块: $required"
+}
 
 $sizeMb = [math]::Round(((Get-ChildItem -LiteralPath $jreDir -Recurse -File | Measure-Object -Property Length -Sum).Sum) / 1MB, 2)
 Write-Host ''

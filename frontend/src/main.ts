@@ -3,10 +3,11 @@ import { createPinia } from 'pinia';
 import ElementPlus from 'element-plus';
 import 'element-plus/dist/index.css';
 import 'element-plus/theme-chalk/dark/css-vars.css';
+import './styles/tokens.css';
+import './styles/element-theme.css';
+import './styles/style.css';
 import App from './App.vue';
 import router from './router';
-import './styles/tokens.css';
-import './styles/style.css';
 import { initializeExperienceDiagnostics, setExperienceDiagnosticsAccount } from './utils/experienceDiagnostics';
 import { useThemeStore } from './stores/theme';
 

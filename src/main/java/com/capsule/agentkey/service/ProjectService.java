@@ -79,6 +79,21 @@ public class ProjectService {
         return projectRepository.save(p);
     }
 
+    /** 重命名工作区：名称非空且不超过 100 字符，与创建校验保持一致 */
+    @Transactional
+    public Project rename(Long userId, Long projectId, String name) {
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty()) {
+            throw new BusinessException("项目名称不能为空");
+        }
+        if (trimmed.length() > 100) {
+            throw new BusinessException("项目名称不能超过 100 个字符");
+        }
+        Project p = getOwned(userId, projectId);
+        p.setName(trimmed);
+        return projectRepository.save(p);
+    }
+
     /** 校验项目归属；不存在或不属于当前用户都统一提示"项目不存在" */
     public Project getOwned(Long userId, Long projectId) {
         return projectRepository.findByIdAndUserId(projectId, userId)

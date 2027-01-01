@@ -8,6 +8,7 @@ import com.capsule.agentkey.entity.Project;
 import com.capsule.agentkey.exception.BusinessException;
 import com.capsule.agentkey.service.ProjectService;
 import com.capsule.agentkey.service.WorkspaceFileService;
+import com.capsule.agentkey.service.WorkspaceGitService;
 import com.capsule.agentkey.util.CurrentUser;
 import org.springframework.web.bind.annotation.*;
 
@@ -29,11 +30,14 @@ public class WorkspaceController {
 
     private final ProjectService projectService;
     private final WorkspaceFileService workspaceFileService;
+    private final WorkspaceGitService workspaceGitService;
 
     public WorkspaceController(ProjectService projectService,
-                               WorkspaceFileService workspaceFileService) {
+                               WorkspaceFileService workspaceFileService,
+                               WorkspaceGitService workspaceGitService) {
         this.projectService = projectService;
         this.workspaceFileService = workspaceFileService;
+        this.workspaceGitService = workspaceGitService;
     }
 
     /** 取当前项目的工作区根路径（未绑定时抛异常，前端据此引导绑定） */
@@ -55,6 +59,19 @@ public class WorkspaceController {
         Project p = projectService.setWorkspacePath(CurrentUser.requireId(), projectId,
                 request == null ? null : request.path());
         return ApiResponse.success(ProjectSummary.from(p));
+    }
+
+    /**
+     * 工作区只读 Git 摘要（标题栏分支微标）：
+     * 未绑定工作区、非 Git 目录、未安装 git、空仓库或超时统一降级为 isGitRepo=false，绝不返回 500。
+     */
+    @GetMapping("/git-summary")
+    public ApiResponse<WorkspaceGitService.GitSummary> gitSummary(@PathVariable Long projectId) {
+        Project p = projectService.getOwned(CurrentUser.requireId(), projectId);
+        if (p.getWorkspacePath() == null || p.getWorkspacePath().isBlank()) {
+            return ApiResponse.success(WorkspaceGitService.GitSummary.NOT_GIT);
+        }
+        return ApiResponse.success(workspaceGitService.summary(p.getWorkspacePath()));
     }
 
     // ==================== 工作区文件操作 ====================

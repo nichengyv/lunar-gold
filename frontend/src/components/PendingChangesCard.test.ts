@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent } from 'vue';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import { useFileChangeStore } from '../stores/fileChanges';
@@ -7,6 +8,21 @@ import PendingChangesCard from './PendingChangesCard.vue';
 vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') }
 }));
+
+const elButtonStub = defineComponent({
+  name: 'ElButton',
+  inheritAttrs: false,
+  props: { disabled: { type: Boolean, default: false } },
+  emits: ['click'],
+  template: '<button v-bind="$attrs" :disabled="disabled" @click="$emit(\'click\')"><slot /></button>'
+});
+
+function mountCard(expanded = true) {
+  return mount(PendingChangesCard, {
+    props: { expanded },
+    global: { stubs: { Icon: true, 'el-button': elButtonStub } }
+  });
+}
 
 function changeSet(changes: Array<Record<string, unknown>>) {
   return {
@@ -23,12 +39,12 @@ function changeSet(changes: Array<Record<string, unknown>>) {
   };
 }
 
-describe('PendingChangesCard 不支持撤销提示', () => {
+describe('PendingChangesCard 不支持撤回提示', () => {
   beforeEach(() => {
     setActivePinia(createPinia());
   });
 
-  it('超过 256MB 熔断记录显示「不支持撤销」并禁用全部撤销', () => {
+  it('超过 256MB 熔断记录显示「不支持撤回」并禁用全部撤回', () => {
     const store = useFileChangeStore();
     store.changeSet = changeSet([{
       id: 1,
@@ -38,22 +54,19 @@ describe('PendingChangesCard 不支持撤销提示', () => {
       additions: 1,
       deletions: 1,
       status: 'PENDING',
-      revertUnsupportedReason: '文件超过 256MB，不支持撤销'
+      revertUnsupportedReason: '文件超过 256MB，不支持撤回'
     }]) as never;
 
-    const wrapper = mount(PendingChangesCard, {
-      props: { expanded: true },
-      global: { stubs: { Icon: true } }
-    });
+    const wrapper = mountCard();
 
-    expect(wrapper.find('.pfc-unsupported').text()).toBe('不支持撤销');
+    expect(wrapper.find('.pfc-unsupported').text()).toBe('不支持撤回');
     expect(wrapper.find('.pfc-unsupported').attributes('title')).toContain('256MB');
-    const revertBtn = wrapper.find('.pfc-head-btn.danger');
+    const revertBtn = wrapper.findAll('button').find((b) => b.text() === '全部撤回')!;
     expect(revertBtn.attributes('disabled')).toBeDefined();
     expect(revertBtn.attributes('title')).toContain('256MB');
   });
 
-  it('普通 blob 记录仍可点击全部撤销', () => {
+  it('普通 blob 记录仍可点击全部撤回', () => {
     const store = useFileChangeStore();
     store.changeSet = changeSet([{
       id: 2,
@@ -65,12 +78,10 @@ describe('PendingChangesCard 不支持撤销提示', () => {
       status: 'PENDING'
     }]) as never;
 
-    const wrapper = mount(PendingChangesCard, {
-      props: { expanded: true },
-      global: { stubs: { Icon: true } }
-    });
+    const wrapper = mountCard();
 
     expect(wrapper.find('.pfc-unsupported').exists()).toBe(false);
-    expect(wrapper.find('.pfc-head-btn.danger').attributes('disabled')).toBeUndefined();
+    const revertBtn = wrapper.findAll('button').find((b) => b.text() === '全部撤回')!;
+    expect(revertBtn.attributes('disabled')).toBeUndefined();
   });
 });

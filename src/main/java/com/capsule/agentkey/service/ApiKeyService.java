@@ -11,6 +11,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 //把用户填写的第三方API-KEY加密后存入数据库
@@ -32,7 +33,14 @@ public class ApiKeyService {
     //且 delete+insert 会导致主键变化；改为查询命中则原地更新（upsert）
     @Transactional
     public void saveApiKey(Long userId, String provider, String plainKey, String alias) throws Exception {
-        saveApiKey(userId, provider, plainKey, alias, null);
+        saveApiKey(userId, provider, plainKey, alias, null, null);
+    }
+
+    /** 保留旧 5 参重载，内部委托到带 customModels 的新签名。 */
+    @Transactional
+    public void saveApiKey(Long userId, String provider, String plainKey, String alias,
+                           String baseUrl) throws Exception {
+        saveApiKey(userId, provider, plainKey, alias, baseUrl, null);
     }
 
     /**
@@ -40,10 +48,12 @@ public class ApiKeyService {
      *
      * @param baseUrl 自定义 OpenAI 兼容 base-url；为空表示使用内置厂商地址。
      *                传空串也会清空已有覆盖地址，便于用户改回内置。
+     * @param customModels 自定义模型 ID 列表（支持中英文逗号/换行分隔）；传空会清空已有自定义模型。
      */
     @Transactional
     public void saveApiKey(Long userId, String provider, String plainKey, String alias,
-                           String baseUrl) throws Exception {
+                           String baseUrl, String customModels) throws Exception {
+        String normalizedCustomModels = normalizeCustomModels(customModels);
         String normalized = ProviderCatalog.normalizeProvider(provider);
         UserApiKey key = repo.findByUserIdAndProvider(userId, normalized)
                 .orElseGet(() -> {
@@ -62,10 +72,64 @@ public class ApiKeyService {
             providerCatalog.resolve(normalized, normalizedBaseUrl);
         }
         key.setBaseUrl(normalizedBaseUrl);
+        key.setCustomModels(normalizedCustomModels);
         repo.save(key);//存在则更新，不存在则插入
         modelsCache.remove(modelsCacheKey(userId, normalized));
         log.info("API Key 已保存 [userId={}, provider={}, baseUrl={}]",
                 userId, normalized, normalizedBaseUrl == null ? "内置" : normalizedBaseUrl);
+    }
+
+    private static final int MAX_CUSTOM_MODEL_ID_LENGTH = 128;
+    private static final int MAX_CUSTOM_MODELS = 50;
+
+    /**
+     * 归一化用户手填的自定义模型 ID：支持中英文逗号与换行分隔，逐项去空白、过滤空串、保序去重；
+     * 单个 ID 不超过 128 字符、每个 Key 最多 50 个；全空归一化为 null，便于清空已有配置。
+     */
+    public String normalizeCustomModels(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (String part : raw.split("[,\uFF0C\r\n]+")) {
+            String id = part.trim();
+            if (id.isEmpty()) {
+                continue;
+            }
+            if (id.length() > MAX_CUSTOM_MODEL_ID_LENGTH) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "自定义模型 ID 不能超过 " + MAX_CUSTOM_MODEL_ID_LENGTH + " 个字符");
+            }
+            if (id.chars().anyMatch(ch -> Character.isWhitespace(ch)
+                    || Character.isSpaceChar(ch) || Character.isISOControl(ch))) {
+                throw new BusinessException(ErrorCode.PARAM_INVALID,
+                        "自定义模型 ID 不能包含空白或控制字符");
+            }
+            ids.add(id);
+        }
+        if (ids.isEmpty()) {
+            return null;
+        }
+        if (ids.size() > MAX_CUSTOM_MODELS) {
+            throw new BusinessException(ErrorCode.PARAM_INVALID,
+                    "自定义模型最多 " + MAX_CUSTOM_MODELS + " 个");
+        }
+        return String.join(",", ids);
+    }
+
+    /** 解析落库的自定义模型 ID；空或历史脏数据返回空列表，保序去重。 */
+    public List<String> parseCustomModels(String stored) {
+        if (stored == null || stored.isBlank()) {
+            return List.of();
+        }
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        for (String part : stored.split("[,\uFF0C\r\n]+")) {
+            String id = part.trim();
+            if (!id.isEmpty()) {
+                ids.add(id);
+            }
+        }
+        return List.copyOf(ids);
     }
 
     /** 兼容旧数据：历史行可能以小写 provider 保存，先按归一化名查，再按原文兜底 */
@@ -308,6 +372,22 @@ public class ApiKeyService {
         testConnection(provider, plainKey, null);
     }
 
+    /** 用已保存的 Key 测试连接：解密只发生在内存里，不回传给前端 */
+    public void testSavedKey(Long userId, Long keyId) {
+        UserApiKey key = repo.findById(keyId)
+                .filter((k) -> userId != null && userId.equals(k.getUserId()))
+                .orElseThrow(() -> new BusinessException("API Key 不存在"));
+        try {
+            String plainKey = aesUtil.decrypt(key.getEncryptedKey());
+            testConnection(key.getProvider(), plainKey, key.getBaseUrl());
+        } catch (BusinessException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("已保存 Key 测试连接失败 [keyId={}, provider={}]: {}", keyId, key.getProvider(), e.getMessage());
+            throw new BusinessException(ErrorCode.BUSINESS_ERROR, "连接失败: " + e.getMessage());
+        }
+    }
+
     /**
      * 测试连接（支持自定义 base-url）。
      *
@@ -346,9 +426,29 @@ public class ApiKeyService {
         try (okhttp3.Response resp = newOkhttp().newCall(builder.build()).execute()) {
             if (!resp.isSuccessful()) {
                 throw new BusinessException(ErrorCode.BUSINESS_ERROR,
-                        provider + " 鉴权失败（HTTP " + resp.code() + "），请检查 Key 与 base-url 是否正确");
+                        describeOpenAiCompatFailure(provider, resp.code()));
             }
         }
+    }
+
+    /** 把 HTTP 状态码翻译成用户能直接照做的排查提示，避免所有错误都只说“鉴权失败” */
+    private String describeOpenAiCompatFailure(String provider, int statusCode) {
+        if (statusCode == 401 || statusCode == 403) {
+            return provider + " 鉴权失败（HTTP " + statusCode + "）：API Key 无效或已过期，请重新复制完整 Key";
+        }
+        if (statusCode == 402) {
+            return provider + " 账户余额不足（HTTP 402）：请到服务商控制台充值，或更换一个可用 Key";
+        }
+        if (statusCode == 404) {
+            return provider + " 接口地址不存在（HTTP 404）：请检查 Base URL 是否包含版本前缀（如 /v1 或 /api/paas/v4）";
+        }
+        if (statusCode == 429) {
+            return provider + " 请求被限流或额度不足（HTTP 429）：请稍后重试，并检查账户余额与限流策略";
+        }
+        if (statusCode >= 500) {
+            return provider + " 服务暂时不可用（HTTP " + statusCode + "）：请稍后重试，或检查服务端状态页";
+        }
+        return provider + " 测试失败（HTTP " + statusCode + "）：请检查 Key、Base URL 与模型服务配置";
     }
 
     /** Tavily：发一次最简 search */

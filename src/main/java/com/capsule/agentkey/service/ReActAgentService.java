@@ -116,9 +116,9 @@ public class ReActAgentService {
     @org.springframework.beans.factory.annotation.Value("${workspace.command.mode:restricted}")
     private String commandMode = "restricted";
 
-    /** 沙箱档位只用于审批 note 标注（P2-1），测试手动构造时为 null */
+    /** B5d：shell 模式下审批闸门与风险提示读取用户允许/拒绝规则；测试手动构造时为 null，回落默认规则 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.capsule.agentkey.service.sandbox.SandboxSettings sandboxSettings;
+    private CommandSettingsService commandSettingsService;
 
     // P5-13：连续相同调用/失败达到阈值后安全停止，0 表示关闭对应检测
     @org.springframework.beans.factory.annotation.Value("${agent.loop.no-progress.max-repeats:3}")
@@ -396,18 +396,10 @@ public class ReActAgentService {
                 case "run_command" -> {
                     String command = node.path("command").asText("").trim();
                     String cwd = node.path("cwd").asText("");
-                    int timeout = node.path("timeout").asInt(0);
-                    String note = timeout > 0 ? "超时上限 " + timeout + " 秒" : "默认超时 120 秒";
-                    if ("shell".equalsIgnoreCase(commandMode == null ? "" : commandMode.trim())) {
-                        note = "Shell 模式 · " + note;
-                    }
-                    // P2-1：full 档不标注，避免给用户「有沙箱」的错觉
-                    String sandboxNote = sandboxSettings == null ? null : sandboxSettings.commandNote();
-                    if (sandboxNote != null) {
-                        note = note + " · " + sandboxNote;
-                    }
+                    // B5d：普通命令默认不带工程黑话（Shell 模式/默认超时/沙箱说明）；
+                    // 破坏性命令与「未在允许列表」提示由 withRiskNote 按需补充
                     return new com.capsule.agentkey.dto.ApprovalPreview(
-                            "command", cwd, command, null, 0, 0, false, note);
+                            "command", cwd, command, null, 0, 0, false, null);
                 }
                 case "write_file" -> {
                     String rel = node.path("path").asText("");
@@ -491,23 +483,53 @@ public class ReActAgentService {
      * P1-3：把确定性命令风险分类结果拼进审批卡片说明，让用户知道为什么需要确认。
      * 仅改变提示文案，不影响是否审批的判定（判定在 ApprovalGate/Permission）。
      */
+    /** B5d：shell 模式下解析命令三级策略；非 shell 模式或空命令返回 null（不做策略判断） */
+    private ShellCommandPolicy.Verdict shellCommandVerdict(String command, Long userId) {
+        if (command == null || command.isBlank()) {
+            return null;
+        }
+        if (!"shell".equalsIgnoreCase(commandMode == null ? "" : commandMode.trim())) {
+            return null;
+        }
+        ShellCommandPolicy.Rules rules = commandSettingsService != null
+                ? commandSettingsService.rulesFor(userId)
+                : ShellCommandPolicy.Rules.defaults();
+        return ShellCommandPolicy.check(command, rules, false).verdict();
+    }
+
+    private boolean isShellAsk(String command, Long userId) {
+        return shellCommandVerdict(command, userId) == ShellCommandPolicy.Verdict.ASK;
+    }
+
     private com.capsule.agentkey.dto.ApprovalPreview withRiskNote(
             com.capsule.agentkey.dto.ApprovalPreview preview, String toolName,
             String arguments, String risk) {
+        com.capsule.agentkey.tool.WorkspaceContext ctx = com.capsule.agentkey.tool.WorkspaceContext.get();
+        return withRiskNote(preview, toolName, arguments, risk, ctx == null ? null : ctx.userId());
+    }
+
+    private com.capsule.agentkey.dto.ApprovalPreview withRiskNote(
+            com.capsule.agentkey.dto.ApprovalPreview preview, String toolName,
+            String arguments, String risk, Long userId) {
         String reason = null;
         try {
             com.fasterxml.jackson.databind.JsonNode node =
                     mapper.readTree(arguments == null || arguments.isBlank() ? "{}" : arguments);
             if ("run_command".equals(toolName) || "background_command".equals(toolName)) {
+                String command = node.path("command").asText("");
                 com.capsule.agentkey.util.CommandRisk.Assessment assessment =
-                        com.capsule.agentkey.util.CommandRisk.analyze(node.path("command").asText(""));
+                        com.capsule.agentkey.util.CommandRisk.analyze(command);
                 if (assessment.destructive()) {
                     reason = assessment.reason();
                 } else if ("background_command".equals(toolName)) {
                     String action = node.path("action").asText("start");
                     if (!"logs".equals(action) && !"status".equals(action) && !"list".equals(action)) {
-                        reason = "启动或交互控制后台进程";
+                        reason = isShellAsk(command, userId)
+                                ? "该命令不在默认允许列表中，请确认后再执行"
+                                : "启动或交互控制后台进程";
                     }
+                } else if (isShellAsk(command, userId)) {
+                    reason = "该命令不在默认允许列表中，请确认后再执行";
                 }
             } else if ("delete_file".equals(toolName) && "DESTRUCTIVE".equals(risk)) {
                 reason = "递归删除目录（不可逆）";
@@ -583,7 +605,7 @@ public class ReActAgentService {
         this.repoMapService = repoMapService;
         // R3：审批/scope 判定与文件变更处理从主循环抽出；ToolExecutor 延迟构建以读取 @Value 配置
         this.approvalGate = new com.capsule.agentkey.agent.tool.ApprovalGate(
-                toolApprovalRegistry, toolRegistry, scopeConstraintService);
+                toolApprovalRegistry, toolRegistry, scopeConstraintService, this::shellCommandVerdict);
         this.fileChangeService = new com.capsule.agentkey.agent.run.FileChangeService(diagnosticsService);
     }
 
@@ -700,7 +722,7 @@ public class ReActAgentService {
             public void onApprovalRequired(ToolApprovalRegistry.Pending pending, String risk) {
                 var preview = buildApprovalPreview(pending.tool(), pending.arguments(), userId, projectId);
                 preview = ReActAgentService.this.withRiskNote(
-                        preview, pending.tool(), pending.arguments(), risk);
+                        preview, pending.tool(), pending.arguments(), risk, userId);
                 callback.onApprovalRequired(pending.approvalId(), pending.tool(), preview, risk,
                         pending.expiresAt());
             }

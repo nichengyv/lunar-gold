@@ -169,11 +169,9 @@ function killOwnedProcessTree(pid) {
   }
 }
 
-async function waitForDesktop(page, timeoutMs) {
+async function waitForDesktop(firstPage, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    const url = page.url();
-    if (/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) return new URL(url).origin;
     if (electronApp.process().exitCode !== null) {
       throw new Error(withLogTail('Electron 在桌面服务就绪前退出', sidecarLog, 30));
     }
@@ -181,13 +179,25 @@ async function waitForDesktop(page, timeoutMs) {
     if (fastFail) {
       throw new Error(withLogTail(`真实侧车启动失败：${fastFail}`, sidecarLog, 30));
     }
-    if (url.startsWith('data:')) {
-      const body = await page.locator('body').innerText().catch(() => '');
-      if (/本地服务没有启动成功|本地数据库初始化失败|启动失败/.test(body) && !/正在启动本地服务/.test(body)) {
-        throw new Error(withLogTail('桌面主进程显示启动失败诊断卡片', sidecarLog, 40));
+    // 启动闪屏与主窗口各自是独立的 BrowserWindow，firstWindow 可能拿到闪屏 data: 页面；
+    // 这里遍历全部窗口，以本地服务地址为准定位真正的主窗口。
+    for (const candidate of electronApp.windows()) {
+      const url = candidate.url();
+      if (/^http:\/\/127\.0\.0\.1:\d+\//.test(url)) {
+        return { origin: new URL(url).origin, page: candidate };
+      }
+      if (url.startsWith('data:')) {
+        const body = await candidate.locator('body').innerText().catch(() => '');
+        if (/本地服务没有启动成功|本地数据库初始化失败|启动失败/.test(body) && !/正在启动本地服务/.test(body)) {
+          throw new Error(withLogTail('桌面主进程显示启动失败诊断卡片', sidecarLog, 40));
+        }
       }
     }
     await delay(500);
+  }
+  if (firstPage) {
+    // 保留首次窗口作为超时排查上下文，不影响主流程语义
+    result.firstWindowUrl = firstPage.url();
   }
   throw new Error(withLogTail('等待真实 Electron 页面加载 Java 后端超时', sidecarLog, 40));
 }
@@ -389,14 +399,16 @@ async function main() {
     electronApp.process().stdout?.pipe(electronLog);
     electronApp.process().stderr?.pipe(electronLog);
     electronApp.on('console', (message) => log(`[electron-main] ${message.text()}`));
-    const page = await electronApp.firstWindow({ timeout: 30000 });
-    const browserWindow = await electronApp.browserWindow(page);
-    result.electronWindow = await browserWindow.evaluate((win) => ({ id: win.id, visible: win.isVisible() }));
+    let page = await electronApp.firstWindow({ timeout: 30000 });
     result.electronPid = electronApp.process().pid;
     log(`真实 Electron 窗口已创建，主进程 pid=${result.electronPid}`);
 
     phase = 'desktop-startup';
-    result.origin = await waitForDesktop(page, 150000);
+    const desktop = await waitForDesktop(page, 150000);
+    page = desktop.page;
+    result.origin = desktop.origin;
+    const browserWindow = await electronApp.browserWindow(page);
+    result.electronWindow = await browserWindow.evaluate((win) => ({ id: win.id, visible: win.isVisible() }));
     javaPids = new Set(findOwnedJavaPids(result.electronPid));
     assert.ok(javaPids.size > 0, '未找到由本次 Electron 启动且命令行指向隔离 jar 的真实 Java 子进程');
     result.javaPids = [...javaPids];
@@ -421,7 +433,12 @@ async function main() {
       pageJson(page, '/api/keys', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider: 'DEEPSEEK', apiKey: 'sk-local-deterministic-stub', alias: 'local-smoke' })
+        body: JSON.stringify({
+          provider: 'DEEPSEEK',
+          apiKey: 'sk-local-deterministic-stub',
+          alias: 'local-smoke',
+          baseUrl: `${stub.origin}/v1`
+        })
       }),
       15000,
       'POST /api/keys'

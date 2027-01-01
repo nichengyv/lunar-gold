@@ -131,7 +131,9 @@ public record AgentPolicy(String model, Reasoning reasoning, Permission permissi
                 return Math.max(toolContentLimit, COMMAND_TOOL_LIMIT);
             }
             if ("search_files".equals(name) || "find_references".equals(name)
-                    || "repo_map".equals(name) || name.startsWith("mcp_")) {
+                    || "repo_map".equals(name)
+                    || "git_status".equals(name) || "git_diff".equals(name) || "git_log".equals(name)
+                    || name.startsWith("mcp_")) {
                 return Math.max(toolContentLimit, LONG_OUTPUT_TOOL_LIMIT);
             }
             return toolContentLimit;

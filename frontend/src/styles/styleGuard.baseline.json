@@ -1,0 +1,177 @@
+{
+  "App.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/ApprovalCard.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/AskUserCard.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/BriefFollowBar.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/ChainGraph.vue": {
+    "hex": 19,
+    "radius": 0,
+    "fontSize": 5
+  },
+  "components/ChatMessage.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/CommandRulesSection.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/ComposerFace.vue": {
+    "hex": 1,
+    "radius": 1,
+    "fontSize": 0
+  },
+  "components/ExecutionTimeline.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/ExperienceDiagnosticsPanel.vue": {
+    "hex": 0,
+    "radius": 5,
+    "fontSize": 15
+  },
+  "components/FileEditorPane.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/FileWalRecoveryBanner.vue": {
+    "hex": 5,
+    "radius": 3,
+    "fontSize": 5
+  },
+  "components/Icon.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/LspServersPanel.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/MarkdownCodeEditor.vue": {
+    "hex": 0,
+    "radius": 1,
+    "fontSize": 1
+  },
+  "components/MarkdownContent.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/McpServersPanel.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/MetricsPanel.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 4
+  },
+  "components/PendingChangesCard.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/RulesFileEditor.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/RulesPanel.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/SessionRulesDialog.vue": {
+    "hex": 1,
+    "radius": 8,
+    "fontSize": 9
+  },
+  "components/WorkbenchDock.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/WorkbenchStatusCapsule.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/WorkspaceFileTree.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/state/ErrorState.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "components/state/SkeletonMessage.vue": {
+    "hex": 0,
+    "radius": 1,
+    "fontSize": 0
+  },
+  "layouts/AppLayout.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "styles/style.css": {
+    "hex": 0,
+    "radius": 6,
+    "fontSize": 4
+  },
+  "views/ChatView.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "views/DownloadView.vue": {
+    "hex": 0,
+    "radius": 2,
+    "fontSize": 1
+  },
+  "views/KeysView.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "views/LoginView.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "views/ProfileView.vue": {
+    "hex": 0,
+    "radius": 0,
+    "fontSize": 0
+  },
+  "views/SettingsView.vue": {
+    "hex": 6,
+    "radius": 0,
+    "fontSize": 0
+  }
+}

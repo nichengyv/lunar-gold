@@ -136,7 +136,7 @@ export function buildExecutionGroups(source: ExecutionSource): ExecutionGroup[] 
 
 /**
  * 把同组内的同类工具调用合并成一个 tool-group（不限连续）。
- * 目前支持 read_file（已读取 N 个文件）和 search_files（搜索 N 次）。
+ * 支持读取、搜索、查找引用与命令；同类调用达到 2 条才合并，单条直接平铺为工具行。
  * 合并后的 tool-group 放在该类工具首次出现的位置，其他工具保持原顺序。
  * 失败的调用不参与合并，单独保留以便展示错误。
  */
@@ -172,8 +172,12 @@ function mergeConsecutiveSimilarTools(items: ExecutionItem[]): ExecutionItem[] {
     if (emitted.has(name) || firstIndexByName.get(name) !== index) return;
     emitted.add(name);
     const tools = toolsByName.get(name)!;
+    // 只有一条时直接平铺为单行工具，避免「执行 1 条命令」下面再套 1 条命令
+    if (tools.length < 2) {
+      result.push(item);
+      return;
+    }
     const first = tools[0];
-    // 即使只有一次调用也收成可展开的分组：读取 1 个文件 / 执行 1 条命令也应当可点开看详情与原因
     result.push({
       kind: 'tool-group',
       key: `tool-group-${first.name}-${first.startedAt ?? 0}-${result.length}`,
@@ -381,62 +385,6 @@ export function subtaskEventLine(event: RunEventItem): { seq: number; label: str
   }
 }
 
-/**
- * 把工具调用聚合成一句可读摘要，例如「已读取 5 个文件，搜索 2 次，执行 2 条命令」。
- * 只统计文件、命令与联网类操作；失败调用不计入，避免把失败说成已完成。
- */
-export function toolActionSummary(tools: ToolInvocation[] | undefined): string {
-  if (!tools?.length) return '';
-  const counts = { read: 0, edit: 0, search: 0, find: 0, refs: 0, map: 0, dir: 0, command: 0, web: 0, external: 0 };
-  const readPaths = new Set<string>();
-  let readCalls = 0;
-  for (const tool of tools) {
-    if (tool.status === 'error') continue;
-    const name = tool.name;
-    if (name === 'read_file') {
-      readCalls++;
-      const path = readFilePath(tool);
-      if (path) readPaths.add(path);
-    }
-    else if (name === 'write_file' || name === 'edit_file' || name === 'delete_file') counts.edit++;
-    else if (name === 'edit_files') {
-      // 按涉及的文件数计入（同一文件多条编辑只算一个），避免一次调用只算成「1 个文件」
-      try {
-        const parsed = JSON.parse(tool.args || '{}');
-        const paths = Array.isArray(parsed.edits)
-          ? parsed.edits
-            .map((edit: Record<string, unknown>) => edit?.path)
-            .filter((p: unknown): p is string => typeof p === 'string' && p.length > 0)
-          : [];
-        counts.edit += paths.length ? new Set(paths).size : 1;
-      } catch {
-        counts.edit += 1;
-      }
-    }
-    else if (name === 'search_files') counts.search++;
-    else if (name === 'find_files') counts.find++;
-    else if (name === 'find_references') counts.refs++;
-    else if (name === 'repo_map') counts.map++;
-    else if (name === 'list_dir') counts.dir++;
-    else if (name === 'run_command') counts.command++;
-    else if (name === 'web_search' || name === 'fetch_webpage') counts.web++;
-    else if (name.startsWith('mcp_')) counts.external++;
-  }
-  if (readCalls) counts.read = readPaths.size || readCalls;
-  const parts: string[] = [];
-  if (counts.read) parts.push(`读取 ${counts.read} 个文件`);
-  if (counts.edit) parts.push(`编辑 ${counts.edit} 个文件`);
-  if (counts.search) parts.push(`搜索代码 ${counts.search} 次`);
-  if (counts.find) parts.push(`按文件名查找 ${counts.find} 次`);
-  if (counts.refs) parts.push(`查找引用 ${counts.refs} 次`);
-  if (counts.map) parts.push(`查看结构 ${counts.map} 次`);
-  if (counts.dir) parts.push(`查看 ${counts.dir} 次目录`);
-  if (counts.command) parts.push(`执行 ${counts.command} 条命令`);
-  if (counts.web) parts.push(`联网 ${counts.web} 次`);
-  if (counts.external) parts.push(`调用 ${counts.external} 次外部工具`);
-  return parts.length ? `已${parts.join('，')}` : '';
-}
-
 /** 解析工具调用参数；参数不是 JSON 时返回空对象 */
 export function parseToolArgs(tool: ToolInvocation): Record<string, unknown> {
   try {
@@ -516,44 +464,14 @@ export function commandPurpose(tool: ToolInvocation, plan?: PlanSnapshot | null)
 }
 
 /**
- * 思考链第一区域的「简要思考和决策独白」：
- * 优先使用模型真实思考（reasoning）；模型不返回思考时，基于计划与工具轨迹合成一段可读总结。
- */
-export interface ThoughtSource extends ExecutionSource {
-  reasoning?: string;
-  streaming?: boolean;
-}
-
-export function buildThoughtMonologue(source: ThoughtSource): string {
-  const reasoning = (source.reasoning ?? '').trim();
-  if (reasoning) return reasoning;
-  const parts: string[] = [];
-  const prep = (source.thinking ?? '').trim();
-  if (prep) parts.push(prep);
-  const steps = source.plan?.steps ?? [];
-  if (steps.length) {
-    parts.push(`执行计划：${steps.map((step, index) => `${index + 1}. ${step.title}`).join('；')}。`);
-  }
-  const summary = toolActionSummary(source.tools);
-  if (source.streaming) {
-    parts.push(summary ? `本轮${summary}，正在继续分析下一步。` : '正在分析任务并决定下一步…');
-  } else if (summary) {
-    parts.push(`本轮${summary}，最后给出回答。`);
-  } else {
-    parts.push('本轮直接给出了回答，没有调用工具。');
-  }
-  return parts.join('\n');
-}
-
-/**
  * tool-group 的展示文案：
  * - 运行中只显示当前正在查询的那一个文件/模式/命令，不把全部内容列出；
  * - 结束后给出聚合计数：读取文件数按去重后的路径统计，搜索/查找/命令各自独立成组。
  */
-export function toolGroupLabel(item: ExecutionItem): string {
+export function toolGroupLabel(item: ExecutionItem, interrupted = false): string {
   if (item.kind !== 'tool-group' || !item.tools?.length) return '';
   const type = toolGroupType(item);
-  const running = runningToolOf(item);
+  const running = interrupted ? undefined : runningToolOf(item);
   if (running) {
     const args = parseToolArgs(running);
     if (type === 'search_files') {
@@ -698,4 +616,14 @@ export function toolGroupStatus(item: ExecutionItem): 'running' | 'success' | 'e
   if (item.tools.some((t) => t.status === 'running')) return 'running';
   if (item.tools.some((t) => t.status === 'error')) return 'error';
   return 'success';
+}
+
+/** Run 失败/停止/终态收尾：残留 running 工具统一标记为 error（已中断），避免时间线一直转圈 */
+export function settleRunningTools(tools: ToolInvocation[] | undefined): void {
+  for (const tool of tools ?? []) {
+    if (tool.status === 'running') {
+      tool.status = 'error';
+      if (!tool.error) tool.error = '已中断';
+    }
+  }
 }

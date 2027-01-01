@@ -83,8 +83,8 @@ test('命令副作用提示与三个文件变更可在页面撤回', async ({ pa
   const revertRequest = page.waitForRequest((request) =>
     request.url().includes('/api/file-changes/revert-session') && request.method() === 'POST'
   );
-  await card.getByRole('button', { name: '全部撤销' }).click();
-  await page.locator('.el-message-box').getByRole('button', { name: '全部撤销' }).click();
+  await card.getByRole('button', { name: '全部撤回' }).click();
+  await page.locator('.el-message-box').getByRole('button', { name: '全部撤回' }).click();
   expect((await revertRequest).url()).toContain('sessionId=1');
   await expect(page.getByText('已撤回 3 个文件变更')).toBeVisible();
   await expect(page.locator('.pfc-card')).toHaveCount(0);

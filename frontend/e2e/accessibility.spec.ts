@@ -18,6 +18,10 @@ test('快捷键面板焦点不逃逸，关闭后回到原处', async ({ page }) 
   const dialog = page.getByRole('dialog', { name: '键盘快捷键' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
+  await expect(dialog).toContainText('聚焦输入框');
+  await expect(dialog).not.toContainText('批准当前审批');
+  await expect(dialog).not.toContainText('拒绝当前审批');
+  await expect(dialog).not.toContainText('切换待审批');
 
   const close = page.getByRole('button', { name: '关闭快捷键面板' });
   await expect(close).toBeFocused();
@@ -47,7 +51,7 @@ test('会话项可用键盘聚焦并切换', async ({ page }) => {
   await expect(page.getByPlaceholder(/输入消息/)).toBeEnabled();
 });
 
-test('审批队列有区域语义并可键盘决策', async ({ page }) => {
+test('审批队列有区域语义并可通过按钮键盘决策', async ({ page }) => {
   await mockApi(page, {
     sessions,
     stream: [
@@ -78,11 +82,13 @@ test('审批队列有区域语义并可键盘决策', async ({ page }) => {
   // 审批到达通过 aria-live 播报
   await expect(page.locator('.sr-only[aria-live="polite"]')).toContainText('有 1 项审批待确认');
 
-  await input.evaluate((el) => (el as HTMLTextAreaElement).blur());
   const resolved = page.waitForRequest(
     (req) => req.url().includes('/api/agent/approvals/ap-a11y') && req.method() === 'POST'
   );
-  await page.keyboard.press('a');
+  const allow = region.getByRole('button', { name: '允许', exact: true });
+  await allow.focus();
+  await expect(allow).toBeFocused();
+  await page.keyboard.press('Enter');
   expect((await resolved).postDataJSON()).toMatchObject({ decision: 'APPROVE' });
   await expect(region).toHaveCount(0);
 });

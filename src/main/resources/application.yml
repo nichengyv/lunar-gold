@@ -7,8 +7,8 @@ spring:
       enabled: false
   datasource:
     # 【全环境统一 SQLite】单文件库，默认落在工作目录 data/lunargold.db，可用 DB_PATH 覆盖；
-    # WAL、busy_timeout=5000、foreign_keys=ON 通过 JDBC URL 保证连接池内每条连接生效
-    url: jdbc:sqlite:${DB_PATH:./data/lunargold.db}?journal_mode=WAL&busy_timeout=5000&foreign_keys=on
+    # WAL、busy_timeout=10000、foreign_keys=ON、transaction_mode=IMMEDIATE 通过 JDBC URL 保证连接池内每条连接生效
+    url: jdbc:sqlite:${DB_PATH:./data/lunargold.db}?journal_mode=WAL&busy_timeout=10000&foreign_keys=on&transaction_mode=IMMEDIATE
     driver-class-name: org.sqlite.JDBC
     hikari:
       # SQLite 单写多读：WAL 下小连接池足够，避免无意义的并发写竞争
@@ -413,7 +413,7 @@ workspace:
       max-log-chars: ${WORKSPACE_BACKGROUND_MAX_LOG_CHARS:8000}
 
 app:
-  version: ${APP_VERSION:0.1.8}
+  version: ${APP_VERSION:0.2.0}
   mail:
     # 未配置 SMTP 时是否把验证码打到日志。仅开发环境可开，生产保持 false：
     # 否则会出现「接口成功、用户却收不到邮件」的静默故障

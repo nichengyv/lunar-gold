@@ -102,10 +102,24 @@ class CommandServiceShellModeTest {
     }
 
     @Test
-    void 未命中允许列表时拒绝() {
+    void 未命中允许列表时通过预检进入审批() {
+        assertDoesNotThrow(() -> svc.validate(tempDir.toString(), "npm test", null));
+    }
+
+    @Test
+    void 用户拒绝规则在预检阶段硬拒绝() throws Exception {
+        set("shellDenyRaw", "npm publish");
         BusinessException ex = assertThrows(BusinessException.class,
-                () -> svc.validate(tempDir.toString(), "npm test", null));
-        assertTrue(ex.getMessage().contains("允许列表"), ex.getMessage());
+                () -> svc.validate(tempDir.toString(), "npm publish --tag next", null));
+        assertTrue(ex.getMessage().contains("npm publish"), ex.getMessage());
+    }
+
+    @Test
+    void 允许列表内命令仍正常执行() {
+        CommandService.CommandResult result = svc.run(tempDir.toString(),
+                windows() ? "echo hello" : "echo hello", null, 10, null);
+        assertEquals(0, result.exitCode(), result.output());
+        assertTrue(result.output().contains("hello"), result.output());
     }
 
     @Test

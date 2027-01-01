@@ -74,6 +74,25 @@ export function updateWebSearch(enabled: boolean): Promise<WebSearchState> {
   return http.put<never, ApiResponse<WebSearchState>>('/api/settings/web-search', { enabled }).then(unwrap);
 }
 
+/** 命令安全规则设置（与后端 CommandSettingsService.State 对齐） */
+export interface CommandSettingsState {
+  mode: string;
+  shellType: string;
+  shellMode: boolean;
+  allow: string;
+  deny: string;
+  defaultAllow: string[];
+  builtinDeny: string[];
+}
+
+export function getCommandSettings(): Promise<CommandSettingsState> {
+  return http.get<never, ApiResponse<CommandSettingsState>>('/api/settings/command').then(unwrap);
+}
+
+export function updateCommandSettings(body: Pick<CommandSettingsState, 'allow' | 'deny'>): Promise<CommandSettingsState> {
+  return http.put<never, ApiResponse<CommandSettingsState>>('/api/settings/command', body).then(unwrap);
+}
+
 /** 后端健康检查 + 版本信息 */
 export function getHealth(): Promise<HealthInfo> {
   return http.get<never, ApiResponse<HealthInfo>>('/api/health').then(unwrap);

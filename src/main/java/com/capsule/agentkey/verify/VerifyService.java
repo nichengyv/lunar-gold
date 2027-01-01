@@ -79,7 +79,8 @@ public class VerifyService {
                 return verifyJavaSources(root, safeAttempt, configPath, cancelled);
             }
             // 后端 + 前端同仓库等场景按固定顺序逐条验证，避免只覆盖其中一种构建
-            config = new VerifyConfig(Boolean.TRUE, 0, detected.stream()
+            // maxRetries=null：继承全局 properties.getMaxRetries()（默认 2），与显式 verify.json 和 verifyJavaSources 一致
+            config = new VerifyConfig(Boolean.TRUE, null, detected.stream()
                     .map(VerifyCommandDetector.Detected::command)
                     .toList());
             autoSource = String.join("+", detected.stream()

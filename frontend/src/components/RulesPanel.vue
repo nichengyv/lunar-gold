@@ -30,21 +30,20 @@
     <div class="rules-block">
       <div class="rules-block-header">
         <span class="rules-block-title">项目规则</span>
+        <el-select
+          v-model="selectedProjectId"
+          class="rules-project-select"
+          placeholder="选择项目"
+          :disabled="projectLoading"
+        >
+          <el-option
+            v-for="p in projectStore.projects"
+            :key="p.id"
+            :label="p.name"
+            :value="p.id"
+          />
+        </el-select>
       </div>
-
-      <el-select
-        v-model="selectedProjectId"
-        class="rules-project-select"
-        placeholder="选择项目"
-        :disabled="projectLoading"
-      >
-        <el-option
-          v-for="p in projectStore.projects"
-          :key="p.id"
-          :label="p.name"
-          :value="p.id"
-        />
-      </el-select>
 
       <div v-if="selectedProjectId != null && !selectedProject?.workspacePath" class="rules-project-hint">
         当前项目未绑定工作区文件夹
@@ -393,14 +392,38 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.rules-panel { display: flex; flex-direction: column; gap: 20px; }
+.rules-panel { display: flex; flex-direction: column; }
+
+.rules-block {
+  padding: 20px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.rules-block:first-child {
+  padding-top: 0;
+  border-top: none;
+}
 
 .rules-block-header {
-  display: flex; justify-content: space-between; align-items: baseline;
-  margin-bottom: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 32px;
+  margin-bottom: var(--space-2);
 }
-.rules-block-title { font-size: 13px; font-weight: 600; color: var(--text-primary); }
 
-.rules-project-select { width: 260px; margin-bottom: 8px; }
-.rules-project-hint { font-size: 12px; color: var(--text-tertiary); margin-bottom: 8px; }
+.rules-block-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.rules-project-select { width: 240px; }
+
+.rules-project-hint {
+  margin-bottom: var(--space-2);
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
 </style>

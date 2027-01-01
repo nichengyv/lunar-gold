@@ -853,6 +853,43 @@ class ScriptedAgentLoopTest {
         }
     }
 
+    @Test
+    void 普通命令审批预览不再拼接工程黑话且未命中允许列表给出白话提示() {
+        ScriptedAgentClient client = new ScriptedAgentClient(List.of(
+                ScriptedAgentClient.ScriptedTurn.ofText("完成")));
+        Capture capture = new Capture();
+        ReActAgentService agent = newAgent(client, capture, List.of());
+        try {
+            ReflectionTestUtils.setField(agent, "commandMode", "shell");
+
+            ApprovalPreview preview = ReflectionTestUtils.invokeMethod(agent, "buildApprovalPreview",
+                    "run_command", "{\"command\":\"mvn test\"}", null, null);
+            assertNotNull(preview);
+            assertEquals("mvn test", preview.command());
+            assertNull(preview.note(), "普通命令默认不带 Shell 模式/默认超时/Job Object 等工程黑话");
+
+            ApprovalPreview ask = ReflectionTestUtils.invokeMethod(agent, "withRiskNote",
+                    preview, "run_command", "{\"command\":\"echo hello\"}", "EXECUTE", null);
+            assertNotNull(ask);
+            assertEquals("风险提示：该命令不在默认允许列表中，请确认后再执行", ask.note());
+
+            ApprovalPreview allowed = ReflectionTestUtils.invokeMethod(agent, "withRiskNote",
+                    preview, "run_command", "{\"command\":\"git status\"}", "EXECUTE", null);
+            assertNotNull(allowed);
+            assertNull(allowed.note(), "命中允许列表的命令不加提示");
+
+            ApprovalPreview destructive = ReflectionTestUtils.invokeMethod(agent, "withRiskNote",
+                    preview, "run_command", "{\"command\":\"echo ok && rm -rf build\"}", "EXECUTE", null);
+            assertNotNull(destructive);
+            assertTrue(destructive.note().startsWith("风险提示：递归删除"), destructive.note());
+
+            Object verdict = ReflectionTestUtils.invokeMethod(agent, "shellCommandVerdict", "echo hello", null);
+            assertEquals(ShellCommandPolicy.Verdict.ASK, verdict);
+        } finally {
+            agent.shutdownReadOnlyToolPool();
+        }
+    }
+
     private void run(ScriptedAgentClient client, Capture capture, BaseTool... tools) {
         run(client, capture, tools, new AtomicBoolean(false));
     }

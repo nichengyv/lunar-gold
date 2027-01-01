@@ -10,22 +10,54 @@
         <span v-if="dirty" class="fe-dirty">未保存</span>
       </div>
       <div class="fe-actions">
-        <button class="fe-btn" :disabled="saving || loading" title="重新加载" aria-label="重新加载文件" @click="reload">
-          <Icon name="refresh" :size="13" />
-        </button>
-        <button class="fe-btn primary" :disabled="!dirty || saving" @click="save">
-          <Icon name="save" :size="13" /> {{ saving ? '保存中…' : '保存' }}
-        </button>
-        <button class="fe-btn" title="关闭" aria-label="关闭编辑器" @click="$emit('close')">
-          <Icon name="x" :size="13" />
-        </button>
+        <template v-if="currentReview">
+          <span class="fe-review-tag">
+            待审查
+            <span class="fe-add">+{{ currentReview.additions ?? 0 }}</span>
+            <span class="fe-del">−{{ currentReview.deletions ?? 0 }}</span>
+          </span>
+          <el-tooltip
+            :disabled="!currentReview.revertUnsupportedReason"
+            :content="currentReview.revertUnsupportedReason || ''"
+            placement="bottom"
+          >
+            <span class="fe-tip-wrap">
+              <el-button
+                size="small"
+                text
+                type="danger"
+                :disabled="!!currentReview.revertUnsupportedReason || saving || loading"
+                @click="onRevertChange"
+              >撤回</el-button>
+            </span>
+          </el-tooltip>
+          <span class="fe-action">
+            <el-button size="small" :disabled="saving || loading" @click="onAcceptChange">保留</el-button>
+          </span>
+          <span class="fe-actions-divider"></span>
+        </template>
+        <span class="fe-action">
+          <el-button size="small" :disabled="saving || loading" title="重新加载" aria-label="重新加载文件" @click="reload()">
+            <Icon name="refresh" :size="13" />
+          </el-button>
+        </span>
+        <span class="fe-action">
+          <el-button size="small" :type="dirty ? 'primary' : 'default'" :disabled="!dirty || saving" @click="save">
+            <Icon name="save" :size="13" /><span class="fe-save-text">{{ saving ? '保存中…' : '保存' }}</span>
+          </el-button>
+        </span>
+        <span class="fe-action">
+          <el-button size="small" title="关闭" aria-label="关闭编辑器" @click="$emit('close')">
+            <Icon name="x" :size="13" />
+          </el-button>
+        </span>
       </div>
     </div>
 
     <div class="fe-body">
       <div v-show="loading" class="fe-empty">读取中…</div>
       <div v-show="!loading && error" class="fe-empty">
-        <Icon name="alert" :size="20" />
+        <Icon name="alert" :size="22" />
         <p>无法打开这个文件</p>
         <p class="fe-empty-sub">{{ error }}</p>
       </div>
@@ -69,6 +101,7 @@ import { oneDark } from '@codemirror/theme-one-dark';
 import { useProjectStore } from '../stores/project';
 import { useChatStore } from '../stores/chat';
 import { useThemeStore } from '../stores/theme';
+import { usePendingReview } from '../composables/usePendingReview';
 import * as workspaceApi from '../api/workspace';
 import type { FileChange } from '../types/api';
 import Icon from './Icon.vue';
@@ -88,6 +121,10 @@ const emit = defineEmits<{
 const project = useProjectStore();
 const chat = useChatStore();
 const theme = useThemeStore();
+const review = usePendingReview();
+
+/** 当前文件仍待审查的变更（由路径驱动）；已保留/已撤回后为 null */
+const currentReview = computed(() => review.byPath(props.path));
 
 const content = ref('');
 const dirty = ref(false);
@@ -157,8 +194,8 @@ watch(
 
 /** 基础配色 */
 const baseTheme = EditorView.theme({
-  '&': { height: '100%', fontSize: '12px', backgroundColor: 'var(--bg)', color: 'var(--text)' },
-  '.cm-scroller': { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', lineHeight: '1.6' },
+  '&': { height: '100%', fontSize: 'var(--fs-xs)', backgroundColor: 'var(--bg)', color: 'var(--text)' },
+  '.cm-scroller': { fontFamily: 'var(--font-mono)', lineHeight: '1.6' },
   '.cm-content': { padding: '8px 0' },
   '.cm-gutters': {
     backgroundColor: 'var(--bg)',
@@ -170,8 +207,8 @@ const baseTheme = EditorView.theme({
   '&.cm-focused': { outline: 'none' },
   '.cm-selectionBackground, ::selection': { backgroundColor: 'var(--primary-light) !important' },
   /** diff 行装饰：新增行浅绿背景 */
-  '.cm-line.cm-line-add': { backgroundColor: 'rgba(103, 194, 58, 0.12)' },
-  '.cm-line.cm-line-del': { backgroundColor: 'rgba(245, 108, 108, 0.10)', textDecoration: 'line-through', color: 'var(--text-secondary)' }
+  '.cm-line.cm-line-add': { backgroundColor: 'var(--diff-add-bg)' },
+  '.cm-line.cm-line-del': { backgroundColor: 'var(--diff-del-bg)', textDecoration: 'line-through', color: 'var(--text-secondary)' }
 });
 
 const themeCompartment = new Compartment();
@@ -357,8 +394,8 @@ async function save() {
   }
 }
 
-async function reload() {
-  if (dirty.value) {
+async function reload(force = false) {
+  if (dirty.value && !force) {
     try {
       await ElMessageBox.confirm('当前修改还没保存，重新加载会丢掉这些改动。', '重新加载', {
         confirmButtonText: '放弃并加载',
@@ -370,6 +407,38 @@ async function reload() {
     }
   }
   await load();
+}
+
+/** 保留当前文件的变更：成功后 diff 装饰自然消失 */
+async function onAcceptChange() {
+  const change = currentReview.value;
+  if (!change) return;
+  await review.acceptOne(change.id);
+}
+
+/** 撤回当前文件的变更：编辑器有未保存修改时先确认；新建文件直接关闭标签页 */
+async function onRevertChange() {
+  const change = currentReview.value;
+  if (!change || change.revertUnsupportedReason) return;
+  if (dirty.value) {
+    try {
+      await ElMessageBox.confirm('当前文件还有未保存的修改，撤回后会丢失。', '撤回文件变更', {
+        confirmButtonText: '放弃修改并撤回',
+        cancelButtonText: '取消',
+        type: 'warning'
+      });
+    } catch {
+      return;
+    }
+  }
+  const ok = await review.revertOne(change);
+  if (!ok) return;
+  if (change.action === 'create') {
+    emit('close');
+    return;
+  }
+  dirty.value = false;
+  await reload(true);
 }
 
 /** 定位到 focusLine */
@@ -397,31 +466,35 @@ async function relocate() {
   background: transparent;
   overflow: hidden;
 }
-/* oneDark 主题自带 #282c34 底色，这里强制与侧栏/工作台同色 */
+/* oneDark 主题自带深色底，这里强制与编辑器背景同色 */
 .fe-pane :deep(.cm-editor),
 .fe-pane :deep(.cm-scroller),
 .fe-pane :deep(.cm-gutters) {
-  background-color: var(--workbench-bg, var(--bg)) !important;
+  background-color: var(--bg) !important;
 }
 .fe-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
   padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface);
   flex-shrink: 0;
 }
 .fe-file {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  flex: 1 1 auto;
+  font-size: var(--fs-sm);
   min-width: 0;
 }
 .fe-file-path {
   font-weight: 600;
   color: var(--text);
+  font-family: var(--font-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -429,44 +502,58 @@ async function relocate() {
 }
 .fe-dir { color: var(--text-tertiary); font-weight: 500; }
 .fe-dirty {
-  font-size: 10px;
+  flex-shrink: 0;
+  font-size: var(--fs-xs);
   padding: 1px 5px;
-  border-radius: 3px;
-  background: rgba(230, 162, 60, 0.15);
+  border-radius: var(--radius-xs);
+  background: var(--warning-bg);
   color: var(--warning);
 }
 .fe-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 4px;
-  flex-shrink: 0;
+  max-width: 100%;
+  margin-left: auto;
 }
-.fe-btn {
+/* 窄工作台（≤300px）下收紧按钮内边距，保证头部所有操作都能完整显示 */
+.fe-actions .el-button {
+  padding: 0 7px;
+}
+.fe-action,
+.fe-tip-wrap {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 3px 7px;
-  font-size: 11px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  border-radius: 4px;
-  cursor: pointer;
-  transition: all 0.15s;
 }
-.fe-btn:hover:not(:disabled) { border-color: var(--primary); color: var(--primary); }
-.fe-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.fe-btn.primary {
-  background: var(--primary);
-  color: var(--on-primary);
-  border-color: var(--primary);
+.fe-save-text {
+  margin-left: 4px;
 }
-.fe-btn.primary:hover:not(:disabled) { filter: brightness(1.1); }
+.fe-actions-divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--border);
+}
+.fe-review-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--warning-bg);
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 .fe-body {
   flex: 1;
   overflow: hidden;
   position: relative;
+  background: var(--bg);
 }
 .fe-cm {
   height: 100%;
@@ -480,19 +567,20 @@ async function relocate() {
   height: 100%;
   gap: 8px;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .fe-empty p { margin: 0; }
-.fe-empty-sub { font-size: 11px; color: var(--text-secondary); opacity: 0.7; }
+.fe-empty-sub { font-size: var(--fs-xs); color: var(--text-tertiary); }
 
 .fe-status {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 3px 10px;
-  border-top: 1px solid var(--border);
-  font-size: 10px;
-  color: var(--text-secondary);
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
   background: var(--surface-2);
   flex-shrink: 0;
 }
@@ -504,5 +592,5 @@ async function relocate() {
 }
 .fe-add { color: var(--success); font-weight: 600; }
 .fe-del { color: var(--danger); font-weight: 600; }
-.fe-diff-src { color: var(--text-secondary); opacity: 0.7; }
+.fe-diff-src { color: var(--text-tertiary); }
 </style>

@@ -7,6 +7,7 @@
  * chat facade 完成，通过 `SendMessageDeps` 回调注入。
  */
 import { markExperienceRun } from '../utils/experienceDiagnostics';
+import { settleRunningTools } from '../utils/executionTimeline';
 import { createFrameThrottle } from '../utils/frameThrottle';
 import { stageForTool } from '../utils/taskStages';
 import { useApprovalStore } from '../stores/approvals';
@@ -243,7 +244,8 @@ async function runStream(
           aiMsg.usage = {
             promptTokens: usage.promptTokens,
             completionTokens: usage.completionTokens,
-            totalTokens: usage.totalTokens
+            totalTokens: usage.totalTokens,
+            cacheReadTokens: usage.cacheReadTokens
           };
         },
         onDone: () => {
@@ -251,6 +253,7 @@ async function runStream(
           flushStreamedText();
           deps.markStage('summarize');
           aiMsg.streaming = false;
+          settleRunningTools(aiMsg.tools);
           stream.finish();
           // P7-06：Run 已结束，等待中的询问不可能再被回答（超时/取消后后端会拉回 RUNNING）
           question.clear();
@@ -260,6 +263,7 @@ async function runStream(
           flushStreamedText();
           aiMsg.streaming = false;
           aiMsg.failed = true;
+          settleRunningTools(aiMsg.tools);
           stream.finish();
           // P7-06：Run 已失败，残留的询问卡片不再可用
           question.clear();
@@ -278,6 +282,7 @@ async function runStream(
       } else {
         aiMsg.streaming = false;
         aiMsg.failed = true;
+        settleRunningTools(aiMsg.tools);
         aiMsg.errorText = '连接提前结束了，请稍后再试';
         stream.finish();
       }
@@ -288,6 +293,7 @@ async function runStream(
     if (deps.signal.aborted) {
       // 用户主动停止：保留已生成的部分，不标成失败
       aiMsg.stopped = true;
+      settleRunningTools(aiMsg.tools);
       stream.finish();
       if (!aiMsg.content) aiMsg.content = '（已停止生成）';
     } else if (stream.activeRunId != null) {
@@ -295,6 +301,7 @@ async function runStream(
       await deps.recoverRun(stream.activeRunId, aiMsg);
     } else {
       aiMsg.failed = true;
+      settleRunningTools(aiMsg.tools);
       stream.finish();
       const raw = (e as Error).message || '';
       // 浏览器网络层错误只会说 "Failed to fetch"，对普通用户没有意义

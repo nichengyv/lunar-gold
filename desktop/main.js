@@ -69,7 +69,7 @@ ipcMain.handle('win:set-titlebar-overlay', (_e, options) => {
   const isCssColor = (value) => /^#([0-9a-f]{3,8})$/i.test(value) || /^rgba?\([\d\s.,%]+\)$/i.test(value);
   if (!isCssColor(color) || !isCssColor(symbolColor)) return false;
   try {
-    mainWindow.setTitleBarOverlay({ color, symbolColor, height: 36 });
+    mainWindow.setTitleBarOverlay({ color, symbolColor, height: 40 });
     return true;
   } catch (err) {
     // 开发态没有 titleBarOverlay，忽略即可
@@ -159,7 +159,7 @@ function showSplash(step) {
       show: false,
       center: true,
       title: APP_TITLE,
-      backgroundColor: dark ? '#101012' : '#ffffff',
+      backgroundColor: dark ? '#18181b' : '#ffffff',
       webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }
     });
     splashWindow.once('ready-to-show', () => {
@@ -411,10 +411,10 @@ function createWindow() {
     title: APP_TITLE,
     show: false,
     autoHideMenuBar: true,
-    backgroundColor: '#101012',
+    backgroundColor: '#18181b',
     // 开发态先用原生标题栏，打包再开 titleBarStyle:'hidden'
     // 避免开发调试时 preload / titleBarOverlay 问题阻塞
-    ...(DEV_MODE ? {} : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#101012', symbolColor: '#e6e6e8', height: 36 } }),
+    ...(DEV_MODE ? {} : { titleBarStyle: 'hidden', titleBarOverlay: { color: '#18181b', symbolColor: '#e6e6e8', height: 40 } }),
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
@@ -469,7 +469,7 @@ function mainWindowUrl() {
  * 页面无 Node 权限，只允许内联样式与内联脚本（用于 __setStep 更新文案）。
  */
 function splashPage(step, dark) {
-  const bg = dark ? '#101012' : '#ffffff';
+  const bg = dark ? '#18181b' : '#ffffff';
   const fg = dark ? '#e6e6e8' : '#202124';
   const sub = dark ? '#8a8a92' : '#6b7280';
   const track = dark ? 'rgba(255,255,255,.10)' : 'rgba(17,24,39,.08)';

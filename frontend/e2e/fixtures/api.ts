@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test';
-import type { ChangeSetView } from '../../src/types/api';
+import type { ChangeSetView, WorkspaceGitSummary } from '../../src/types/api';
+import type { CommandSettingsState } from '../../src/api/settings';
 
 /**
  * P5-11-1：E2E 后端仿真。
@@ -17,7 +18,14 @@ export const E2E_PROJECT = {
   name: 'E2E 工作区',
   workspacePath: 'D:\\e2e-workspace',
   defaultFlag: true,
-  defaultPermission: 'WRITE'
+  defaultPermission: 'AUTO'
+};
+
+/** B6b：默认 Git 摘要（标题栏微标基线场景：main 分支 3 个未提交改动） */
+export const E2E_GIT_SUMMARY: WorkspaceGitSummary = {
+  isGitRepo: true,
+  branch: 'main',
+  dirtyCount: 3
 };
 
 const ok = (data: unknown = null) => ({ code: 200, message: 'ok', data });
@@ -104,6 +112,28 @@ export type ApiMockOptions = {
   fileWalPending?: unknown[];
   /** M3 第三阶段：WAL 处理响应；不传时按 action 返回成功 */
   fileWalResolve?: (id: string, action: string, url: URL) => unknown;
+  /** B5b：命令安全规则初始值 */
+  commandSettings?: CommandSettingsState;
+  /** B5b：PUT 保存时返回 400 的错误文案 */
+  commandSaveError?: string;
+  /** B6b：工作区 Git 摘要；null 表示非 Git 仓库，'not-found' 返回 404，函数可按请求次数与项目 id 动态返回 */
+  gitSummary?:
+    | WorkspaceGitSummary
+    | null
+    | 'not-found'
+    | ((requestCount: number, projectId: number) => WorkspaceGitSummary | null);
+  /** B6b：多工作区切换场景的项目列表；默认只有 E2E_PROJECT */
+  projects?: Array<typeof E2E_PROJECT>;
+};
+
+export const defaultCommandSettings: CommandSettingsState = {
+  mode: 'restricted',
+  shellType: 'powershell',
+  shellMode: false,
+  allow: 'mvn test\nnpm run *',
+  deny: 'rm -rf *',
+  defaultAllow: ['git status', 'npm test', 'mvn test'],
+  builtinDeny: ['format *', 'shutdown', 'reg delete *']
 };
 
 export function defaultStream(): string {
@@ -135,7 +165,17 @@ export function approvalStream(): string {
 
 /** P5-10-2：同一轮内多个审批，用于 J/K 与批量允许场景 */
 export function multiApprovalStream(
-  items: Array<{ id: string; tool: string; risk: string; path?: string; command?: string }>
+  items: Array<{
+    id: string;
+    tool: string;
+    risk: string;
+    path?: string;
+    command?: string;
+    newFile?: boolean;
+    additions?: number;
+    deletions?: number;
+    diff?: string;
+  }>
 ): string {
   return [
     'event: session_id\ndata: 1\n\n',
@@ -148,10 +188,10 @@ export function multiApprovalStream(
         : {
             kind: 'write',
             path: item.path ?? 'src/demo.ts',
-            newFile: false,
-            additions: 1,
-            deletions: 0,
-            diff: '@@\n+hello'
+            newFile: item.newFile ?? false,
+            additions: item.additions ?? 1,
+            deletions: item.deletions ?? 0,
+            diff: item.diff ?? '@@\n+hello'
           };
       return `event: approval_required\ndata: ${JSON.stringify({
         approvalId: item.id,
@@ -165,6 +205,70 @@ export function multiApprovalStream(
   ].join('');
 }
 
+/** B5b：决策询问 SSE；卡片展示推荐项与自由输入 */
+export function questionStream(): string {
+  return [
+    'event: session_id\ndata: 1\n\n',
+    'event: run_id\ndata: 103\n\n',
+    'event: turn_id\ndata: turn-question\n\n',
+    `event: content\ndata: ${JSON.stringify({ text: '这一步需要你确认方向。' })}\n\n`,
+    `event: user_question\ndata: ${JSON.stringify({
+      runId: 103,
+      questionId: 'scope',
+      header: '改动范围',
+      question: '这次改接口还是加一层包装？',
+      multiSelect: false,
+      options: [
+        { label: '改接口定义', description: '同步更新所有调用方', recommended: true },
+        { label: '加 wrapper', description: '不侵入现有接口' }
+      ]
+    })}\n\n`
+  ].join('');
+}
+
+/** 带 usage 事件的 SSE：用于上下文/缓存胶囊与视觉基线 */
+export function usageStream(
+  usage: Record<string, number> = {
+    promptTokens: 12400,
+    completionTokens: 1200,
+    totalTokens: 13600,
+    cacheReadTokens: 9800,
+    round: 1,
+    maxRounds: 30
+  }
+): string {
+  return [
+    'event: session_id\ndata: 1\n\n',
+    'event: run_id\ndata: 101\n\n',
+    'event: turn_id\ndata: turn-usage\n\n',
+    `event: content\ndata: ${JSON.stringify({ text: '已完成修改。' })}\n\n`,
+    `event: usage\ndata: ${JSON.stringify(usage)}\n\n`,
+    'event: done\ndata: {}\n\n'
+  ].join('');
+}
+
+/** 带 trace.usage 的历史消息：打开会话后胶囊能直接读取 */
+export function historyWithUsage(
+  usage: Record<string, number> = { promptTokens: 12400, completionTokens: 1200, totalTokens: 13600, cacheReadTokens: 9800 }
+): unknown[] {
+  return [
+    { id: 101, role: 'USER', content: '完成修改', createTime: '2026-12-31T10:00:00' },
+    {
+      id: 102,
+      role: 'ASSISTANT',
+      content: '已完成修改。',
+      trace: JSON.stringify({ usage }),
+      createTime: '2026-12-31T10:00:10'
+    }
+  ];
+}
+
+function patchChangeStatus(view: ChangeSetView | null, id: number, status: 'ACCEPTED' | 'REVERTED'): ChangeSetView | null {
+  if (!view) return view;
+  const changes = view.changes.map((c) => (c.id === id ? { ...c, status } : c));
+  return { ...view, changes };
+}
+
 export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise<void> {
   if (options.seedToken !== false) {
     await page.addInitScript((token) => {
@@ -175,6 +279,7 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
 
   let changeSet = options.changeSet ?? null;
   let streamAttempt = 0;
+  let gitSummaryRequests = 0;
   const runEventPolls: Record<number, number> = {};
   // 一旦前端按 runId 拉过运行事件，就认为后端已把完整回答落库
   let runEventsFetched = false;
@@ -206,21 +311,200 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
       return route.fulfill({ json: ok({ token: E2E_TOKEN }) });
     }
     if (path === '/api/projects' && method === 'GET') {
-      return route.fulfill({ json: ok([E2E_PROJECT]) });
+      return route.fulfill({ json: ok(options.projects ?? [E2E_PROJECT]) });
     }
     if (/^\/api\/projects\/\d+$/.test(path)) {
-      return route.fulfill({ json: ok(E2E_PROJECT) });
+      const id = Number(path.split('/')[3]);
+      const project = (options.projects ?? [E2E_PROJECT]).find((p) => p.id === id) ?? E2E_PROJECT;
+      return route.fulfill({ json: ok(project) });
+    }
+    // B6b：标题栏只读 Git 摘要
+    const gitSummaryMatch = path.match(/^\/api\/projects\/(\d+)\/workspace\/git-summary$/);
+    if (gitSummaryMatch && method === 'GET') {
+      gitSummaryRequests += 1;
+      const projectId = Number(gitSummaryMatch[1]);
+      const configured = options.gitSummary;
+      if (configured === 'not-found') {
+        return route.fulfill({ status: 404, json: { code: 404, message: 'Not Found', data: null } });
+      }
+      const summary =
+        typeof configured === 'function'
+          ? configured(gitSummaryRequests, projectId)
+          : configured === undefined
+            ? E2E_GIT_SUMMARY
+            : configured;
+      if (summary === null) {
+        return route.fulfill({ json: ok({ isGitRepo: false, branch: null, dirtyCount: 0 }) });
+      }
+      return route.fulfill({ json: ok(summary) });
     }
     // 工作台文件标签打开时读取文件内容；返回一段文本避免编辑器拿到 null
     if (/^\/api\/projects\/\d+\/workspace\/file$/.test(path) && method === 'GET') {
       return route.fulfill({ json: ok('const demo = 1;\n') });
     }
+    // 资源管理器文件树：返回最小多级目录，保证 V5 基线场景有可展开内容
+    if (/^\/api\/projects\/\d+\/workspace\/files$/.test(path) && method === 'GET') {
+      const dir = url.searchParams.get('path') ?? '';
+      const now = Date.now();
+      const file = (name: string, relativePath: string, size = 128, isDirectory = false) => ({
+        name,
+        isDirectory,
+        size,
+        modifiedTime: now,
+        relativePath
+      });
+      const tree: Record<string, unknown[]> = {
+        '': [file('src', 'src', 0, true), file('README.md', 'README.md', 256)],
+        src: [file('components', 'src/components', 0, true), file('App.vue', 'src/App.vue', 512)],
+        'src/components': [file('HelloWorld.vue', 'src/components/HelloWorld.vue', 256)]
+      };
+      return route.fulfill({ json: ok(tree[dir] ?? []) });
+    }
     if (path === '/api/settings/defaults') {
-      return route.fulfill({ json: ok({ model: 'e2e-model', reasoningEffort: 'AUTO', permission: 'WRITE' }) });
+      return route.fulfill({ json: ok({ model: 'e2e-model', reasoningEffort: 'AUTO', permission: 'AUTO' }) });
     }
     if (path === '/api/settings/models') {
       return route.fulfill({
-        json: ok([{ id: 'e2e-model', name: 'e2e-model', provider: 'DEEPSEEK', available: true }])
+        json: ok([{ id: 'e2e-model', name: 'e2e-model', provider: 'DEEPSEEK', available: true, contextWindowTokens: 128000 }])
+      });
+    }
+    if (path === '/api/settings/providers' && method === 'GET') {
+      return route.fulfill({
+        json: ok([
+          {
+            provider: 'DEEPSEEK',
+            chatBaseUrl: 'https://api.deepseek.com/v1',
+            modelsUrl: 'https://api.deepseek.com/v1/models',
+            chatCompatible: true
+          }
+        ])
+      });
+    }
+    if (path === '/api/settings/web-search' && method === 'GET') {
+      return route.fulfill({ json: ok({ enabled: true, keyConfigured: true, ready: true }) });
+    }
+    if (path === '/api/settings/command') {
+      const current = options.commandSettings ?? defaultCommandSettings;
+      if (method === 'PUT') {
+        if (options.commandSaveError) {
+          return route.fulfill({
+            status: 400,
+            json: { code: 400, message: options.commandSaveError, data: null }
+          });
+        }
+        const body = (request.postDataJSON() ?? {}) as { allow?: string; deny?: string };
+        return route.fulfill({
+          json: ok({ ...current, allow: body.allow ?? current.allow, deny: body.deny ?? current.deny })
+        });
+      }
+      return route.fulfill({ json: ok(current) });
+    }
+    if (path === '/api/keys' && method === 'GET') {
+      return route.fulfill({
+        json: ok([
+          {
+            id: 1,
+            provider: 'DEEPSEEK',
+            alias: '默认 DeepSeek',
+            baseUrl: '',
+            customModels: 'deepseek-custom-1,deepseek-custom-2',
+            createTime: '2026-12-20T10:00:00'
+          }
+        ])
+      });
+    }
+    // 设置页 V7–V13 基线：规则文件 / MCP / LSP 至少各 1 条记录
+    if (path === '/api/agent/rules/global-files' && method === 'GET') {
+      const content = '# 全局指令\n\n- 回答保持简洁，先给结论。\n- 修改代码后说明验证方式。\n';
+      return route.fulfill({
+        json: ok([
+          { name: 'global.md', path: 'D:\\e2e-data\\rules\\global.md', content, chars: content.length }
+        ])
+      });
+    }
+    if (path === '/api/agent/rules/project-files' && method === 'GET') {
+      const content = '# 项目约定\n\n- 前端使用 Vue 3 + TypeScript。\n- 提交前运行构建与测试。\n';
+      return route.fulfill({
+        json: ok({
+          workspacePath: E2E_PROJECT.workspacePath,
+          files: [
+            { name: 'AGENTS.md', path: 'D:\\e2e-workspace\\AGENTS.md', content, chars: content.length }
+          ]
+        })
+      });
+    }
+    if (path === '/api/mcp/status' && method === 'GET') {
+      return route.fulfill({
+        json: ok({
+          enabled: true,
+          servers: {
+            filesystem: {
+              status: 'UP',
+              consecutiveFailures: 0,
+              lastCheckAt: '2026-12-28T10:00:00',
+              lastSuccessAt: '2026-12-28T10:00:00'
+            }
+          },
+          timestamp: '2026-12-28T10:00:00'
+        })
+      });
+    }
+    if (path === '/api/mcp/servers' && method === 'GET') {
+      return route.fulfill({
+        json: ok([
+          {
+            id: 1,
+            name: 'filesystem',
+            command: 'npx',
+            args: ['-y', '@modelcontextprotocol/server-filesystem', '.'],
+            envKeys: ['API_TOKEN'],
+            enabled: true,
+            connected: true,
+            toolCount: 3
+          }
+        ])
+      });
+    }
+    if (path === '/api/settings/lsp' && method === 'GET') {
+      return route.fulfill({
+        json: ok({
+          dataDir: 'D:\\e2e-data\\lsp',
+          node: {
+            available: true,
+            path: 'C:\\Program Files\\nodejs\\node.exe',
+            version: 'v22.11.0',
+            source: 'SYSTEM',
+            error: null
+          },
+          servers: [
+            {
+              id: 'typescript',
+              displayName: 'TypeScript',
+              languages: ['TypeScript', 'JavaScript'],
+              extensions: ['.ts', '.tsx', '.js', '.jsx'],
+              status: 'DETECTED',
+              statusLabel: '已探测',
+              source: 'SYSTEM',
+              sourceLabel: '系统安装',
+              version: '5.0.0',
+              path: 'C:\\Users\\e2e\\AppData\\Roaming\\npm\\tsc',
+              command: ['typescript-language-server', '--stdio'],
+              error: null,
+              enabled: true,
+              installed: true,
+              installedVersion: '5.0.0',
+              targetVersion: '5.0.0',
+              updateAvailable: false,
+              installSupported: false,
+              runtimeNote: '使用系统 Node.js',
+              runtimeAvailable: true,
+              officialSource: 'https://github.com/typescript-language-server/typescript-language-server',
+              installHint: '',
+              override: { command: '', args: [], extensions: ['.ts'] },
+              job: null
+            }
+          ]
+        })
       });
     }
     if (path === '/api/agent/metrics/experience' && method === 'GET') {
@@ -348,9 +632,18 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
     if (path === '/api/file-changes/changeset') {
       return route.fulfill({ json: changeSet });
     }
-    if (path === '/api/file-changes/accept-all' || /^\/api\/file-changes\/\d+\/accept$/.test(path)) {
+    if (path === '/api/file-changes/accept-all') {
       if (options.changeSetAfterChange !== undefined) changeSet = options.changeSetAfterChange;
+      else if (changeSet) {
+        changeSet = { ...changeSet, changes: changeSet.changes.map((c) => ({ ...c, status: 'ACCEPTED' as const })) };
+      }
       // 这两个接口返回结构化结果而不是统一响应包装
+      return route.fulfill({ json: { ok: true, count: 1 } });
+    }
+    const acceptOneMatch = path.match(/^\/api\/file-changes\/(\d+)\/accept$/);
+    if (acceptOneMatch && method === 'POST') {
+      if (options.changeSetAfterChange !== undefined) changeSet = options.changeSetAfterChange;
+      else changeSet = patchChangeStatus(changeSet, Number(acceptOneMatch[1]), 'ACCEPTED');
       return route.fulfill({ json: { ok: true, count: 1 } });
     }
     if (path === '/api/file-changes/revert-session') {
@@ -360,8 +653,11 @@ export async function mockApi(page: Page, options: ApiMockOptions = {}): Promise
           options.revertResult ?? { ok: true, count: 1, failed: 0, skippedAccepted: 0, conflicts: [] }
       });
     }
-    if (/^\/api\/file-changes\/\d+\/revert$/.test(path)) {
-      return route.fulfill({ json: { ok: true, error: null } });
+    const revertOneMatch = path.match(/^\/api\/file-changes\/(\d+)\/revert$/);
+    if (revertOneMatch && method === 'POST') {
+      if (options.changeSetAfterChange !== undefined) changeSet = options.changeSetAfterChange;
+      else changeSet = patchChangeStatus(changeSet, Number(revertOneMatch[1]), 'REVERTED');
+      return route.fulfill({ json: { ok: true, count: 1, failed: 0, skippedAccepted: 0, conflicts: [] } });
     }
     if (path === '/api/file-changes/revert-run' || path === '/api/file-changes/revert-all') {
       return route.fulfill({

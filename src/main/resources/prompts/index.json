@@ -13,7 +13,7 @@
       "version": "v2",
       "scenario": "coding",
       "path": "prompts/coding/system-v2.md",
-      "sha256": "ef6920e03dcc838184b0c3b72860744e447c4100dec9bfcced87b782418fc329",
+      "sha256": "d6ed0a0d4795331a5ed30f71f0ce95111deb1290f2be39ebcc53d93e38d8d693",
       "default": true
     },
     {
@@ -37,7 +37,7 @@
       "version": "v1",
       "scenario": "tool-terminal",
       "path": "prompts/tool-notes/terminal-v1.md",
-      "sha256": "78dc12ffc4cb11dcf39efb822eff967a5e5622a6538cf65d19dbbc10fffa8022",
+      "sha256": "46eacb4c439a41c3d96a32aac6fef6fcd08ebf25d9426b5230f279a07c1327d2",
       "default": true
     },
     {

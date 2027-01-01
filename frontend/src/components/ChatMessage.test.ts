@@ -61,7 +61,7 @@ describe('ChatMessage P5-10-3', () => {
       tools: [{ name: 'list_dir', args: '{}', status: 'success' }]
     }));
 
-    expect(wrapper.find('.progress-text').text()).toBe('未完成 · 18秒');
+    expect(wrapper.find('.progress-text').text()).toBe('未完成 · 18 秒');
   });
 
   it('配置类失败在提问气泡左侧给出「去设置」入口', async () => {
@@ -79,6 +79,19 @@ describe('ChatMessage P5-10-3', () => {
     expect(wrapper.find('.failed-box').exists()).toBe(false);
     await btn.trigger('click');
     expect(routerPush).toHaveBeenCalledWith({ path: '/settings', query: { tab: 'models' } });
+  });
+
+  it('失败回复仍在生成中时不显示失败标记，结束后才显示', async () => {
+    const user = message({ role: 'user', content: '执行一下' });
+    const failedReply = message({ failed: true, streaming: true, errorText: '网络中断' });
+    const wrapper = mountMessage(user, failedReply);
+
+    expect(wrapper.find('.failed-inline').exists()).toBe(false);
+    expect(wrapper.find('.message.user').classes()).not.toContain('has-failed-reply');
+
+    await wrapper.setProps({ failedReply: { ...failedReply, streaming: false } });
+    expect(wrapper.find('.failed-inline').exists()).toBe(true);
+    expect(wrapper.find('.message.user').classes()).toContain('has-failed-reply');
   });
 
   it('审批拒绝时把原因收进感叹号 tooltip', () => {
@@ -263,9 +276,9 @@ describe('ChatMessage P5-09 工具运行耗时', () => {
       })
     });
     await wrapper.vm.$nextTick();
-    // 成功步骤不再显示「已完成」，只保留进行中/失败；总耗时回到思考链按钮
+    // 成功步骤不再显示「已完成」，只保留进行中/失败；总耗时回到顶栏按钮
     expect(wrapper.find('.step-state').exists()).toBe(false);
-    expect(wrapper.find('.progress-text').text()).toBe('已完成 · 8秒');
+    expect(wrapper.find('.progress-text').text()).toBe('用时 8 秒');
     expect(wrapper.find('.typing-elapsed').exists()).toBe(false);
   });
 });

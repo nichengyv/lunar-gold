@@ -81,6 +81,13 @@ export interface FileNode {
   relativePath: string;
 }
 
+/** B6b：工作区只读 Git 摘要（标题栏分支微标） */
+export interface WorkspaceGitSummary {
+  isGitRepo: boolean;
+  branch: string | null;
+  dirtyCount: number;
+}
+
 /** 助手消息的执行轨迹（后端 trace JSON 解析后的结构） */
 export interface MessageTrace {
   thinking?: string;
@@ -152,6 +159,8 @@ export interface KeyInfo {
   alias?: string;
   /** 自定义 OpenAI 兼容 base-url；为空表示使用内置厂商地址 */
   baseUrl?: string;
+  /** 用户手填的自定义模型 ID（逗号拼接）；缺省/null 表示未配置 */
+  customModels?: string | null;
   createTime?: string;
 }
 

@@ -6,6 +6,7 @@ import * as settingsApi from '../api/settings';
 import { resumeChatRun, sendChatMessage } from '../services/sendMessageService';
 import { streamSession } from '../services/streamSession';
 import { replayRunEvents } from '../services/runRecovery';
+import { settleRunningTools } from '../utils/executionTimeline';
 import { TASK_STAGES } from '../utils/taskStages';
 import { useProjectStore } from './project';
 import { useApprovalStore } from './approvals';
@@ -21,6 +22,7 @@ import {
   setExperienceSessionId
 } from '../utils/experienceDiagnostics';
 import type { ChangeSetView, PendingApproval, PendingFileChange, SessionInfo, UiMessage } from '../types/api';
+import type { ModelInfo } from '../api/settings';
 import type {
   ApprovalHistoryItem,
   PermissionLevel,
@@ -152,6 +154,8 @@ export const useChatStore = defineStore('chat', {
     sessionsByProject: {} as Record<number, SessionInfo[]>,
     currentSessionId: null as number | null,
     isProcessing: false,
+    // B6b：保留/撤回成功后递增，供标题栏 Git 分支微标刷新（不轮询）
+    reviewRevision: 0,
     // 消息全文搜索命中后要定位到的后端消息 id；消息加载完成后由 ChatView 滚动过去并清空
     focusMessageId: null as number | null,
     // 右侧工作台打开的文件 tab（相对路径，去重）；activeFilePath 是当前显示的那个
@@ -164,9 +168,9 @@ export const useChatStore = defineStore('chat', {
     fileFocusTick: 0,
     // 外部更新了磁盘文件（例如简报追问追加内容）时递增，通知对应编辑器重新读取
     fileReloadTick: 0,
-    // 右侧工作台（变更 / 资料 / 当前文件）是否展开，以及当前停在哪个 tab
+    // 右侧工作台（变更 / 当前文件 / 追踪）是否展开，以及当前停在哪个 tab
     dockOpen: false,
-    dockTab: 'changes' as 'changes' | 'docs' | 'file' | 'trace',
+    dockTab: 'changes' as 'changes' | 'file' | 'trace',
     pendingChips: [] as AttachmentChip[],
     // 各会话未发送的输入草稿（localStorage 持久化），切会话 / 刷新后回填
     drafts: loadDrafts(),
@@ -174,17 +178,19 @@ export const useChatStore = defineStore('chat', {
     draftChips: loadDraftChips(),
     // 会话头可切换的运行参数：新会话沿用当前选择，切回旧会话时恢复该会话已存的配置
     model: '' as string,
+    // 模型目录（由 ChatView 首屏同一个 /api/settings/models 请求填充），工作台胶囊据此取上下文窗口
+    modelOptions: [] as ModelInfo[],
     // 模型所属 provider：与 model 一起决定请求打哪家服务；空表示由后端按已配置 Key 回落
     provider: '' as string,
     reasoningEffort: 'AUTO' as ReasoningEffort,
-    permission: 'MANUAL' as PermissionLevel,
+    permission: 'AUTO' as PermissionLevel,
     // 全局默认值（设置页"对话默认"tab 修改这里）
     // 新会话启动时用 default 字段，用户不改就沿用；改了就覆盖 default
     // 为空表示尚未配置，界面应提示用户先在「模型服务」添加 API Key
     defaultModel: '' as string,
     defaultProvider: '' as string,
     defaultReasoningEffort: 'AUTO' as ReasoningEffort,
-    defaultPermission: 'MANUAL' as PermissionLevel
+    defaultPermission: 'AUTO' as PermissionLevel
   }),
 
   getters: {
@@ -369,7 +375,7 @@ export const useChatStore = defineStore('chat', {
     },
 
     /** 打开右侧工作台并切到指定 tab */
-    openDock(tab: 'changes' | 'docs' | 'file' | 'trace') {
+    openDock(tab: 'changes' | 'file' | 'trace') {
       this.dockTab = tab;
       this.dockOpen = true;
     },
@@ -641,6 +647,7 @@ export const useChatStore = defineStore('chat', {
             continue;
           }
           target.streaming = false;
+          settleRunningTools(target.tools);
           // 已收到终态并完成事件重放即代表传输恢复成功；模型/工具终态另由现有 UI 表达。
           finishExperienceRecovery(token, 'recovered', pollAttempts);
           if (result.state === 'SUCCEEDED') {
@@ -669,6 +676,7 @@ export const useChatStore = defineStore('chat', {
           failedAttempts += 1;
           if (failedAttempts >= maxAttempts) {
             target.streaming = false;
+            settleRunningTools(target.tools);
             if (!target.content) {
               target.failed = true;
               target.errorText = '网络连接中断了，恢复失败，请重新发送';
@@ -1085,6 +1093,7 @@ export const useChatStore = defineStore('chat', {
         return false;
       }
       const ok = await useFileChangeStore().revertTask(this.currentSessionId);
+      if (ok) this.reviewRevision += 1;
       await this.refreshChanges();
       return ok;
     },
@@ -1096,6 +1105,7 @@ export const useChatStore = defineStore('chat', {
         return false;
       }
       const ok = await useFileChangeStore().revertRunChanges(this.currentSessionId, runId);
+      if (ok) this.reviewRevision += 1;
       await this.refreshChanges();
       return ok;
     },
@@ -1120,19 +1130,28 @@ export const useChatStore = defineStore('chat', {
 
     async revertChange(id: number): Promise<boolean> {
       const ok = await useFileChangeStore().revertChange(id);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
     async acceptChange(id: number): Promise<boolean> {
       const ok = await useFileChangeStore().acceptChange(id);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
     async acceptAll(projectId: number): Promise<boolean> {
       const ok = await useFileChangeStore().acceptAll(projectId);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
@@ -1142,13 +1161,19 @@ export const useChatStore = defineStore('chat', {
      */
     async acceptChanges(ids: number[]): Promise<boolean> {
       const ok = await useFileChangeStore().acceptChanges(ids);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
     async revertAll(projectId: number): Promise<boolean> {
       const ok = await useFileChangeStore().revertAll(projectId);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     },
 
@@ -1163,7 +1188,10 @@ export const useChatStore = defineStore('chat', {
         }
       }
       const ok = await useFileChangeStore().revertTurn(this.currentSessionId, turnId);
-      if (ok) void this.fetchChangeSet();
+      if (ok) {
+        this.reviewRevision += 1;
+        void this.fetchChangeSet();
+      }
       return ok;
     }
   }

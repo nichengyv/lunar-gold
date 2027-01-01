@@ -103,13 +103,13 @@ export const useFileChangeStore = defineStore('chat-file-changes', {
         const resp = await fileChangesApi.revertChange(id);
         if (resp.ok) {
           this.pendingChanges = this.pendingChanges.filter((c) => c.id !== id);
-          ElMessage.success('已撤销该文件变更');
+          ElMessage.success('已撤回该文件变更');
           return true;
         }
-        ElMessage.error(resp.conflicts?.[0]?.reason || '撤销失败');
+        ElMessage.error(resp.conflicts?.[0]?.reason || '撤回失败');
         return false;
       } catch (e: any) {
-        ElMessage.error(e?.message || '撤销请求失败');
+        ElMessage.error(e?.message || '撤回请求失败');
         return false;
       }
     },
@@ -172,12 +172,12 @@ export const useFileChangeStore = defineStore('chat-file-changes', {
         const resp = await fileChangesApi.revertAll(projectId);
         if (resp.ok) {
           this.pendingChanges = [];
-          ElMessage.success(`已撤销 ${resp.count} 个文件变更${resp.failed ? `（${resp.failed} 个失败）` : ''}`);
+          ElMessage.success(`已撤回 ${resp.count} 个文件变更${resp.failed ? `（${resp.failed} 个失败）` : ''}`);
           return true;
         }
         return false;
       } catch (e: any) {
-        ElMessage.error(e?.message || '批量撤销失败');
+        ElMessage.error(e?.message || '批量撤回失败');
         return false;
       }
     },

@@ -6,6 +6,19 @@ A free, open-source local AI coding agent for Windows, with approval-gated comma
 
 Lunar Gold runs as a desktop AI agent on Windows. It reads and writes files in your project workspace, runs commands and verification, and extends its capabilities through MCP tools and LSP diagnostics. Command execution is guarded by approvals and policy checks, and file changes support diff review and per-turn revert. No account is required on desktop; bring your own model key. The project is currently focused on the Windows desktop edition.
 
+## Screenshots
+
+| Conversation and task flow | Per-file workbench review | Model settings |
+|---|---|---|
+| ![Conversation and task flow](docs/images/chat-overview.png) | ![Per-file workbench review](docs/images/workbench-review.png) | ![Model settings](docs/images/settings-models.png) |
+
+## What's New in v0.2.0
+
+- **Per-file workbench review and revert** — The workbench lists changed files for the current turn, with per-file diff review, single-file revert, and per-turn revert.
+- **Three-tier shell safety policy and streamlined approval cards** — Commands are pre-checked against allow / ask / deny rules, and approval cards explain risk and impact in plain language instead of engineering jargon.
+- **Custom model IDs for third-party gateways** — When adding an OpenAI-compatible gateway, you can enter custom model IDs that are saved alongside the API key.
+- **Read-only workspace Git support** — The title bar shows a read-only Git branch badge, and the agent can call the read-only `git_status` / `git_diff` / `git_log` tools to inspect repository state without changing your Git history.
+
 ## Core Features
 
 - **Local-first** — Ships a local SQLite database (managed by Flyway) and a private Java runtime, with no external database process. Projects, conversations, run history, change snapshots and model keys stay on your machine; there is no telemetry or crash upload.
@@ -24,8 +37,9 @@ The numbers below come from real runs and tests on 2026-12-28 and reflect the cu
 |---|---|
 | Full `coding-bench` live run | **11/11 PASS**; Python/JavaScript/Java across 5 categories; prompt 461,135 / total 478,995 tokens; **cacheHitRate 79.41%**; average 4.82 rounds |
 | Repeated prompt-overhead A/B | 3 runs × 7 tasks for old vs optimized code: **21/21 PASS on both arms**; first-round fixed prompt **-1,018 tokens (-11.85%)**; prompt tokens/round **-9.27%** |
-| Backend tests | `mvn test`: **1,324** tests passed, 0 failures (14 skipped) |
-| Frontend unit tests | Vitest: **185** tests passed |
+| Backend tests | `mvn test`: **1,360** tests passed, 0 failures (14 skipped) |
+| Frontend unit tests | Vitest: **247** tests passed |
+| Frontend E2E / visual regression | Playwright: **73** tests passed |
 
 - `coding-bench` lives in [`eval/coding-bench/`](eval/coding-bench/): 11 isolated fixture tasks, each with an independent verification command, protected files and expected changes, supporting a zero-model-cost offline `gate` check and baseline comparison against live runs.
 - The repository also includes long-session live-model evaluation, offline evaluation gates and a Playwright frontend E2E suite; see [docs/TESTING.md](docs/TESTING.md) for layers, run commands and known limitations.

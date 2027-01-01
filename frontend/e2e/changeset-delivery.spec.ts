@@ -31,7 +31,7 @@ test('折叠态即可全部保留，成功后卡片消失', async ({ page }) => 
   const card = await sendTask(page);
   // P6-08：未展开就有批量操作，且不再渲染交付摘要
   await expect(card.locator('.pfc-list')).toHaveCount(0);
-  await expect(card.getByRole('button', { name: '全部撤销' })).toBeVisible();
+  await expect(card.getByRole('button', { name: '全部撤回' })).toBeVisible();
   await expect(card.getByRole('button', { name: '全部保留' })).toBeVisible();
   await expect(card.locator('.pfc-summary')).toHaveCount(0);
 
@@ -62,9 +62,13 @@ test('展开只列文件，点整行在工作台打开并显示路径', async ({
   const drawer = card.locator('.pfc-drawer');
   const drawerBox = await drawer.boundingBox();
   const expandedHeaderBox = await card.locator('.pfc-header').boundingBox();
-  const composerBox = await page.locator('.composer-dock').boundingBox();
   expect(drawerBox!.x).toBeGreaterThan(expandedHeaderBox!.x + expandedHeaderBox!.width);
-  expect(drawerBox!.x + drawerBox!.width).toBeLessThanOrEqual(composerBox!.x + 1);
+  // 展开抽屉后输入气泡会按可用宽度收窄让位，等布局收敛后再断言两者不重叠
+  await expect.poll(async () => {
+    const d = await drawer.boundingBox();
+    const c = await page.locator('.composer-bubble').boundingBox();
+    return Math.round((d?.x ?? 0) + (d?.width ?? 0) - ((c?.x ?? 0) + 1));
+  }).toBeLessThanOrEqual(0);
   await page.screenshot({ path: 'test-results/review-drawer-desktop.png', fullPage: true });
 
   const row = card.locator('.pfc-item').first();
@@ -91,12 +95,24 @@ test('展开只列文件，点整行在工作台打开并显示路径', async ({
     return { dock, pane };
   });
   expect(Math.abs(widths.dock - widths.pane)).toBeLessThan(2);
-  // 编辑器底色与工作台一致，不再出现一块更亮的“抽屉”
-  const colors = await page.evaluate(() => ({
-    dock: getComputedStyle(document.querySelector('.workbench') as Element).backgroundColor,
-    editor: getComputedStyle(document.querySelector('.cm-editor') as Element).backgroundColor
-  }));
-  expect(colors.editor).toBe(colors.dock);
+  // 编辑器底色走凹陷区 --bg，工作台面板走 --surface，不再出现 oneDark 更亮的“抽屉”
+  const colors = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    document.body.appendChild(probe);
+    probe.style.backgroundColor = 'var(--surface)';
+    const dockToken = getComputedStyle(probe).backgroundColor;
+    probe.style.backgroundColor = 'var(--bg)';
+    const editorToken = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return {
+      dock: getComputedStyle(document.querySelector('.workbench') as Element).backgroundColor,
+      editor: getComputedStyle(document.querySelector('.cm-editor') as Element).backgroundColor,
+      dockToken,
+      editorToken
+    };
+  });
+  expect(colors.editor).toBe(colors.editorToken);
+  expect(colors.dock).toBe(colors.dockToken);
 });
 
 test('保留后编辑器不再标绿，只剩可读内容', async ({ page }) => {
@@ -141,7 +157,7 @@ test('窄屏审查入口仍与输入框并排，文件抽屉不溢出', async ({
   await page.screenshot({ path: 'test-results/review-drawer-mobile.png', fullPage: true });
 });
 
-test('全部撤销遇到外部修改时提示冲突且不覆盖', async ({ page }) => {
+test('全部撤回遇到外部修改时提示冲突且不覆盖', async ({ page }) => {
   await mockApi(page, {
     sessions,
     changeSet: changeSetFixture(),
@@ -155,11 +171,11 @@ test('全部撤销遇到外部修改时提示冲突且不覆盖', async ({ page 
   });
 
   const card = await sendTask(page);
-  await card.getByRole('button', { name: '全部撤销' }).click();
+  await card.getByRole('button', { name: '全部撤回' }).click();
 
   const confirm = page.locator('.el-message-box');
   await expect(confirm).toBeVisible();
-  await confirm.getByRole('button', { name: '全部撤销' }).click();
+  await confirm.getByRole('button', { name: '全部撤回' }).click();
 
   await expect(page.getByText(/冲突未覆盖：文件在 Agent 修改后被外部改动/)).toBeVisible();
 });

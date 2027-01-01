@@ -1,15 +1,15 @@
 /* ============================================================================
  * 设计令牌（P5-09）：全站唯一 token 入口。
- * - 颜色 / 间距 / 圆角 / 字号 / 图标 / 动效 / 阴影 都只在这里定义一次；
+ * - 颜色 / 间距 / 圆角 / 字号 / 动效 / 阴影 都只在这里定义一次；
  * - 组件内禁止再写魔法数字与十六进制色值，统一引用这里；
  * - 亮暗两套必须逐项对应，新增 token 时同步补 [data-theme="dark"]；
- * - 字号（--fs-*）会被 theme.setFont() 在运行时以内联变量覆盖，属于预期行为。
+ * - --chat-font-size 是唯一会被运行时（theme.setFont）内联覆盖的变量，其余 token 均为静态声明。
  * ========================================================================== */
 
 :root {
     /* ---- 布局 ---- */
     --sidebar-width: 252px;
-    --header-height: 46px;
+    --titlebar-height: 40px;
 
     /* ---- 消息密度（P5-09）：舒适为默认，紧凑在下方覆盖 ---- */
     --density-row: 32px;
@@ -17,19 +17,16 @@
     --density-pad-y: 6px;
 
     /* ---- 间距 ---- */
-    --space-1: 4px;
     --space-2: 8px;
     --space-3: 12px;
-    --space-4: 16px;
-    --space-5: 24px;
-    --space-6: 32px;
 
-    /* ---- 圆角 ---- */
-    --radius: 12px;
+    /* ---- 圆角（4 档 + pill） ---- */
+    --radius-xs: 4px;
     --radius-sm: 6px;
-    --radius-md: 10px;
-    --radius-lg: 14px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
     --radius-pill: 999px;
+    --radius-bubble: 20px;
 
     /* ---- 字号 / 行高 ---- */
     --fs-xs: 12px;
@@ -38,40 +35,44 @@
     --fs-lg: 16px;
     --fs-xl: 20px;
     --lh-base: 1.6;
-    --lh-tight: 1.35;
+
+    /* ---- 字体 ---- */
+    --font-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
 
     /* 会话内容字号：只由「字体大小」设置驱动（theme.setFont），仅消息正文引用 */
     --chat-font-size: 14px;
-
-    /* ---- 图标尺寸 ---- */
-    --icon-sm: 14px;
-    --icon-md: 18px;
-    --icon-lg: 22px;
 
     /* ---- 动效 ---- */
     --dur-fast: .15s;
     --dur-base: .2s;
 
     /* ---- 基础色（亮色） ---- */
-    --bg: #f0f2f5;
-    --workbench-bg: #f0f2f5;
+    --bg-app: #f4f4f5;
+    --bg: #fafafa;
+    --input-bg: #ffffff;
+    --bg-overlay: #ffffff;
     --surface: #ffffff;
-    --surface-hover: #f5f6f8;
-    --surface-2: #f8f9fa;
-    --surface-3: #eef0f2;
-    --border: #e0e0e0;
-    --border-strong: #c9ccd1;
+    --surface-hover: rgba(0, 0, 0, .04);
+    --surface-active: rgba(0, 0, 0, .065);
+    --surface-2: #f6f6f7;
+    --surface-3: #ececee;
+    --border-subtle: #ededef;
+    --border: #e4e4e7;
+    --border-strong: #d4d4d8;
 
     /* ---- 品牌与语义色（亮色） ---- */
-    --primary: #d9520a;
-    --primary-hover: #b74407;
-    /* 主色填充面（提问气泡、发送按钮）：比主色深一档，保证白字对比度 */
-    --primary-strong: #c2410c;
-    --primary-light: #fff0e6;
+    --primary: #c2410c;
+    --primary-hover: #9a3412;
+    /* 主色填充面（提问气泡、发送按钮）：保证白字对比度 ≥ 4.5:1 */
+    --primary-strong: #c94a0c;
+    --primary-strong-hover: #b0410a;
+    --primary-light: rgba(194, 65, 12, .08);
     --on-primary: #ffffff;
-    --text: #202124;
-    --text-secondary: #5f6368;
-    --text-tertiary: #80868b;
+    --text: #18181b;
+    --text-secondary: #52525b;
+    --text-tertiary: #71717a;
+    --text-disabled: #a1a1aa;
     --danger: #d93025;
     --danger-bg: #fce8e8;
     --success: #188038;
@@ -80,9 +81,14 @@
     --warning-bg: #fff4e0;
     --accent: #6366f1;
 
+    /* ---- 金月桌宠（品牌金，明暗主题共用） ---- */
+    --brand-gold: #f5c451;
+    --brand-gold-face: #f5b940;
+    --brand-gold-hover: #f8c65a;
+    --brand-gold-active: #e8a92a;
+    --brand-gold-ink: #3c2b16;
+
     /* ---- 代码 / diff / 骨架屏 ---- */
-    --code-bg: #f6f8fa;
-    --code-border: #e5e7eb;
     --diff-add-bg: #e6f4ea;
     --diff-del-bg: #fce8e8;
     --skeleton-a: #eceff3;
@@ -95,31 +101,37 @@
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
     --shadow-lg: 0 10px 25px rgba(0, 0, 0, 0.12);
     --shadow-pop: 0 8px 24px rgba(0, 0, 0, .12);
-    --overlay-bg: color-mix(in srgb, var(--surface) 76%, transparent);
+    --overlay-bg: color-mix(in srgb, var(--bg-overlay) 76%, transparent);
     --overlay-blur: blur(18px) saturate(180%);
     --shadow-overlay: 0 16px 40px rgba(0, 0, 0, .18), 0 2px 8px rgba(0, 0, 0, .08);
 }
 
 [data-theme="dark"] {
-    /* ---- 基础色（暗色，纯黑灰系，VS Code / Cursor 风格） ---- */
-    --bg: #101012;
-    --workbench-bg: #0d0d0f;
-    --surface: #1a1a1d;
-    --surface-hover: #222226;
-    --surface-2: #151517;
-    --surface-3: #2c2c30;
-    --border: #3a3a40;
-    --border-strong: #4a4a50;
+    /* ---- 基础色（暗色：灰色外壳 + 深黑内容面板） ---- */
+    --bg-app: #18181b;
+    --bg: #131316;
+    --input-bg: #161618;
+    --bg-overlay: #1f1f22;
+    --surface: #0f0f11;
+    --surface-hover: rgba(255, 255, 255, .045);
+    --surface-active: rgba(255, 255, 255, .08);
+    --surface-2: #161618;
+    --surface-3: #222226;
+    --border-subtle: #242428;
+    --border: #2e2e33;
+    --border-strong: #3e3e44;
 
     /* ---- 品牌与语义色（暗色，逐项对应亮色） ---- */
     --primary: #f28a3c;
-    --primary-hover: #f8b47c;
-    --primary-strong: #e57f2e;
-    --primary-light: #d9520a33;
+    --primary-hover: #f6a066;
+    --primary-strong: #c94a0c;
+    --primary-strong-hover: #d9560f;
+    --primary-light: rgba(242, 138, 60, .14);
     --on-primary: #ffffff;
-    --text: #e6e6e8;
-    --text-secondary: #9a9aa0;
-    --text-tertiary: #6e6e74;
+    --text: #ededef;
+    --text-secondary: #a1a1a8;
+    --text-tertiary: #6c6c74;
+    --text-disabled: #48484e;
     --danger: #f85149;
     --danger-bg: #381a1a;
     --success: #3fb950;
@@ -129,8 +141,6 @@
     --accent: #a78bfa;
 
     /* ---- 代码 / diff / 骨架屏（暗色） ---- */
-    --code-bg: #151517;
-    --code-border: #3a3a40;
     --diff-add-bg: #12301f;
     --diff-del-bg: #3d1e1e;
     --skeleton-a: #1e1e21;
@@ -139,6 +149,7 @@
     /* ---- 阴影 ---- */
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
     --shadow-lg: 0 12px 28px rgba(0, 0, 0, 0.6);
+    --shadow-overlay: 0 16px 40px rgba(0, 0, 0, .5), 0 2px 8px rgba(0, 0, 0, .3);
 }
 
 /* P5-09：紧凑档只覆盖密度 token，组件结构不变 */
@@ -146,28 +157,4 @@
     --density-row: 24px;
     --density-gap: 4px;
     --density-pad-y: 4px;
-}
-
-/* ---- Element Plus 主题跟随品牌色（默认蓝 → 主色） ----
- * EP 的亮色变量声明在 :root，本文件后加载即可覆盖；
- * 暗色变量由 EP 的 html.dark 提供（权重 0,1,1），
- * 因此这里用同为 0,1,1 的 html[data-theme="dark"]，靠加载顺序取胜。 */
-:root {
-    --el-color-primary: var(--primary);
-    --el-color-primary-dark-2: var(--primary-hover);
-    --el-color-primary-light-3: color-mix(in srgb, var(--primary) 70%, #fff);
-    --el-color-primary-light-5: color-mix(in srgb, var(--primary) 50%, #fff);
-    --el-color-primary-light-7: color-mix(in srgb, var(--primary) 30%, #fff);
-    --el-color-primary-light-8: color-mix(in srgb, var(--primary) 20%, #fff);
-    --el-color-primary-light-9: color-mix(in srgb, var(--primary) 10%, #fff);
-}
-
-html[data-theme="dark"] {
-    --el-color-primary: var(--primary);
-    --el-color-primary-dark-2: var(--primary-hover);
-    --el-color-primary-light-3: color-mix(in srgb, var(--primary) 70%, #101012);
-    --el-color-primary-light-5: color-mix(in srgb, var(--primary) 50%, #101012);
-    --el-color-primary-light-7: color-mix(in srgb, var(--primary) 30%, #101012);
-    --el-color-primary-light-8: color-mix(in srgb, var(--primary) 20%, #101012);
-    --el-color-primary-light-9: color-mix(in srgb, var(--primary) 10%, #101012);
 }

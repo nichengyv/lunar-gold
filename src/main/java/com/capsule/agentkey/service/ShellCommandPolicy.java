@@ -8,7 +8,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * shell 模式下的命令允许 / 拒绝策略（P1-1）。
+ * shell 模式下的命令三级策略（P1-1 / B5d）：ALLOW（允许列表放行）、ASK（未命中允许列表，
+ * 进入审批链路由用户确认）、DENY（硬拒绝，永不执行）。
  *
  * <p>纯函数、不依赖 Spring：执行前的预检（{@code CommandService.validate}）与真正的
  * 执行共用同一份判定，避免「预检说可以、执行又拒绝」。</p>
@@ -61,21 +62,33 @@ public final class ShellCommandPolicy {
         return BUILTIN_DENY;
     }
 
+    /** 三级判定：ALLOW 命中允许列表；ASK 未命中允许列表但允许进入审批；DENY 硬拒绝 */
+    public enum Verdict { ALLOW, ASK, DENY }
+
     /**
      * 判定结果。
      *
-     * @param allowed 是否允许进入执行/审批
+     * @param verdict ALLOW / ASK / DENY
      * @param rule    命中的规则（允许规则或拒绝规则），未命中时为 null
-     * @param reason  拒绝原因；允许时为 null
+     * @param reason  拒绝原因；非 DENY 时为 null
      */
-    public record Decision(boolean allowed, String rule, String reason) {
+    public record Decision(Verdict verdict, String rule, String reason) {
+
+        /** 是否允许进入后续链路（审批或执行）；ASK 与 ALLOW 都通过策略预检，只有 DENY 被拦下 */
+        public boolean allowed() {
+            return verdict != Verdict.DENY;
+        }
 
         static Decision allow(String rule) {
-            return new Decision(true, rule, null);
+            return new Decision(Verdict.ALLOW, rule, null);
+        }
+
+        static Decision ask() {
+            return new Decision(Verdict.ASK, null, null);
         }
 
         static Decision deny(String rule, String reason) {
-            return new Decision(false, rule, reason);
+            return new Decision(Verdict.DENY, rule, reason);
         }
     }
 
@@ -147,7 +160,7 @@ public final class ShellCommandPolicy {
 
     /**
      * 判定一条命令。
-     * 顺序：空/超长 → 内置拒绝 → 用户拒绝 → 允许列表 → 未命中。
+     * 顺序：空/超长 → 内置拒绝 → 用户拒绝 → 允许列表 → ASK（未命中允许列表，进入审批）。
      */
     public static Decision check(String command, Rules rules) {
         return check(command, rules, false);
@@ -185,9 +198,7 @@ public final class ShellCommandPolicy {
                 return Decision.allow(rule);
             }
         }
-        return Decision.deny(null,
-                "命令未在允许列表内：只允许内置的开发工具命令（npm/git/mvn/python 等），"
-                        + "请改用允许的命令完成同样的操作");
+        return Decision.ask();
     }
 
     /**

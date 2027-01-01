@@ -1,36 +1,22 @@
 <template>
   <div class="page settings-page">
-    <div class="settings-layout">
-      <!-- 左侧 tab 导航 -->
-      <nav class="settings-nav">
-        <button
-          v-for="tab in tabs"
-          :key="tab.id"
-          class="nav-item"
-          :class="{ active: activeTab === tab.id }"
-          @click="activeTab = tab.id"
-        >
-          <Icon :name="tab.icon" :size="15" />
-          <span>{{ tab.label }}</span>
-        </button>
-        <div class="nav-spacer"></div>
-        <div class="nav-version">Lunar Gold {{ displayVersion }}</div>
-      </nav>
+    <div class="settings-content">
 
-      <!-- 右侧内容区 -->
-      <div class="settings-content">
+      <!-- ============ tab: 对话默认 ============ -->
+      <template v-if="activeTab === 'chat'">
+        <header class="page-head">
+          <h1 class="page-title">对话默认</h1>
+        </header>
 
-        <!-- ============ tab: 对话默认 ============ -->
-        <template v-if="activeTab === 'chat'">
-          <div class="section">
-            <h2 class="section-title">对话默认</h2>
-            <p class="section-desc">新会话启动时使用的默认参数，不影响已有会话</p>
-
-            <div class="card">
-              <h3><Icon name="cpu" :size="15" /> 默认模型</h3>
+        <div class="settings-group">
+          <div class="settings-row">
+            <div class="row-info">
+              <h3 class="row-label">默认模型</h3>
+            </div>
+            <div class="row-control">
               <el-select
                 v-model="local.defaultModel"
-                class="full-width"
+                class="control-select"
                 placeholder="尚未配置模型"
                 :loading="modelsLoading"
                 @change="saveChatDefaults"
@@ -47,110 +33,109 @@
                 </el-option>
               </el-select>
             </div>
+          </div>
 
-            <!-- 推理强度默认值卡片已隐藏（2026-12-17）：统一由后端默认 AUTO -->
+          <!-- 推理强度默认值卡片已隐藏（2026-12-17）：统一由后端默认 AUTO -->
 
-            <div class="card">
-              <h3><Icon name="shield" :size="15" /> 默认工作权限</h3>
+          <div class="settings-row">
+            <div class="row-info">
+              <h3 class="row-label">默认工作权限</h3>
+              <p class="row-desc">工作区单独设置的权限优先</p>
+            </div>
+            <div class="row-control">
               <el-radio-group v-model="local.defaultPermission" @change="saveChatDefaults">
                 <el-radio value="MANUAL">手动审批</el-radio>
                 <el-radio value="AUTO">自动审批</el-radio>
                 <el-radio value="FULL">完全权限</el-radio>
               </el-radio-group>
-              <p class="hint">项目级默认权限优先于此处——如果在某个工作区设置过默认权限，新项目还是会继承那个值</p>
-            </div>
-
-            <div class="card">
-              <h3><Icon name="keyboard" :size="15" /> 快捷键</h3>
-              <table class="shortcuts">
-                <tbody>
-                  <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>K</kbd></td><td>聚焦输入框</td></tr>
-                  <tr><td><kbd>Esc</kbd> × 2</td><td>停止生成（500ms 内连按两次）</td></tr>
-                  <tr><td><kbd>/</kbd></td><td>打开命令面板</td></tr>
-                  <tr><td><kbd>@</kbd></td><td>打开引用面板（文件/会话）</td></tr>
-                  <tr><td><kbd>Enter</kbd></td><td>发送消息</td></tr>
-                  <tr><td><kbd>Shift</kbd> + <kbd>Enter</kbd></td><td>输入换行</td></tr>
-                  <tr><td><kbd>↑</kbd>/<kbd>↓</kbd></td><td>面板内选择上/下一个候选</td></tr>
-                </tbody>
-              </table>
-            </div>
-
-          </div>
-        </template>
-
-        <!-- ============ tab: 模型服务（API Key 配置） ============ -->
-        <template v-else-if="activeTab === 'models'">
-          <div class="section keys-section">
-            <h2 class="section-title">模型服务</h2>
-            <p class="section-desc">配置 API Key，保存后新对话即可使用对应模型</p>
-            <KeysView />
-          </div>
-        </template>
-
-        <!-- ============ tab: Agent 指令 ============ -->
-        <template v-else-if="activeTab === 'rules'">
-          <div class="section">
-            <h2 class="section-title">Agent 指令</h2>
-            <div class="card">
-              <RulesPanel />
             </div>
           </div>
-        </template>
 
-        <!-- ============ tab: MCP / 扩展工具 ============ -->
-        <template v-else-if="activeTab === 'mcp'">
-          <div class="section">
-            <h2 class="section-title">扩展工具</h2>
-            <p class="section-desc">
-              Lunar Gold 内置了文件读写、命令执行、代码编辑等工具链。扩展工具可以接入更多外部能力，
-              让 Agent 能做普通聊天机器人做不到的事。
-            </p>
-
-            <div class="card">
-              <div class="mcp-header">
-                <h3><Icon name="plug" :size="15" /> 启用扩展工具</h3>
-                <el-switch
-                  v-model="local.mcpEnabled"
-                  @change="saveMcpEnabled"
-                  :disabled="mcpLoading"
-                />
-              </div>
-              <p class="hint">
-                关掉后 Agent 只能使用内置工具（读写文件、跑命令、编辑代码、搜索）。
-                打开后会根据可用的扩展工具增加更多能力——通常保持开启即可。
-              </p>
-              <div v-if="mcpLoading" class="loading">加载中…</div>
+          <div class="settings-row settings-row-stack">
+            <div class="row-info">
+              <h3 class="row-label">快捷键</h3>
             </div>
+            <table class="shortcuts">
+              <tbody>
+                <tr><td><kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>K</kbd></td><td>聚焦输入框</td></tr>
+                <tr><td><kbd>Esc</kbd> × 2</td><td>停止生成（500ms 内连按两次）</td></tr>
+                <tr><td><kbd>/</kbd></td><td>打开命令面板</td></tr>
+                <tr><td><kbd>@</kbd></td><td>打开引用面板（文件/会话）</td></tr>
+                <tr><td><kbd>Enter</kbd></td><td>发送消息</td></tr>
+                <tr><td><kbd>Shift</kbd> + <kbd>Enter</kbd></td><td>输入换行</td></tr>
+                <tr><td><kbd>↑</kbd>/<kbd>↓</kbd></td><td>面板内选择上/下一个候选</td></tr>
+              </tbody>
+            </table>
+          </div>
 
-            <div class="card">
-              <McpServersPanel v-if="meta.has('MCP_READ')" />
-              <p v-else class="hint">当前部署模式不支持 MCP server 管理。</p>
+          <CommandRulesSection />
+        </div>
+      </template>
+
+      <!-- ============ tab: 模型服务（API Key 配置） ============ -->
+      <template v-else-if="activeTab === 'models'">
+        <header class="page-head">
+          <h1 class="page-title">模型服务</h1>
+        </header>
+        <KeysView />
+      </template>
+
+      <!-- ============ tab: Agent 指令 ============ -->
+      <template v-else-if="activeTab === 'rules'">
+        <header class="page-head">
+          <h1 class="page-title">Agent 指令</h1>
+          <p class="page-desc">为所有会话或单个工作区补充约定</p>
+        </header>
+        <RulesPanel />
+      </template>
+
+      <!-- ============ tab: MCP / 扩展工具 ============ -->
+      <template v-else-if="activeTab === 'mcp'">
+        <header class="page-head">
+          <h1 class="page-title">扩展工具 (MCP)</h1>
+          <p class="page-desc">内置文件读写、命令执行、代码编辑等工具链；扩展工具可接入更多外部能力。</p>
+        </header>
+        <div class="settings-group">
+          <div class="settings-row">
+            <div class="row-info">
+              <h3 class="row-label">启用扩展工具</h3>
+            </div>
+            <div class="row-control row-control-end">
+              <el-switch
+                v-model="local.mcpEnabled"
+                @change="saveMcpEnabled"
+                :disabled="mcpLoading"
+              />
             </div>
           </div>
-        </template>
+        </div>
+        <div v-if="mcpLoading" class="page-loading">加载中…</div>
+        <McpServersPanel v-if="meta.has('MCP_READ')" />
+        <p v-else class="page-empty">当前部署模式不支持 MCP server 管理。</p>
+      </template>
 
-        <!-- ============ tab: 语言服务（LSP） ============ -->
-        <template v-else-if="activeTab === 'lsp'">
-          <div class="section">
-            <h2 class="section-title">语言服务</h2>
-            <p class="section-desc">
-              管理代码语义理解使用的本地语言服务器（LSP）：符号、引用与诊断优先走 LSP，不可用时自动降级到内置索引。
-            </p>
-            <div class="card">
-              <LspServersPanel v-if="meta.has('LSP')" />
-              <p v-else class="hint">当前部署模式不支持本地语言服务管理。</p>
+      <!-- ============ tab: 语言服务（LSP） ============ -->
+      <template v-else-if="activeTab === 'lsp'">
+        <header class="page-head">
+          <h1 class="page-title">语言服务</h1>
+          <p class="page-desc">符号、引用与诊断优先走本地 LSP，不可用时自动降级到内置索引。</p>
+        </header>
+        <LspServersPanel v-if="meta.has('LSP')" />
+        <p v-else class="page-empty">当前部署模式不支持本地语言服务管理。</p>
+      </template>
+
+      <!-- ============ tab: 外观 ============ -->
+      <template v-else-if="activeTab === 'appearance'">
+        <header class="page-head">
+          <h1 class="page-title">外观</h1>
+        </header>
+
+        <div class="settings-group">
+          <div class="settings-row">
+            <div class="row-info">
+              <h3 class="row-label">主题</h3>
             </div>
-          </div>
-        </template>
-
-        <!-- ============ tab: 外观 ============ -->
-        <template v-else-if="activeTab === 'appearance'">
-          <div class="section">
-            <h2 class="section-title">外观</h2>
-            <p class="section-desc">自定义界面主题和字体大小</p>
-
-            <div class="card">
-              <h3><Icon name="palette" :size="15" /> 主题</h3>
+            <div class="row-control">
               <div class="theme-options">
                 <button
                   class="theme-preview"
@@ -170,9 +155,13 @@
                 </button>
               </div>
             </div>
+          </div>
 
-            <div class="card">
-              <h3><Icon name="type" :size="15" /> 字体大小</h3>
+          <div class="settings-row">
+            <div class="row-info">
+              <h3 class="row-label">字体大小</h3>
+            </div>
+            <div class="row-control">
               <div class="font-size-row">
                 <el-slider
                   v-model="theme.fontSize"
@@ -186,11 +175,14 @@
                 />
                 <span class="font-size-value">{{ theme.fontSize }}px</span>
               </div>
-              <p class="hint">仅作用于会话内容（用户提问与模型回答），界面其余部分不受影响；范围 12–18px，默认 14px</p>
             </div>
+          </div>
 
-            <div class="card">
-              <h3><Icon name="menu" :size="15" /> 消息密度</h3>
+          <div class="settings-row">
+            <div class="row-info">
+              <h3 class="row-label">消息密度</h3>
+            </div>
+            <div class="row-control">
               <el-radio-group
                 v-model="theme.density"
                 aria-label="消息密度"
@@ -199,11 +191,15 @@
                 <el-radio value="comfortable">舒适</el-radio>
                 <el-radio value="compact">紧凑</el-radio>
               </el-radio-group>
-              <p class="hint">紧凑档缩小工具调用行与表格内边距，一屏能看到更多步骤</p>
             </div>
+          </div>
 
-            <div class="card">
-              <h3><Icon name="sparkles" :size="15" /> 减少动效</h3>
+          <div class="settings-row">
+            <div class="row-info">
+              <h3 class="row-label">减少动效</h3>
+              <p class="row-desc">关闭界面过渡动画</p>
+            </div>
+            <div class="row-control">
               <el-switch
                 v-model="theme.reduceMotion"
                 aria-label="减少动效"
@@ -211,86 +207,93 @@
                 inactive-text="关闭"
                 @change="theme.setReduceMotion(theme.reduceMotion)"
               />
-              <p class="hint">默认跟随系统设置；开启后关闭过渡动画与平滑滚动，减少视觉干扰</p>
             </div>
           </div>
-        </template>
+        </div>
+      </template>
 
-        <!-- ============ tab: 账号安全（内嵌，不跳路由） ============ -->
-        <template v-else-if="activeTab === 'account'">
-          <div class="section">
-            <h2 class="section-title">账号安全</h2>
-            <p class="section-desc">管理个人信息和登录密码</p>
+      <!-- ============ tab: 账号安全（网页端内嵌，不跳路由） ============ -->
+      <template v-else-if="activeTab === 'account'">
+        <header class="page-head">
+          <h1 class="page-title">账号安全</h1>
+          <p class="page-desc">管理个人信息和登录密码</p>
+        </header>
 
-            <div class="card">
-              <h3><Icon name="user" :size="15" /> 个人信息</h3>
-              <div class="form-row">
-                <label>用户名</label>
-                <input v-model="account.username" type="text" readonly>
-              </div>
-              <div class="form-row">
-                <label>邮箱</label>
-                <input v-model="account.email" type="email">
-              </div>
+        <div class="settings-group">
+          <div class="settings-row settings-row-stack">
+            <div class="row-info">
+              <h3 class="row-label">个人信息</h3>
+            </div>
+            <div class="form-row">
+              <label>用户名</label>
+              <input v-model="account.username" type="text" readonly>
+            </div>
+            <div class="form-row">
+              <label>邮箱</label>
+              <input v-model="account.email" type="email">
+            </div>
+            <div class="form-actions">
               <button class="btn-small btn-small-primary" @click="onAccountUpdate">保存修改</button>
             </div>
+          </div>
 
-            <div class="card">
-              <h3><Icon name="lock" :size="15" /> 修改密码</h3>
-              <div class="form-row">
-                <label>原密码</label>
-                <input v-model="account.oldPwd" type="password">
-              </div>
-              <div class="form-row">
-                <label>新密码</label>
-                <input v-model="account.newPwd" type="password" placeholder="至少8位，含大小写+数字+特殊字符">
-              </div>
-              <div class="form-row">
-                <label>确认新密码</label>
-                <input v-model="account.confirmPwd" type="password">
-              </div>
+          <div class="settings-row settings-row-stack">
+            <div class="row-info">
+              <h3 class="row-label">修改密码</h3>
+            </div>
+            <div class="form-row">
+              <label>原密码</label>
+              <input v-model="account.oldPwd" type="password">
+            </div>
+            <div class="form-row">
+              <label>新密码</label>
+              <input v-model="account.newPwd" type="password" placeholder="至少8位，含大小写+数字+特殊字符">
+            </div>
+            <div class="form-row">
+              <label>确认新密码</label>
+              <input v-model="account.confirmPwd" type="password">
+            </div>
+            <div class="form-actions">
               <button class="btn-small btn-small-primary" :disabled="account.changing" @click="onPasswordChange">
                 更新密码
               </button>
               <span class="status-text" :class="{ error: account.statusIsError }">{{ account.status }}</span>
             </div>
           </div>
-        </template>
+        </div>
+      </template>
 
-        <!-- ============ tab: 应用信息 ============ -->
-        <template v-else-if="activeTab === 'about'">
-          <div class="section">
-            <h2 class="section-title">应用信息</h2>
-            <p class="section-desc">查看当前应用版本</p>
+      <!-- ============ tab: 应用信息 ============ -->
+      <template v-else-if="activeTab === 'about'">
+        <header class="page-head">
+          <h1 class="page-title">应用信息</h1>
+        </header>
 
-            <div class="card">
-              <h3><Icon name="info" :size="15" /> Lunar Gold</h3>
-              <div class="about-row">
-                <span class="about-label">应用版本</span>
-                <span class="about-value">{{ displayVersion }}</span>
-              </div>
-            </div>
+        <div class="settings-group">
+          <div class="about-row">
+            <span class="about-label">Lunar Gold 应用版本</span>
+            <span class="about-value">{{ displayVersion }}</span>
+          </div>
 
-            <div class="card advanced-card">
-              <button class="advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
-                <Icon name="alert" :size="15" />
-                <span>高级诊断</span>
-                <span class="advanced-desc">连接、页面性能与本地排查记录</span>
-                <span class="advanced-action">{{ advancedOpen ? '收起' : '展开' }}</span>
-              </button>
-              <div v-if="advancedOpen" class="advanced-body">
-                <label class="advanced-checkbox">
-                  <input v-model="showAcceptanceMetrics" type="checkbox" />
-                  <span>显示验收指标（首字时延、工具失败率、审批分布）</span>
-                </label>
-                <ExperienceDiagnosticsPanel :show-acceptance="showAcceptanceMetrics" />
-                <MetricsPanel />
-              </div>
+          <div class="advanced">
+            <button class="advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
+              <Icon name="alert" :size="15" />
+              <span class="advanced-title">高级诊断</span>
+              <span class="advanced-desc">连接、页面性能与本地排查记录</span>
+              <span class="advanced-action">{{ advancedOpen ? '收起' : '展开' }}</span>
+            </button>
+            <div v-if="advancedOpen" class="advanced-body">
+              <label class="advanced-checkbox">
+                <input v-model="showAcceptanceMetrics" type="checkbox" />
+                <span>显示验收指标（首字时延、工具失败率、审批分布）</span>
+              </label>
+              <ExperienceDiagnosticsPanel :show-acceptance="showAcceptanceMetrics" />
+              <MetricsPanel />
             </div>
           </div>
-        </template>
+        </div>
+      </template>
 
-      </div>
     </div>
   </div>
 </template>
@@ -309,6 +312,7 @@ import * as settingsApi from '../api/settings';
 import * as mcpApi from '../api/mcp';
 import { encryptPassword } from '../utils/crypto';
 import RulesPanel from '../components/RulesPanel.vue';
+import CommandRulesSection from '../components/CommandRulesSection.vue';
 import McpServersPanel from '../components/McpServersPanel.vue';
 import LspServersPanel from '../components/LspServersPanel.vue';
 import ExperienceDiagnosticsPanel from '../components/ExperienceDiagnosticsPanel.vue';
@@ -330,51 +334,43 @@ const displayVersion = computed(() => {
   return meta.info?.version || '—';
 });
 
-const BASE_TABS = [
-  { id: 'chat', label: '对话默认', icon: 'cpu' },
-  { id: 'models', label: '模型服务', icon: 'key' },
-  { id: 'rules', label: 'Agent 指令', icon: 'file-text' },
-  { id: 'mcp', label: '插件管理', icon: 'cpu' },
-  { id: 'lsp', label: '语言服务', icon: 'code' },
-  { id: 'appearance', label: '外观', icon: 'palette' },
-  { id: 'account', label: '账号安全', icon: 'user' },
-  { id: 'about', label: '应用信息', icon: 'info' },
+const SETTINGS_TAB_IDS = [
+  'chat', 'models', 'rules', 'mcp', 'lsp', 'appearance', 'account', 'about'
 ] as const;
+type TabId = typeof SETTINGS_TAB_IDS[number];
 
 /**
- * 能力决定 tab 可见性：
+ * 能力决定分类可见性（与 AppLayout 侧栏导航一致）：
  * - MCP 只在桌面端注册，网页端不展示；
  * - 桌面端是本地单用户，没有账号/密码概念，隐藏账号安全。
  */
-const tabs = computed(() =>
-  BASE_TABS.filter((tab) => {
-    if (tab.id === 'mcp') return meta.has('MCP_READ');
-    if (tab.id === 'lsp') return meta.has('LSP');
-    if (tab.id === 'account') return meta.mode !== 'DESKTOP';
+const visibleTabs = computed(() =>
+  SETTINGS_TAB_IDS.filter((id) => {
+    if (id === 'mcp') return meta.has('MCP_READ');
+    if (id === 'lsp') return meta.has('LSP');
+    if (id === 'account') return meta.mode !== 'DESKTOP';
     return true;
   })
 );
 
-type TabId = typeof BASE_TABS[number]['id'];
-
-/** 支持 /settings?tab=models 直达指定 tab（首启配置模型引导使用） */
+/** 支持 /settings?tab=models 直达指定分类（侧栏导航与首启配置引导共用 URL） */
 function tabFromQuery(): TabId {
   const value = route.query.tab;
-  return typeof value === 'string' && BASE_TABS.some((tab) => tab.id === value)
+  return typeof value === 'string' && (SETTINGS_TAB_IDS as readonly string[]).includes(value)
     ? value as TabId
     : 'chat';
 }
 
 const activeTab = ref<TabId>(tabFromQuery());
 
-// 已经停留在设置页时，再次点击「配置模型」也要切到模型服务
+// 侧栏点击分类只改 URL，这里同步到当前内容
 watch(() => route.query.tab, () => {
   activeTab.value = tabFromQuery();
 });
 
-// meta 晚于首次渲染返回时 tab 会变少，避免停在被隐藏的 tab 上出现空白
-watch(tabs, (list) => {
-  if (!list.some((tab) => tab.id === activeTab.value)) {
+// meta 晚于首次渲染返回时分类会变少，避免停在被隐藏的分类上出现空白
+watch(visibleTabs, (list) => {
+  if (!list.includes(activeTab.value)) {
     activeTab.value = 'chat';
   }
 });
@@ -387,7 +383,7 @@ watch(showAcceptanceMetrics, (val) => localStorage.setItem(ACCEPTANCE_KEY, val ?
 
 // 对话默认 —— 本地副本避免写一半错乱
 /** 切换前的权限值：完全权限确认被取消时用它回滚单选 */
-let lastPermission: ChatDefaults['permission'] = 'MANUAL';
+let lastPermission: ChatDefaults['permission'] = 'AUTO';
 const local = reactive<{
   defaultModel: string;
   defaultProvider: string;
@@ -594,275 +590,140 @@ async function onPasswordChange() {
 </script>
 
 <style scoped>
-.settings-page { padding: 0; }
-
-.settings-layout {
-  display: flex;
-  min-height: 100%;
-  max-width: 1000px;
-}
-
-/* 左侧 tab 导航 */
-.settings-nav {
-  width: 200px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--border);
-  padding: 16px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  background: var(--surface);
-}
-
-.nav-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 8px;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-family: inherit;
-  cursor: pointer;
-  text-align: left;
-  transition: all 0.15s;
-}
-
-.nav-item:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
-.nav-item.active {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-  color: var(--primary);
-  font-weight: 600;
-}
-
-.nav-spacer { flex: 1; }
-
-.nav-version {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  padding: 4px 12px;
-}
-
-/* 右侧内容区 */
-.settings-content {
-  flex: 1;
-  padding: 24px 28px;
+.settings-page {
+  padding: 0;
   overflow-y: auto;
 }
 
-.section {
+/* 内容区统一规范：最大宽度 720px、靠左对齐、内边距 32px */
+.settings-content {
+  width: 100%;
   max-width: 720px;
+  padding: 32px;
+  box-sizing: border-box;
 }
 
-/* 模型服务直接复用 KeysView：去掉它页面级的内边距/滚动，避免在设置页里出现双层容器 */
-.keys-section {
-  max-width: none;
-}
-.keys-section :deep(.page) {
-  padding: 0;
-  overflow: visible;
-  min-height: auto;
-  animation: none;
+.page-head { margin-bottom: 24px; }
+
+.page-title {
+  margin: 0 0 6px;
+  font-size: var(--fs-xl);
+  font-weight: 600;
+  color: var(--text);
 }
 
-.section-title {
-  font-size: 18px;
-  font-weight: 700;
-  margin: 0 0 4px;
-}
-
-.section-desc {
-  font-size: 13px;
+.page-desc {
+  margin: 0;
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
-  margin: 0 0 20px;
   line-height: 1.6;
 }
 
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 18px 20px;
-  margin-bottom: 14px;
+/* 简单设置项：左标签 + 说明，右控件（宽 ≥ 240px） */
+.settings-group {
+  display: flex;
+  flex-direction: column;
 }
 
-.card h3 {
+.settings-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  margin: 0 0 12px;
-  color: var(--text-primary);
-}
-
-.card-head {
-  display: flex;
   justify-content: space-between;
-  align-items: center;
-  margin-bottom: 12px;
+  gap: var(--space-3);
+  padding: 16px 0;
+  border-top: 1px solid var(--border-subtle);
 }
 
-/* 高级诊断：默认收起，避免把排障数据摊给普通用户 */
-.advanced-card { padding: 0; overflow: hidden; }
-.advanced-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 14px 20px;
-  border: none;
-  background: none;
-  color: var(--text-primary);
-  font-size: 13px;
+.settings-row:first-child { border-top: none; }
+
+.settings-row-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.row-info { flex: 1; min-width: 0; }
+
+.row-label {
+  margin: 0;
+  font-size: var(--fs-sm);
   font-weight: 600;
-  text-align: left;
-  cursor: pointer;
+  color: var(--text);
 }
-.advanced-toggle:hover { background: var(--surface-2); }
-.advanced-desc { font-size: 12px; font-weight: 400; color: var(--text-tertiary); }
-.advanced-action { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--text-secondary); }
-.advanced-body { padding: 0 20px 18px; border-top: 1px solid var(--border); }
-.advanced-checkbox {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 0;
-  font-size: 12px;
+
+.row-desc {
+  margin: 4px 0 0;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.card-head h3 { margin: 0; }
-
-.full-width { width: 100%; }
-
-.hint {
-  font-size: 11px;
-  color: var(--text-tertiary);
-  margin: 8px 0 0;
   line-height: 1.5;
 }
 
-/* 快捷键表格 */
+.row-control {
+  flex-shrink: 0;
+  width: 280px;
+  min-width: 240px;
+  max-width: 100%;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.control-select { width: 100%; }
+
+.option-sub {
+  margin-left: 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-tertiary);
+}
+
+/* 快捷键表格：只用分隔线，不套卡片边框 */
 .shortcuts {
   width: 100%;
   border-collapse: collapse;
 }
 
 .shortcuts td {
-  padding: 6px 0;
-  font-size: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
 
+.shortcuts tr:first-child td { border-top: none; }
+
 .shortcuts td:first-child {
-  width: 180px;
-  font-family: monospace;
+  width: 200px;
+  font-family: var(--font-mono);
 }
 
 kbd {
   display: inline-block;
   padding: 1px 6px;
-  font-size: 11px;
-  font-family: inherit;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  color: var(--text-primary);
   margin: 0 1px;
-}
-
-.option-sub {
-  color: var(--text-tertiary);
-  margin-left: 8px;
-  font-size: 11px;
-}
-
-/* MCP */
-.mcp-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.mcp-header h3 { margin: 0; }
-
-.refresh-btn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-}
-.refresh-btn:hover { background: var(--surface-hover); color: var(--text); }
-
-.mcp-list { display: flex; flex-direction: column; gap: 10px; }
-
-.mcp-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  color: var(--text);
   background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
 }
 
-.mcp-info { flex: 1; min-width: 0; }
-.mcp-name { font-weight: 600; font-size: 13px; }
-.mcp-status-text { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
-.fail-count { color: var(--warning); }
-.mcp-error { font-size: 11px; color: var(--danger); margin-top: 4px; width: 100%; }
-
-.mcp-dot {
-  width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex-shrink: 0;
-}
-.mcp-dot.mcp-up { background: var(--success); }
-.mcp-dot.mcp-down { background: var(--danger); }
-.mcp-dot.mcp-unknown { background: var(--warning); }
-
-.loading, .empty {
+.page-loading {
+  padding: 24px 0;
   text-align: center;
-  padding: 24px;
   color: var(--text-tertiary);
+  font-size: var(--fs-sm);
 }
-.empty p { margin: 6px 0 0; font-size: 13px; color: var(--text-secondary); }
-.empty .hint { margin-top: 4px; }
+
+.page-empty {
+  margin: 12px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+}
 
 /* 外观：主题预览 */
 .theme-options {
   display: flex;
-  gap: 12px;
-}
-
-/* 字号滑块：拖动即时生效，右侧显示当前 px 值 */
-.font-size-row {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-
-.font-size-slider {
-  flex: 1;
-  max-width: 320px;
-}
-
-.font-size-value {
-  min-width: 44px;
-  font-size: 13px;
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
+  gap: var(--space-3);
 }
 
 .theme-preview {
@@ -870,46 +731,119 @@ kbd {
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 12px;
+  padding: 8px;
   border: 2px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: transparent;
   cursor: pointer;
-  font-size: 12px;
+  font-family: inherit;
+  font-size: var(--fs-xs);
   color: var(--text-secondary);
-  transition: all 0.15s;
+  transition: background var(--dur-fast), border-color var(--dur-fast), color var(--dur-fast);
 }
 
 .theme-preview:hover { background: var(--surface-hover); }
 .theme-preview.active { border-color: var(--primary); color: var(--primary); }
 
+/* 主题缩略图是固定配色的示意图，不随当前主题变化 */
 .preview-light {
-  width: 48px; height: 32px; border-radius: 6px;
+  width: 48px;
+  height: 32px;
+  border-radius: var(--radius-sm);
   background: linear-gradient(135deg, #fff, #e5e7eb);
   border: 1px solid #d1d5db;
 }
+
 .preview-dark {
-  width: 48px; height: 32px; border-radius: 6px;
+  width: 48px;
+  height: 32px;
+  border-radius: var(--radius-sm);
   background: linear-gradient(135deg, #1f2937, #111827);
   border: 1px solid #374151;
+}
+
+/* 字号滑块：拖动即时生效，右侧显示当前 px 值 */
+.font-size-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+}
+
+.font-size-slider { flex: 1; min-width: 0; }
+
+.font-size-value {
+  min-width: 44px;
+  text-align: right;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 关于 */
 .about-row {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  padding: 6px 0;
-  font-size: 13px;
+  padding: 16px 0;
+  border-top: 1px solid var(--border-subtle);
+  font-size: var(--fs-sm);
 }
-.about-label { color: var(--text-secondary); }
-.about-value { color: var(--text-primary); }
 
-.status-dot {
-  display: inline-block;
-  width: 8px; height: 8px; border-radius: 50%;
-  margin-right: 4px;
-  vertical-align: middle;
+.about-row:first-child { border-top: none; }
+.about-label { color: var(--text-secondary); }
+.about-value { color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* 高级诊断：默认收起，避免把排障数据摊给普通用户 */
+.advanced { border-top: 1px solid var(--border-subtle); }
+
+.advanced-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 16px 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
 }
-.status-dot.up { background: var(--success); }
-.status-dot.down { background: var(--danger); }
+
+.advanced-title { flex-shrink: 0; }
+
+.advanced-desc {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+
+.advanced-action {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.advanced-body { padding: 0 0 16px; }
+
+.advanced-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0 12px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+@media (max-width: 767px) {
+  .settings-content { padding: 20px 16px; }
+  .settings-row { flex-direction: column; align-items: stretch; }
+  .row-control { width: 100%; min-width: 0; justify-content: flex-start; }
+  .shortcuts td:first-child { width: 150px; }
+}
 </style>

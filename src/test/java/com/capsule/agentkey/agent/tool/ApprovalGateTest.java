@@ -3,6 +3,7 @@ package com.capsule.agentkey.agent.tool;
 import com.capsule.agentkey.exception.BusinessException;
 import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.service.ScopeConstraintService;
+import com.capsule.agentkey.service.ShellCommandPolicy;
 import com.capsule.agentkey.service.ToolApprovalRegistry;
 import com.capsule.agentkey.tool.ToolRegistry;
 import com.capsule.agentkey.tool.ToolResult;
@@ -83,6 +84,73 @@ class ApprovalGateTest {
                 .requiresApproval(), "强推必须审批");
         assertFalse(gate.assess("run_command", "{\"command\":\"git status\"}",
                 AgentPolicy.Permission.AUTO, 1L).requiresApproval());
+    }
+
+    private ApprovalGate shellGate() {
+        return new ApprovalGate(approvals, registry, scope,
+                (command, userId) -> ShellCommandPolicy.check(
+                        command, ShellCommandPolicy.Rules.defaults()).verdict());
+    }
+
+    @Test
+    void shell模式下未命中允许列表的命令在自动档强制审批_命中允许列表则放行() {
+        ApprovalGate gate = shellGate();
+
+        assertTrue(gate.assess("run_command", "{\"command\":\"echo hello\"}",
+                AgentPolicy.Permission.AUTO, 1L, 7L).requiresApproval(),
+                "未命中允许列表的命令在 AUTO 下也要弹审批");
+        assertFalse(gate.assess("run_command", "{\"command\":\"git status\"}",
+                AgentPolicy.Permission.AUTO, 1L, 7L).requiresApproval(),
+                "命中允许列表的命令在 AUTO 下自动放行");
+        assertFalse(gate.assess("run_command", "{\"command\":\"python -c \\\"print(1)\\\"\"}",
+                AgentPolicy.Permission.AUTO, 1L, 7L).requiresApproval(),
+                "命中 python * 的脚本在 AUTO 下自动放行");
+        assertTrue(gate.assess("run_command", "{\"command\":\"curl https://example.com\"}",
+                AgentPolicy.Permission.AUTO, 1L, 7L).requiresApproval(),
+                "未在允许列表的 curl 在 AUTO 下弹审批");
+        assertTrue(gate.assess("background_command",
+                "{\"action\":\"start\",\"command\":\"echo hello\"}",
+                AgentPolicy.Permission.AUTO, 1L, 7L).requiresApproval(),
+                "后台启动未命中允许列表同样审批");
+    }
+
+    @Test
+    void shell模式下ASK命令_手动档仍需审批_完全权限放行_会话允许跳过() {
+        ApprovalGate gate = shellGate();
+        String args = "{\"command\":\"echo hello\"}";
+
+        assertTrue(gate.assess("run_command", args,
+                AgentPolicy.Permission.MANUAL, 1L, 7L).requiresApproval());
+        assertTrue(gate.assess("run_command", "{\"command\":\"git status\"}",
+                AgentPolicy.Permission.MANUAL, 1L, 7L).requiresApproval(),
+                "命中允许列表的命令在手动档仍需确认");
+        assertFalse(gate.assess("run_command", args,
+                AgentPolicy.Permission.FULL, 1L, 7L).requiresApproval(),
+                "FULL 权限下普通命令放行");
+
+        when(approvals.isSessionAllowed(1L, "run_command")).thenReturn(true);
+        assertFalse(gate.assess("run_command", args,
+                AgentPolicy.Permission.AUTO, 1L, 7L).requiresApproval(),
+                "本会话总是允许后不再弹审批");
+    }
+
+    @Test
+    void shell模式下DENY命令不弹审批卡由策略校验硬拒绝() {
+        ApprovalGate.Risk risk = shellGate().assess("run_command",
+                "{\"command\":\"git push --force origin main\"}",
+                AgentPolicy.Permission.MANUAL, 1L, 7L);
+
+        assertEquals("EXECUTE", risk.level());
+        assertFalse(risk.requiresApproval(), "硬拒绝命令不弹审批卡，由 CommandService 抛错");
+    }
+
+    @Test
+    void shell模式下后台只读action不因空命令被强制审批() {
+        ApprovalGate gate = shellGate();
+        assertFalse(gate.assess("background_command", "{\"action\":\"logs\",\"taskId\":\"t1\"}",
+                AgentPolicy.Permission.AUTO, 1L, 7L).requiresApproval());
+        assertNull(gate.assess("background_command", "{\"action\":\"logs\",\"taskId\":\"t1\"}",
+                AgentPolicy.Permission.AUTO, 1L, 7L).level());
     }
 
     @Test

@@ -30,8 +30,9 @@ public class ApiKeyController {
         if (provider == null || plainKey == null) {
             throw new BusinessException("provider 和 apiKey 不能为空");
         }
-        // baseUrl 可选：留空走内置厂商地址，填写后用于代理网关 / 私有化部署
-        apiKeyService.saveApiKey(CurrentUser.requireId(), provider, plainKey, alias, body.get("baseUrl"));
+        // baseUrl / customModels 可选：前者留空走内置厂商地址，后者用于关闭 /models 的网关
+        apiKeyService.saveApiKey(CurrentUser.requireId(), provider, plainKey, alias,
+                body.get("baseUrl"), body.get("customModels"));
         return ApiResponse.success(null);
     }
 
@@ -44,6 +45,8 @@ public class ApiKeyController {
             map.put("provider", k.getProvider());
             map.put("alias", k.getKeyAlias());
             map.put("baseUrl", k.getBaseUrl());
+            String customModels = k.getCustomModels();
+            map.put("customModels", customModels == null || customModels.isBlank() ? null : customModels);
             map.put("createTime", k.getCreateTime());
             return map;
         }).collect(Collectors.toList());
@@ -63,6 +66,13 @@ public class ApiKeyController {
     @PostMapping("/test")
     public ApiResponse<Void> testKey(@RequestBody Map<String, String> body) {
         apiKeyService.testConnection(body.get("provider"), body.get("apiKey"), body.get("baseUrl"));
+        return ApiResponse.success(null);
+    }
+
+    /** 测试已保存的 Key 是否仍可用（不重新输入明文 Key） */
+    @PostMapping("/{id}/test")
+    public ApiResponse<Void> testSavedKey(@PathVariable Long id) {
+        apiKeyService.testSavedKey(CurrentUser.requireId(), id);
         return ApiResponse.success(null);
     }
 }

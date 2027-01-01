@@ -45,11 +45,13 @@ test('桌面端无登录页：自动换取本地令牌并消费完整 SSE 事件
   await input.press('Enter');
 
   await expect(page.getByText('桌面端流式回答，已收尾。')).toBeVisible();
-  // done 后执行时间线默认折叠；先展开思考链，再展开工作详情查看 plan 步骤
+  // done 后时间线默认折叠；展开顶栏后直接平铺思考区与 plan 步骤
   await page.locator('.progress-toggle').click();
-  await expect(page.getByText('思考过程')).toBeVisible();
-  await page.locator('.work-details-toggle').click();
-  await expect(page.locator('.work-details .exec-group-title', { hasText: '读取配置' })).toBeVisible();
+  await expect(page.locator('.timeline')).toBeVisible();
+  // 只有准备提示、没有真实模型推理时不显示「思考过程」标题
+  await expect(page.getByText('先读配置')).toBeVisible();
+  await expect(page.getByText('思考过程')).toHaveCount(0);
+  await expect(page.locator('.exec-group-title', { hasText: '读取配置' })).toBeVisible();
   // done 后回到可输入状态
   await expect(page.locator('.btn-stop')).toHaveCount(0);
   await expect(input).toHaveValue('');
@@ -114,8 +116,8 @@ test('桌面端审批卡：批准后后端继续输出并恢复为完成', async
   const submitted = page.waitForRequest(
     (req) => req.url().includes('/api/agent/approvals/ap-1') && req.method() === 'POST'
   );
-  // 「本会话总是允许」也含「允许」，必须锚定到主按钮「允许A」
-  await card.getByRole('button', { name: /^允许/ }).click();
+  // 主按钮「允许」是唯一的实心主操作
+  await card.getByRole('button', { name: '允许', exact: true }).click();
   expect((await submitted).postDataJSON()).toMatchObject({ decision: 'APPROVE' });
   approved = true;
 

@@ -47,35 +47,31 @@ test('执行摘要展示文件与搜索操作计数', async ({ page }) => {
   await input.fill('读取文件并搜索');
   await input.press('Enter');
 
-  const summary = page.locator('.progress-actions').last();
-  await expect(summary).toHaveText(
-    '已读取 2 个文件，编辑 3 个文件，搜索代码 1 次，按文件名查找 1 次，查找引用 1 次，查看结构 1 次，查看 1 次目录'
-  );
+  // 顶栏只保留轻量状态，不展示操作计数摘要，也没有「查看思考链」文字
+  const toggle = page.locator('.progress-toggle').last();
+  await expect(toggle).toBeVisible();
+  await expect(page.locator('.progress-actions')).toHaveCount(0);
+  await expect(toggle).not.toContainText('查看思考链');
+  await expect(toggle).not.toContainText('已读取');
+  await expect(page.locator('.timeline')).toHaveCount(0);
 
-  await page.locator('.progress-toggle').last().click();
-  // 区域一：思考过程（模型真实思考直接可见）+ 准备阶段提示
+  await toggle.click();
+  // 区域一：思考过程（模型真实思考直接可见）+ 准备阶段提示；时间线直接平铺，无二级折叠
   await expect(page.getByText('思考过程')).toBeVisible();
   await expect(page.getByText('准备阶段：确认工作区结构')).toBeVisible();
   await expect(page.getByText('先确认 A.java 的结构')).toBeVisible();
-  // 工作过程在工作详情按钮下面，默认折叠
-  await expect(page.locator('.work-details')).toHaveCount(0);
-  await page.locator('.work-details-toggle').click();
-  await expect(page.locator('.work-details')).toBeVisible();
-  // 摘要行与工作详情里都会出现聚合计数，这里限定在工作详情区域内断言
-  const workDetails = page.locator('.work-details');
-  await expect(workDetails.getByText('搜索代码 1 次')).toBeVisible();
-  await expect(workDetails.getByText('按文件名查找 1 次')).toBeVisible();
-  await expect(workDetails.getByText('查找引用 1 次')).toBeVisible();
+  await expect(page.locator('.work-details-toggle')).toHaveCount(0);
+  await expect(page.locator('.timeline')).toBeVisible();
+  // 单条工具直接平铺为一行，只有 read_file 达到 2 条才合并为分组
+  await expect(page.getByText('搜索代码 class B')).toBeVisible();
+  await expect(page.getByText('查找文件 *.java')).toBeVisible();
+  await expect(page.getByText('查找引用 A')).toBeVisible();
   await expect(page.getByText('查看结构 src')).toBeVisible();
   await expect(page.getByText('批量修改 2 个文件')).toBeVisible();
 
-  // 文件/查找/引用分组可展开查看具体目标
   await page.locator('.tool-group-row', { hasText: '已读取 2 个文件' }).click();
   await expect(page.locator('.tool-group-item', { hasText: 'A.java' })).toBeVisible();
-  await page.locator('.tool-group-row', { hasText: '按文件名查找 1 次' }).click();
-  await expect(page.getByText('查找文件名 *.java')).toBeVisible();
-  await page.locator('.tool-group-row', { hasText: '查找引用 1 次' }).click();
-  await expect(page.getByText('查找引用 A')).toBeVisible();
+  await expect(page.locator('.tool-group-item', { hasText: 'B.java' })).toBeVisible();
   // 成功步骤不再显示「已完成」
   await expect(page.locator('.step-state')).toHaveCount(0);
 

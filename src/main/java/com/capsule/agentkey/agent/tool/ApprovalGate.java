@@ -3,6 +3,7 @@ package com.capsule.agentkey.agent.tool;
 import com.capsule.agentkey.exception.BusinessException;
 import com.capsule.agentkey.service.AgentPolicy;
 import com.capsule.agentkey.service.ScopeConstraintService;
+import com.capsule.agentkey.service.ShellCommandPolicy;
 import com.capsule.agentkey.service.ToolApprovalRegistry;
 import com.capsule.agentkey.tool.ToolRegistry;
 import com.capsule.agentkey.tool.ToolResult;
@@ -44,16 +45,30 @@ public class ApprovalGate {
         }
     }
 
+    /** shell 模式下解析命令三级策略（仅 shell 模式返回非 null；null 表示不做 shell 策略判断） */
+    @FunctionalInterface
+    public interface ShellPolicyResolver {
+        ShellCommandPolicy.Verdict verdict(String command, Long userId);
+    }
+
     private final ToolApprovalRegistry approvals;
     private final ToolRegistry registry;
     private final ScopeConstraintService scopeConstraintService;
+    private final ShellPolicyResolver shellPolicy;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public ApprovalGate(ToolApprovalRegistry approvals, ToolRegistry registry,
                         ScopeConstraintService scopeConstraintService) {
+        this(approvals, registry, scopeConstraintService, null);
+    }
+
+    public ApprovalGate(ToolApprovalRegistry approvals, ToolRegistry registry,
+                        ScopeConstraintService scopeConstraintService,
+                        ShellPolicyResolver shellPolicy) {
         this.approvals = approvals;
         this.registry = registry;
         this.scopeConstraintService = scopeConstraintService;
+        this.shellPolicy = shellPolicy;
     }
 
     /**
@@ -64,14 +79,38 @@ public class ApprovalGate {
      */
     public Risk assess(String toolName, String arguments,
                        AgentPolicy.Permission permission, Long sessionId) {
+        return assess(toolName, arguments, permission, sessionId, null);
+    }
+
+    /**
+     * 带 userId 的判定：shell 模式下读取该用户的允许/拒绝规则，
+     * ALLOW 按权限档位决定、ASK 在 MANUAL / AUTO 强制审批、DENY 硬拒绝不弹审批卡。
+     */
+    public Risk assess(String toolName, String arguments,
+                       AgentPolicy.Permission permission, Long sessionId, Long userId) {
         String risk = ToolApprovalRegistry.riskOf(toolName, arguments);
         if (risk == null) {
             return Risk.none();
         }
         boolean forced = (toolName != null && toolName.startsWith("mcp_"))
                 || registry.hasFallback(toolName);
-        boolean needsApproval = (permission.requiresApproval(risk, commandOf(arguments)) || forced)
-                && !approvals.isSessionAllowed(sessionId, toolName);
+        boolean needsApproval = permission.requiresApproval(risk, commandOf(arguments)) || forced;
+        if ("EXECUTE".equals(risk) && !forced && shellPolicy != null) {
+            String command = commandOf(arguments);
+            if (!command.isBlank()) {
+                ShellCommandPolicy.Verdict verdict = shellPolicy.verdict(command, userId);
+                if (verdict == ShellCommandPolicy.Verdict.DENY) {
+                    // 硬拒绝由 CommandService 策略校验抛出，审批环节不弹卡片
+                    return new Risk(risk, false);
+                }
+                if (verdict == ShellCommandPolicy.Verdict.ASK
+                        && (permission == AgentPolicy.Permission.MANUAL
+                        || permission == AgentPolicy.Permission.AUTO)) {
+                    needsApproval = true;
+                }
+            }
+        }
+        needsApproval = needsApproval && !approvals.isSessionAllowed(sessionId, toolName);
         return new Risk(risk, needsApproval);
     }
 

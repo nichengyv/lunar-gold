@@ -1,50 +1,141 @@
 <template>
   <div class="app">
-    <aside class="sidebar" :class="{ open: sidebarOpen, collapsed: sidebarCollapsed }">
-      <div class="sidebar-header">
-        <Icon name="logo" :size="22" />
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <Icon name="logo" :size="20" />
         <span class="brand-text">Lunar Gold</span>
+        <button
+          class="menu-toggle"
+          @click="toggleSidebar"
+          :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+          :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+        >
+          <Icon :name="sidebarCollapsed ? 'chevrons-right' : 'chevrons-left'" :size="16" />
+        </button>
       </div>
-      <nav class="sidebar-nav">
+      <div class="titlebar-breadcrumb" :title="breadcrumbTitle">
+        <span class="crumb-workspace">{{ currentWorkspaceName }}</span>
+        <span
+          v-if="showGitBadge"
+          class="git-badge"
+          :title="gitBadgeTitle"
+          :aria-label="gitBadgeTitle"
+        >
+          <Icon name="git-branch" :size="12" />
+          <span class="git-badge-branch">{{ gitBranch }}</span>
+          <template v-if="showGitDirtyCount && gitDirtyCount > 0">
+            <span class="git-badge-sep">·</span>
+            <span class="git-badge-count">{{ gitDirtyCount }}</span>
+          </template>
+        </span>
+        <span class="crumb-sep">/</span>
+        <span class="crumb-session">{{ currentPageLabel }}</span>
+      </div>
+      <div class="titlebar-actions">
+        <!-- 任务详情侧边栏：打开/收起右侧工作台 -->
+        <button
+          v-if="route.name === 'chat'"
+          class="icon-btn"
+          :class="{ active: chat.dockOpen }"
+          title="任务详情侧边栏"
+          aria-label="任务详情侧边栏"
+          @click="toggleTaskDock"
+        >
+          <Icon name="panel" :size="16" />
+        </button>
+        <button class="icon-btn" :title="theme.isDark ? '切换到浅色' : '切换到深色'" :aria-label="theme.isDark ? '切换到浅色主题' : '切换到深色主题'" @click="theme.toggle()">
+          <Icon :name="theme.isDark ? 'sun' : 'moon'" :size="16" />
+        </button>
+      </div>
+    </header>
+
+    <aside class="sidebar" :class="{ open: sidebarOpen, collapsed: sidebarCollapsed }">
+      <nav class="sidebar-rail" aria-label="快捷导航">
+        <button class="rail-btn" title="新建任务" aria-label="新建任务" @click="onNewSession">
+          <Icon name="plus" :size="16" />
+        </button>
+        <button class="rail-btn" title="搜索工作区/任务" aria-label="搜索工作区或任务" @click="openSidebarSearch">
+          <Icon name="search" :size="16" />
+        </button>
+        <button
+          class="rail-btn"
+          :class="{ active: route.name === 'chat' && sidebarView === 'tasks' }"
+          title="任务"
+          aria-label="任务"
+          @click="openSidebarTasks"
+        >
+          <Icon name="chat" :size="16" />
+        </button>
+        <button
+          v-if="hasLocalWorkspace"
+          class="rail-btn"
+          :class="{ active: sidebarView === 'files' }"
+          title="文件"
+          aria-label="文件"
+          @click="openSidebarFiles"
+        >
+          <Icon name="folder" :size="16" />
+        </button>
         <router-link
-          v-for="item in navItems"
-          :key="item.page"
-          :to="'/' + item.page"
-          class="nav-item"
-          active-class="active"
-          :title="item.title"
+          to="/settings"
+          class="rail-btn"
+          :class="{ active: route.path.startsWith('/settings') }"
+          title="设置"
+          aria-label="设置"
           @click="closeSidebarOnMobile"
         >
-          <span class="nav-icon"><Icon :name="item.icon" :size="15" /></span>
-          <span class="nav-text">{{ item.title }}</span>
+          <Icon name="settings" :size="16" />
         </router-link>
       </nav>
 
-      <button class="new-session-btn" title="新建工作区" @click="onCreateWorkspace">
-        <Icon name="plus" :size="14" /> <span class="new-session-text">新建工作区</span>
-      </button>
-
-      <!-- 工作区区域：任务列表；项目文件在独立的资源管理器悬浮窗里 -->
-      <div class="ws-section">
-        <div class="ws-section-header">
-          <span class="ws-section-plain">任务</span>
-          <div class="ws-section-actions">
+      <div class="sidebar-body">
+        <!-- 设置页：侧栏接管分类导航（← 返回对话 + 当前模式可见分类），tab 与 URL ?tab= 同步 -->
+        <template v-if="isSettingsRoute">
+          <button type="button" class="settings-back" @click="router.push('/chat')">
+            <Icon name="chevrons-left" :size="14" /><span>返回对话</span>
+          </button>
+          <nav class="settings-nav" aria-label="设置分类">
             <button
-              v-if="hasLocalWorkspace"
-              class="ws-action"
-              title="项目资源管理器"
-              aria-label="项目资源管理器"
-              @click="explorerOpen = true"
+              v-for="tab in settingsTabs"
+              :key="tab.id"
+              type="button"
+              class="nav-item"
+              :class="{ active: settingsTab === tab.id }"
+              :aria-current="settingsTab === tab.id ? 'page' : undefined"
+              @click="onSelectSettingsTab(tab.id)"
             >
-              <Icon name="folder" :size="14" />
+              <Icon :name="tab.icon" :size="14" /><span>{{ tab.label }}</span>
             </button>
-            <button class="ws-action" title="搜索工作区/任务" aria-label="搜索工作区或任务" @click="wsSearchOpen = !wsSearchOpen">
-              <Icon name="search" :size="14" />
-            </button>
-          </div>
+          </nav>
+        </template>
+
+        <template v-else>
+        <el-button class="new-session-btn" title="新建任务" aria-label="新建任务" @click="onNewSession">
+          <Icon name="plus" :size="14" /><span class="new-session-text">新建任务</span>
+        </el-button>
+
+        <!-- 侧栏「任务 | 文件」分段切换：文件视图直接承载工作区文件树 -->
+        <div v-if="hasLocalWorkspace" class="sidebar-switch" role="tablist" aria-label="侧栏视图">
+          <button
+            type="button"
+            role="tab"
+            class="sidebar-switch-btn"
+            :class="{ active: sidebarView === 'tasks' }"
+            :aria-selected="sidebarView === 'tasks'"
+            @click="setSidebarView('tasks')"
+          >任务</button>
+          <button
+            type="button"
+            role="tab"
+            class="sidebar-switch-btn"
+            :class="{ active: sidebarView === 'files' }"
+            :aria-selected="sidebarView === 'files'"
+            @click="setSidebarView('files')"
+          >文件</button>
         </div>
 
-        <div v-if="wsSearchOpen" class="ws-search">
+        <template v-if="sidebarView === 'tasks' || !hasLocalWorkspace">
+        <div class="ws-search">
           <div class="ws-search-box">
             <Icon name="search" :size="13" class="ws-search-icon" />
             <input
@@ -52,6 +143,7 @@
               v-model="wsKeyword"
               type="text"
               placeholder="搜索工作区或任务..."
+              aria-label="搜索工作区或任务"
               @keydown="onSearchKeydown"
             >
             <button v-if="wsKeyword" class="ws-search-clear" title="清空" aria-label="清空搜索" @click="wsKeyword = ''">
@@ -61,6 +153,7 @@
           <!-- 搜索时用键盘上下选择会话，回车直接切换 -->
           <div v-if="wsKeyword.trim()" class="ws-search-tip">↑↓ 选择 · Enter 打开 · Esc 清空</div>
         </div>
+
         <!-- 正文命中：标题没筛选到的会话，直接给出命中的那句原文，点一下跳过去 -->
         <div v-if="contentHits.length" class="ws-content-hits">
           <div class="ws-content-head">正文命中 {{ contentHits.length }} 条</div>
@@ -80,133 +173,163 @@
             </span>
           </button>
         </div>
-        <div class="ws-list">
-          <div v-for="p in filteredProjects" :key="p.id" class="ws-group">
-            <div
-              v-if="hasLocalWorkspace"
-              class="ws-row"
-              :class="{ active: p.id === project.currentProjectId, open: isExpanded(p.id) }"
-              @click="onWorkspaceClick(p)"
-            >
-              <el-dropdown trigger="click" @command="(c: string) => onWorkspaceCommand(c, p)">
-                <button class="more-btn" title="更多" aria-label="工作区操作" @click.stop>
-                  <Icon name="more" :size="16" />
-                </button>
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="settings">工作区设置</el-dropdown-item>
-                    <el-dropdown-item command="newSession">在此新建任务</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
-              <span class="ws-icon"><Icon name="folder" :size="14" /></span>
-              <span class="ws-name" :title="p.workspacePath || p.name">{{ p.name }}</span>
-              <button class="ws-del" title="删除工作区" aria-label="删除工作区" @click.stop="onDeleteWorkspace(p)">
-                <Icon name="trash" :size="13" />
-              </button>
-              <button class="ws-new-session" title="在此新建任务" aria-label="在此新建任务" @click.stop="onNewSessionIn(p)">
-                <Icon name="plus" :size="14" />
-              </button>
-            </div>
 
-            <div
-              v-if="isExpanded(p.id) || !hasLocalWorkspace"
-              class="ws-sessions"
-              :class="{ flat: !hasLocalWorkspace }"
+        <!-- 任务视图：工作区 + 会话列表 -->
+        <div class="ws-section">
+          <div class="ws-section-header">
+            <span class="ws-section-title">{{ hasLocalWorkspace ? '工作区' : '会话' }}</span>
+            <button
+              v-if="hasLocalWorkspace"
+              class="ws-action"
+              title="新建工作区"
+              aria-label="新建工作区"
+              @click="onCreateWorkspace"
             >
+              <Icon name="plus" :size="14" />
+            </button>
+          </div>
+
+          <div class="ws-list">
+            <div v-for="p in filteredProjects" :key="p.id" class="ws-group">
               <div
-                v-for="s in matchedSessions(p.id)"
-                :key="s.id"
-                class="session-item"
-                :class="{
-                  active: s.id === chat.currentSessionId,
-                  'search-active': s.id === activeSearchSessionId
-                }"
+                v-if="hasLocalWorkspace"
+                class="ws-row"
+                :class="{ active: p.id === project.currentProjectId, open: isExpanded(p.id) }"
+                @click="onWorkspaceClick(p)"
               >
-                <el-dropdown trigger="click" @command="(c: string) => onSessionCommand(c, s.id, s.title)">
-                  <button class="more-btn" title="更多" aria-label="任务操作" @click.stop>
-                  <Icon name="more" :size="16" />
-                </button>
+                <span class="ws-icon">
+                  <Icon :name="isExpanded(p.id) ? 'chevron-down' : 'chevron-right'" :size="12" />
+                </span>
+                <span class="ws-name" :title="p.workspacePath || p.name">{{ p.name }}</span>
+                <el-dropdown trigger="click" @command="(c: string) => onWorkspaceCommand(c, p)">
+                  <button class="more-btn" title="更多" aria-label="工作区操作" @click.stop>
+                    <Icon name="more" :size="16" />
+                  </button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="rename">重命名</el-dropdown-item>
-                      <el-dropdown-item command="delete">删除</el-dropdown-item>
+                      <el-dropdown-item command="settings">工作区设置</el-dropdown-item>
+                      <el-dropdown-item command="newSession">在此新建任务</el-dropdown-item>
+                      <el-dropdown-item command="delete" divided>删除工作区</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
-                <button
-                  type="button"
-                  class="session-main"
-                  :aria-current="s.id === chat.currentSessionId ? 'true' : undefined"
-                  @click="onSwitchSession(s.id, p)"
-                >
-                  <div class="session-title" title="双击重命名">
-                    <span
-                      v-for="(part, i) in highlightParts(s.title || `任务${s.id}`)"
-                      :key="i"
-                      :class="{ 'match-hit': part.hit }"
-                    >{{ part.text }}</span>
-                  </div>
-                  <div class="session-time" :title="formatDateTime(s.updateTime)">{{
-                    formatRelativeTime(s.updateTime)
-                  }}</div>
-                </button>
               </div>
-              <div v-if="matchedSessions(p.id).length === 0" class="session-empty">
-                {{ sessionsOf(p.id).length === 0 ? '暂无任务' : '没有匹配的任务' }}
+
+              <div
+                v-if="isExpanded(p.id) || !hasLocalWorkspace"
+                class="ws-sessions"
+                :class="{ flat: !hasLocalWorkspace }"
+              >
+                <div
+                  v-for="s in matchedSessions(p.id)"
+                  :key="s.id"
+                  class="session-item"
+                  :class="{
+                    active: s.id === chat.currentSessionId,
+                    'search-active': s.id === activeSearchSessionId
+                  }"
+                >
+                  <button
+                    type="button"
+                    class="session-main"
+                    :aria-current="s.id === chat.currentSessionId ? 'true' : undefined"
+                    @click="onSwitchSession(s.id, p)"
+                  >
+                    <div class="session-title" title="双击重命名">
+                      <span
+                        v-for="(part, i) in highlightParts(s.title || `任务${s.id}`)"
+                        :key="i"
+                        :class="{ 'match-hit': part.hit }"
+                      >{{ part.text }}</span>
+                    </div>
+                    <div class="session-time" :title="formatDateTime(s.updateTime)">{{
+                      formatRelativeTime(s.updateTime)
+                    }}</div>
+                  </button>
+                  <el-dropdown trigger="click" @command="(c: string) => onSessionCommand(c, s.id, s.title)">
+                    <button class="more-btn" title="更多" aria-label="任务操作" @click.stop>
+                      <Icon name="more" :size="16" />
+                    </button>
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                        <el-dropdown-item
+                          v-if="s.id === chat.currentSessionId"
+                          command="export"
+                          :disabled="chat.isProcessing"
+                          :title="chat.isProcessing ? '生成结束后可导出' : undefined"
+                        >导出为 Markdown</el-dropdown-item>
+                        <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </div>
+                <div v-if="matchedSessions(p.id).length === 0" class="session-empty">
+                  {{ sessionsOf(p.id).length === 0 ? '暂无任务' : '没有匹配的任务' }}
+                </div>
               </div>
             </div>
-          </div>
-          <div v-if="filteredProjects.length === 0" class="session-empty">
-            {{ wsKeyword ? '没有匹配的工作区或任务' : '还没有工作区，点右上角 ＋ 新建' }}
+            <div v-if="filteredProjects.length === 0" class="session-empty">
+              {{ wsKeyword ? '没有匹配的工作区或任务' : hasLocalWorkspace ? '还没有工作区，点「工作区 ＋」新建' : '暂无任务' }}
+            </div>
           </div>
         </div>
-      </div>
-      <!-- 桌面端本地单用户，没有账号与登出概念，不展示用户信息 -->
-      <div v-if="meta.mode !== 'DESKTOP'" class="sidebar-footer">
-        <span class="sidebar-user" :title="auth.username || '未登录'">
-          <Icon name="user" :size="14" /> <span class="footer-text">{{ auth.username || '未登录' }}</span>
-        </span>
-        <a href="#" class="footer-text" @click.prevent="onLogout">退出</a>
+        </template>
+
+        <!-- 文件视图：浏览工作区文件，单击文件在右侧工作台打开 -->
+        <template v-else>
+          <div v-if="project.currentProjectId && project.currentProject?.workspacePath" class="sidebar-files">
+            <WorkspaceFileTree
+              :project-id="project.currentProjectId"
+              :workspace-path="project.currentProject?.workspacePath"
+              :active-path="chat.activeFilePath"
+              @select-file="onPickFile"
+              @open-in-editor="onPickFile"
+              @open-settings="openWorkspaceSettings"
+            />
+          </div>
+          <div v-else class="sidebar-files-empty">
+            <p>当前工作区还没有绑定文件夹</p>
+            <el-button v-if="project.currentProjectId" size="small" @click="openWorkspaceSettings">绑定文件夹</el-button>
+            <el-button v-else size="small" @click="onCreateWorkspace">新建工作区</el-button>
+          </div>
+        </template>
+
+        <div class="sidebar-bottom">
+          <router-link
+            to="/settings"
+            class="sidebar-link"
+            :class="{ active: route.path.startsWith('/settings') }"
+            title="设置"
+            aria-label="设置"
+            @click="closeSidebarOnMobile"
+          >
+            <Icon name="settings" :size="15" /><span class="footer-text">设置</span>
+          </router-link>
+          <router-link
+            v-if="meta.downloadEnabled"
+            to="/download"
+            class="sidebar-link"
+            :class="{ active: route.path === '/download' }"
+            title="下载桌面端"
+            @click="closeSidebarOnMobile"
+          >
+            <Icon name="download" :size="15" /><span class="footer-text">下载桌面端</span>
+          </router-link>
+        </div>
+
+        <!-- 桌面端本地单用户，没有账号与登出概念，不展示用户信息 -->
+        <div v-if="meta.mode !== 'DESKTOP'" class="sidebar-footer">
+          <span class="sidebar-user" :title="auth.username || '未登录'">
+            <Icon name="user" :size="14" /> <span class="footer-text">{{ auth.username || '未登录' }}</span>
+          </span>
+          <a href="#" class="footer-text" @click.prevent="onLogout">退出</a>
+        </div>
+        </template>
       </div>
     </aside>
 
     <main ref="mainEl" class="main">
-      <header class="topbar">
-        <div class="topbar-left">
-          <button class="menu-toggle" @click="toggleSidebar" :title="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'">
-            <Icon name="menu" :size="18" />
-          </button>
-          <span class="page-title">{{ pageTitle }}</span>
-        </div>
-        <div class="topbar-right">
-          <!-- 项目资源管理器：独立悬浮窗，文件树、预览与链路都在里面 -->
-          <button
-            v-if="hasLocalWorkspace"
-            class="icon-btn"
-            title="项目资源管理器"
-            aria-label="项目资源管理器"
-            @click="explorerOpen = true"
-          >
-            <Icon name="folder" :size="16" />
-          </button>
-          <!-- 任务详情侧边栏：打开/收起右侧工作台 -->
-          <button
-            v-if="route.name === 'chat'"
-            class="icon-btn"
-            :class="{ active: chat.dockOpen }"
-            title="任务详情侧边栏"
-            aria-label="任务详情侧边栏"
-            @click="toggleTaskDock"
-          >
-            <Icon name="panel" :size="16" />
-          </button>
-          <button class="icon-btn" :title="theme.isDark ? '切换到浅色' : '切换到深色'" :aria-label="theme.isDark ? '切换到浅色主题' : '切换到深色主题'" @click="theme.toggle()">
-            <Icon :name="theme.isDark ? 'sun' : 'moon'" :size="16" />
-          </button>
-        </div>
-      </header>
-
       <div class="pages">
         <router-view />
       </div>
@@ -321,16 +444,6 @@
       @close="closeTaskDock"
       @toggle-fullscreen="dockFullscreen = !dockFullscreen"
     />
-
-    <ProjectExplorerDialog
-      :open="explorerOpen"
-      :project-id="project.currentProjectId"
-      :workspace-path="project.currentProject?.workspacePath"
-      @close="explorerOpen = false"
-      @open-in-editor="onOpenFileInEditor"
-      @file-updated="onExplorerFileUpdated"
-      @open-settings="openWorkspaceSettings"
-    />
   </div>
 </template>
 
@@ -339,22 +452,25 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useAuthStore } from '../stores/auth';
+import { useBriefStore } from '../stores/brief';
 import { useChatStore } from '../stores/chat';
 import { useMetaStore } from '../stores/meta';
 import { useProjectStore } from '../stores/project';
 import { useThemeStore } from '../stores/theme';
 import { formatDateTime, formatRelativeTime } from '../utils/format';
 import { confirmFullPermission } from '../utils/fullPermission';
+import { buildSessionMarkdown, downloadMarkdown, exportFileName, resolveSessionTitle } from '../utils/exportMarkdown';
 import * as workspaceApi from '../api/workspace';
 import * as agentApi from '../api/agent';
 import WorkbenchDock from '../components/WorkbenchDock.vue';
-import ProjectExplorerDialog from '../components/ProjectExplorerDialog.vue';
+import WorkspaceFileTree from '../components/WorkspaceFileTree.vue';
 import Icon from '../components/Icon.vue';
-import type { MessageSearchHit, ProjectInfo } from '../types/api';
+import type { FileNode, MessageSearchHit, ProjectInfo, WorkspaceGitSummary } from '../types/api';
 
 const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
+const brief = useBriefStore();
 const chat = useChatStore();
 const meta = useMetaStore();
 const project = useProjectStore();
@@ -363,13 +479,86 @@ const theme = useThemeStore();
 /** 网页端（cloud）不提供本地工作区，文件树、工作区管理与文件类入口全部隐藏 */
 const hasLocalWorkspace = computed(() => meta.has('LOCAL_WORKSPACE'));
 
+// ——— B6b：标题栏只读 Git 分支微标 ———
+const gitSummary = ref<WorkspaceGitSummary | null>(null);
+let gitSummaryRequestSeq = 0;
+const gitBranch = computed(() => gitSummary.value?.branch?.trim() || '');
+const gitDirtyCount = computed(() => Math.max(0, gitSummary.value?.dirtyCount ?? 0));
+const showGitBadge = computed(() =>
+  hasLocalWorkspace.value
+  && project.currentProjectId != null
+  && gitSummary.value?.isGitRepo === true
+  && !!gitBranch.value
+);
+/** 窗口宽度 <1024 时隐藏计数，只保留图标和分支名 */
+const showGitDirtyCount = computed(() => viewportWidth.value >= 1024);
+const gitBadgeTitle = computed(() => {
+  if (!gitBranch.value) return '';
+  return gitDirtyCount.value > 0
+    ? `Git 分支 ${gitBranch.value} · ${gitDirtyCount.value} 个未提交改动（只读）`
+    : `Git 分支 ${gitBranch.value}（只读）`;
+});
+
+/** 只在三个时机刷新（切工作区 / 生成结束 / 保留或撤回完成），不轮询；失败静默隐藏不重试 */
+async function refreshGitSummary() {
+  const projectId = project.currentProjectId;
+  const seq = ++gitSummaryRequestSeq;
+  if (!hasLocalWorkspace.value || projectId == null) {
+    gitSummary.value = null;
+    return;
+  }
+  try {
+    const summary = await workspaceApi.getWorkspaceGitSummary(projectId);
+    if (seq !== gitSummaryRequestSeq) return;
+    gitSummary.value = summary?.isGitRepo ? summary : null;
+  } catch {
+    if (seq === gitSummaryRequestSeq) gitSummary.value = null;
+  }
+}
+
+// ——— 设置页侧栏分类导航：与 SettingsView 的 activeTab 保持一致，状态走 URL ?tab= ———
+const SETTINGS_TABS = [
+  { id: 'chat', label: '对话默认', icon: 'cpu' },
+  { id: 'models', label: '模型服务', icon: 'key' },
+  { id: 'rules', label: 'Agent 指令', icon: 'file-text' },
+  { id: 'mcp', label: '扩展工具 (MCP)', icon: 'cpu' },
+  { id: 'lsp', label: '语言服务', icon: 'code' },
+  { id: 'appearance', label: '外观', icon: 'palette' },
+  { id: 'account', label: '账号安全', icon: 'user' },
+  { id: 'about', label: '应用信息', icon: 'info' }
+] as const;
+type SettingsTabId = typeof SETTINGS_TABS[number]['id'];
+
+const isSettingsRoute = computed(() => route.name === 'settings');
+
+/** 能力决定分类可见性：MCP 仅桌面端、LSP 看能力、网页端才有账号安全 */
+const settingsTabs = computed(() =>
+  SETTINGS_TABS.filter((tab) => {
+    if (tab.id === 'mcp') return meta.has('MCP_READ');
+    if (tab.id === 'lsp') return meta.has('LSP');
+    if (tab.id === 'account') return meta.mode !== 'DESKTOP';
+    return true;
+  })
+);
+
+const settingsTab = computed<SettingsTabId>(() => {
+  const value = route.query.tab;
+  const id = typeof value === 'string' ? value : '';
+  return settingsTabs.value.some((tab) => tab.id === id) ? id as SettingsTabId : 'chat';
+});
+
+function onSelectSettingsTab(id: SettingsTabId) {
+  router.push({ name: 'settings', query: { tab: id } });
+  closeSidebarOnMobile();
+}
+
 // ——— 任务详情侧边栏（右侧工作台）———
 // 与 main 同级、整列顶开会话区；宽屏内联占宽，<1024px 浮层
 const DOCK_WIDTH_KEY = 'chat.dockWidth';
 // 对话区最小宽度：再窄输入框占位提示就会折成两行，因此把压缩下限提高
 const MIN_CHAT_WIDTH = 540;
-// 工作台与会话区之间用留白分隔，不再画竖线
-const DOCK_GUTTER = 4;
+// 浮起面板之间统一留 8px 外壳色间隔
+const DOCK_GUTTER = 8;
 const mainEl = ref<HTMLElement | null>(null);
 const dockWidth = ref(Number(localStorage.getItem(DOCK_WIDTH_KEY)) || 520);
 const dockFullscreen = ref(false);
@@ -462,8 +651,7 @@ function onWindowResize() {
     }
   }
 }
-// 侧栏搜索：同时过滤工作区名和其下会话名
-const wsSearchOpen = ref(false);
+// 侧栏搜索：常驻搜索框，同时过滤工作区名和其下会话名
 const wsKeyword = ref('');
 const wsSearchEl = ref<HTMLInputElement | null>(null);
 // 搜索候选项的键盘位置：只在一处维护，上下键跨工作区连续移动
@@ -475,8 +663,48 @@ let contentSearchSeq = 0;
 // 展开的工作区 id 集合（点击工作区行展开/收起）
 const expanded = reactive<Record<number, boolean>>({});
 
-/** 项目资源管理器悬浮窗：侧栏与顶栏按钮都唤出同一个窗 */
-const explorerOpen = ref(false);
+/** 侧栏视图：任务列表或工作区文件树（文件树只占侧栏，编辑器仍在右侧工作台） */
+const sidebarView = ref<'tasks' | 'files'>('tasks');
+
+function expandSidebar() {
+  if (window.innerWidth < 768) {
+    sidebarOpen.value = true;
+  } else {
+    sidebarCollapsed.value = false;
+    localStorage.setItem(COLLAPSE_KEY, '0');
+    autoCollapsed = false;
+  }
+}
+
+function setSidebarView(view: 'tasks' | 'files') {
+  sidebarView.value = view;
+}
+
+/** 收起轨「文件」：展开侧栏并切到文件视图 */
+function openSidebarFiles() {
+  sidebarView.value = 'files';
+  expandSidebar();
+}
+
+/** 收起轨「搜索」：切回任务视图，展开侧栏并聚焦常驻搜索框 */
+function openSidebarSearch() {
+  sidebarView.value = 'tasks';
+  expandSidebar();
+  nextTick(() => wsSearchEl.value?.focus());
+}
+
+/** 收起轨「任务」：回到会话并展开侧栏任务列表 */
+function openSidebarTasks() {
+  sidebarView.value = 'tasks';
+  router.push('/chat');
+  if (window.innerWidth < 768) {
+    closeSidebarOnMobile();
+  } else {
+    sidebarCollapsed.value = false;
+    localStorage.setItem(COLLAPSE_KEY, '0');
+    autoCollapsed = false;
+  }
+}
 
 /** 收起工作台前先确认：编辑器里的未保存内容会随挂载一起消失 */
 async function closeTaskDock() {
@@ -502,16 +730,53 @@ async function toggleTaskDock() {
   }
   await closeTaskDock();
 }
-/** 资源管理器里「在编辑器中打开」：在对话区右侧工作台打开（已开过的 tab 直接切过去） */
-function onOpenFileInEditor(path: string) {
-  chat.openFile(path);
+/** 侧栏文件视图单击文件：在对话区右侧工作台打开（已开过的 tab 直接切过去），全站只保留这一套编辑器 */
+function onPickFile(node: FileNode) {
+  chat.openFile(node.relativePath);
   if (route.name !== 'chat') router.push({ name: 'chat' });
 }
 
-/** 简报追问会追加进已打开的 md，通知工作台重新读取 */
-function onExplorerFileUpdated(path: string) {
-  chat.reloadFile(path);
-}
+// 生成简报后右侧工作台已打开对应 md；当前不在会话页时切回 /chat 展示
+watch(
+  () => brief.card?.filePath,
+  (path) => {
+    if (path && route.name !== 'chat') router.push({ name: 'chat' });
+  }
+);
+
+// 切换工作区前释放旧简报的后端短上下文（后端另有 TTL 兜底）
+watch(
+  () => project.currentProjectId,
+  () => {
+    brief.release();
+  }
+);
+
+// B6b：切换工作区时刷新 Git 微标（含首次加载当前工作区）
+watch(
+  [() => project.currentProjectId, hasLocalWorkspace],
+  () => {
+    gitSummary.value = null;
+    void refreshGitSummary();
+  },
+  { immediate: true }
+);
+
+// B6b：生成本轮回答从进行中变为完成后刷新（文件改动此时已落盘）
+watch(
+  () => chat.isProcessing,
+  (processing, wasProcessing) => {
+    if (wasProcessing && !processing) void refreshGitSummary();
+  }
+);
+
+// B6b：单条或批量保留/撤回完成后刷新
+watch(
+  () => chat.reviewRevision,
+  () => {
+    void refreshGitSummary();
+  }
+);
 
 //工作区设置弹窗状态
 const instructionDialogVisible = ref(false);
@@ -564,17 +829,23 @@ async function saveInstruction() {
   }
 }
 
-// 桌面端 Coding Agent 定位：主导航只保留「对话 / 下载 / 设置」，账号与密钥收进设置页
-const navItems = computed(() => {
-  const items = [
-    { page: 'chat', icon: 'chat', title: '对话' }
-  ];
-  if (meta.downloadEnabled) items.push({ page: 'download', icon: 'download', title: '下载桌面端' });
-  items.push({ page: 'settings', icon: 'settings', title: '设置' });
-  return items;
-});
-
 const pageTitle = computed(() => (route.meta.title as string) || 'Lunar Gold');
+
+/** 标题栏面包屑：当前工作区 / 当前会话标题（非会话页显示页面标题） */
+const currentWorkspaceName = computed(() => project.currentProject?.name || '未选择工作区');
+const currentPageLabel = computed(() => {
+  if (route.name === 'chat') {
+    if (chat.currentSessionId == null) return '新任务';
+    for (const list of Object.values(chat.sessionsByProject)) {
+      const found = list.find((s) => s.id === chat.currentSessionId);
+      if (found) return found.title || `任务${found.id}`;
+    }
+    return `任务${chat.currentSessionId}`;
+  }
+  return pageTitle.value;
+});
+const breadcrumbTitle = computed(() => `${currentWorkspaceName.value} / ${currentPageLabel.value}`);
+
 
 /** 搜索时同时匹配工作区名和其下会话标题；命中会话的工作区也会保留并自动展开 */
 function sessionsOf(projectId: number) {
@@ -635,11 +906,6 @@ watch(wsKeyword, (kw) => {
       if (seq === contentSearchSeq) contentHits.value = [];
     }
   }, 300);
-});
-
-// 打开搜索时自动聚焦，少一次点击
-watch(wsSearchOpen, (open) => {
-  if (open) nextTick(() => wsSearchEl.value?.focus());
 });
 
 function onSearchKeydown(e: KeyboardEvent) {
@@ -723,7 +989,10 @@ onMounted(async () => {
   if (project.currentProjectId != null) expanded[project.currentProjectId] = true;
 });
 
-onUnmounted(() => window.removeEventListener('resize', onWindowResize));
+onUnmounted(() => {
+  gitSummaryRequestSeq += 1;
+  window.removeEventListener('resize', onWindowResize);
+});
 
 /** 工作台里有未保存改动时二次确认，返回 true 表示可以继续 */
 async function confirmDiscardEditor(): Promise<boolean> {
@@ -748,13 +1017,29 @@ async function closeEditorBeforeProjectSwitch(): Promise<boolean> {
   return true;
 }
 
+/** 当前任务生成中时，给用户一条明确出路：停止当前任务并继续切换/新建 */
+async function stopAndProceed(actionLabel: string): Promise<boolean> {
+  try {
+    await ElMessageBox.confirm(
+      `当前任务还在生成中。停止当前任务并${actionLabel}？未完成的生成内容会保留在会话里。`,
+      '停止当前任务',
+      {
+        type: 'warning',
+        confirmButtonText: `停止并${actionLabel}`,
+        cancelButtonText: '取消'
+      }
+    );
+  } catch {
+    return false;
+  }
+  chat.stopGenerating();
+  return true;
+}
+
 /** 点击工作区行：切换为当前工作区并展开/收起其会话 */
 async function onWorkspaceClick(p: ProjectInfo) {
-  if (chat.isProcessing && p.id !== project.currentProjectId) {
-    ElMessage.warning('当前回答还在生成中，请稍后再切换工作区');
-    return;
-  }
   if (p.id !== project.currentProjectId) {
+    if (chat.isProcessing && !(await stopAndProceed('切换工作区'))) return;
     if (!(await closeEditorBeforeProjectSwitch())) return;
     project.setCurrent(p.id);
     chat.onProjectChanged();
@@ -770,10 +1055,7 @@ async function onWorkspaceCommand(command: string, p: ProjectInfo) {
   if (command === 'settings') {
     // 设置针对当前工作区：不是当前工作区时先切过去，保证弹窗里的内容对得上
     if (p.id !== project.currentProjectId) {
-      if (chat.isProcessing) {
-        ElMessage.warning('当前回答还在生成中，请稍后再切换工作区');
-        return;
-      }
+      if (chat.isProcessing && !(await stopAndProceed('切换工作区'))) return;
       if (!(await closeEditorBeforeProjectSwitch())) return;
       project.setCurrent(p.id);
       chat.onProjectChanged();
@@ -783,20 +1065,26 @@ async function onWorkspaceCommand(command: string, p: ProjectInfo) {
     openWorkspaceSettings();
   } else if (command === 'newSession') {
     onNewSessionIn(p);
+  } else if (command === 'delete') {
+    onDeleteWorkspace(p);
   }
 }
 
 function onSessionCommand(command: string, id: number, title?: string) {
   if (command === 'rename') onRenameSession(id, title);
   else if (command === 'delete') onDeleteSession(id);
+  else if (command === 'export') {
+    if (id !== chat.currentSessionId || chat.isProcessing) return;
+    const resolved = resolveSessionTitle(title, id);
+    const now = new Date();
+    const md = buildSessionMarkdown(resolved, chat.messages, now);
+    downloadMarkdown(exportFileName(resolved, now), md);
+  }
 }
 
 /** 在指定工作区下新建会话（先切到该工作区，避免会话落到别的项目里） */
 async function onNewSessionIn(p: ProjectInfo) {
-  if (chat.isProcessing) {
-    ElMessage.warning('当前回答还在生成中，请稍后再新建任务');
-    return;
-  }
+  if (chat.isProcessing && !(await stopAndProceed('新建任务'))) return;
   if (p.id !== project.currentProjectId) {
     if (!(await closeEditorBeforeProjectSwitch())) return;
     project.setCurrent(p.id);
@@ -837,10 +1125,7 @@ async function pickFolderFor(target: 'new' | 'settings') {
 }
 
 async function onCreateWorkspace() {
-  if (chat.isProcessing) {
-    ElMessage.warning('当前回答还在生成中，请稍后再新建工作区');
-    return;
-  }
+  if (chat.isProcessing && !(await stopAndProceed('新建工作区'))) return;
   openWorkspaceDialog();
 }
 
@@ -885,10 +1170,7 @@ function onNewSession() {
 async function onSwitchSession(id: number, p?: ProjectInfo) {
   // 侧栏可以点开任意工作区下的会话，先把工作区切过去，避免上下文串味
   if (p && p.id !== project.currentProjectId) {
-    if (chat.isProcessing) {
-      ElMessage.warning('当前回答还在生成中，请稍后再切换任务');
-      return;
-    }
+    if (chat.isProcessing && !(await stopAndProceed('切换任务'))) return;
     if (!(await closeEditorBeforeProjectSwitch())) return;
     project.setCurrent(p.id);
     chat.onProjectChanged();
@@ -901,10 +1183,7 @@ async function onSwitchSession(id: number, p?: ProjectInfo) {
 
 /** 正文命中项：切到对应工作区/会话，并滚动到命中的那条消息 */
 async function onOpenContentHit(hit: MessageSearchHit) {
-  if (chat.isProcessing) {
-    ElMessage.warning('当前回答还在生成中，请稍后再打开其他任务');
-    return;
-  }
+  if (chat.isProcessing && !(await stopAndProceed('打开其他任务'))) return;
   const p = project.projects.find((x) => x.id === hit.projectId);
   await onSwitchSession(hit.sessionId, p);
   // 放到切换完成之后设置：ChatView 收到定位目标时消息已经加载好，才能滚动到具体那一条
@@ -981,62 +1260,139 @@ async function onLogout() {
 </script>
 
 <style scoped>
-/* 图标统一后补一点对齐：只加布局属性，不覆盖原有配色 */
-.sidebar-header,
-.nav-item,
-.sidebar-user,
-.new-session-btn,
-.ws-action,
-.ws-del,
-.ws-new-session,
-.menu-toggle {
+.sidebar { transition: width .2s ease; }
+
+/* B6b：标题栏只读 Git 分支微标（不可点击；必须 no-drag 才能触发悬停 tooltip） */
+.git-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    max-width: 160px;
+    flex-shrink: 1;
+    padding: 2px 6px;
+    border-radius: var(--radius-pill);
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    line-height: 1.2;
+    white-space: nowrap;
+    user-select: none;
+    -webkit-app-region: no-drag;
+}
+.git-badge:hover { background: var(--surface-hover); }
+.git-badge-branch {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+}
+.git-badge-sep,
+.git-badge-count {
+    flex-shrink: 0;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 设置页：侧栏接管分类导航 */
+.settings-back {
     display: flex;
     align-items: center;
+    gap: 6px;
+    margin: 4px var(--space-2) var(--space-2);
+    height: 32px;
+    padding: 0 8px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    cursor: pointer;
+    transition: background var(--dur-fast), color var(--dur-fast);
 }
+.settings-back:hover { background: var(--surface-hover); color: var(--text); }
+.settings-nav {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 0 var(--space-2);
+}
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 4px 8px;
+    border: none;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--dur-fast), color var(--dur-fast);
+}
+.nav-item:hover { background: var(--surface-hover); color: var(--text); }
+.nav-item.active { background: var(--surface-active); color: var(--primary); font-weight: 600; }
+.nav-item:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
-.sidebar-header { gap: 8px; }
-.nav-item { gap: 8px; }
-.sidebar-user { gap: 6px; }
-.new-session-btn { justify-content: center; gap: 6px; }
-.ws-action,
-.ws-del,
-.ws-new-session,
-.menu-toggle { justify-content: center; }
-
-.sidebar { transition: width 0.2s ease; }
-
-/* 侧栏同级切换：会话 / 文件 */
-.side-switch {
+/* 侧栏「任务 | 文件」分段切换：中性轨道 + 选中块，不填主色 */
+.sidebar-switch {
     display: flex;
     gap: 2px;
+    margin: 0 var(--space-2) var(--space-2);
+    padding: 2px;
     background: var(--surface-2);
     border-radius: var(--radius-sm);
-    padding: 2px;
+    flex-shrink: 0;
 }
-.side-switch-btn {
+.sidebar-switch-btn {
+    flex: 1;
+    height: 28px;
     border: none;
-    background: none;
-    padding: 4px 12px;
-    border-radius: var(--radius-sm);
-    font-size: var(--fs-xs);
+    border-radius: var(--radius-xs);
+    background: transparent;
     color: var(--text-secondary);
+    font-family: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 500;
     cursor: pointer;
-    transition: all var(--dur-fast, .15s);
+    transition: background var(--dur-fast), color var(--dur-fast);
 }
-.side-switch-btn:hover { color: var(--text); }
-.side-switch-btn.active {
-    background: var(--surface);
-    color: var(--primary);
+.sidebar-switch-btn:hover { color: var(--text); }
+.sidebar-switch-btn.active {
+    background: var(--surface-3);
+    color: var(--text);
     font-weight: 600;
-    box-shadow: var(--shadow-sm, 0 1px 2px rgba(0,0,0,.06));
 }
 
-/* 网页端没有工作区切换：只保留「会话」标题，外观对齐切换条高度 */
-.ws-section-plain {
-    font-size: var(--fs-xs);
-    color: var(--text-secondary);
-    padding: 4px 12px;
+/* 侧栏文件视图：直接承载工作区文件树 */
+.sidebar-files {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0 var(--space-2);
+    overflow: hidden;
 }
+.sidebar-files-empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: 24px 12px;
+    color: var(--text-secondary);
+    font-size: var(--fs-sm);
+    text-align: center;
+}
+.sidebar-files-empty p { margin: 0; }
 
 /* 网页端不展示工作区行，会话列表去掉缩进 */
 .ws-sessions.flat { padding-left: 0; }
@@ -1044,103 +1400,27 @@ async function onLogout() {
 /* 折叠态只作用于桌面端；<768px 时侧栏是 fixed 浮层，走 .open 逻辑 */
 @media (min-width: 769px) {
     .sidebar.collapsed { width: 56px; }
-    .sidebar.collapsed .brand-text,
-    .sidebar.collapsed .nav-text,
-    .sidebar.collapsed .new-session-text,
-    .sidebar.collapsed .footer-text { display: none; }
-    .sidebar.collapsed .ws-section { display: none; }
-    .sidebar.collapsed .sidebar-header { justify-content: center; gap: 4px; padding: 0 4px; width: 56px; right: auto; }
-    .sidebar.collapsed .sidebar-nav { padding: 10px 6px; }
-    .sidebar.collapsed .new-session-btn { margin: 0 6px 8px; }
-    .sidebar.collapsed .sidebar-footer { padding: 12px 6px; }
-    .sidebar.collapsed .nav-item,
-    .sidebar.collapsed .new-session-btn { justify-content: center; padding-left: 0; padding-right: 0; }
-    .sidebar.collapsed .sidebar-footer { justify-content: center; }
+    .sidebar.collapsed .sidebar-body { display: none; }
+    .sidebar.collapsed .sidebar-rail { display: flex; }
 }
 
-/* 第五十二批：MCP Servers 状态面板 */
-.mcp-loading, .mcp-empty {
-  font-size: 13px;
-  color: var(--text-secondary);
-  padding: 8px 0;
-}
-.mcp-empty code {
-  background: var(--bg-secondary);
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 12px;
-}
-.mcp-servers {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 4px;
-}
-.mcp-server-item {
-  background: var(--bg-secondary);
-  border-radius: 6px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.mcp-server-info {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.mcp-server-name {
-  font-weight: 500;
-  font-size: 13px;
-}
-.mcp-server-status {
-  font-size: 12px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--bg-tertiary);
-  color: var(--text-secondary);
-}
-.mcp-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 6px;
-  vertical-align: middle;
-}
-.mcp-dot.mcp-up { background: var(--success); }
-.mcp-dot.mcp-down { background: var(--danger); }
-.mcp-dot.mcp-unknown { background: var(--warning); }
-.mcp-server-error {
-  font-size: 12px;
-  color: var(--danger);
-  line-height: 1.4;
-}
-.mcp-server-fails {
-  font-size: 11px;
-  color: var(--text-secondary);
-  font-style: italic;
-}
-
-/* 任务详情侧边栏是 main 的兄弟节点：整列高度，直接把会话区顶窄 */
+/* 任务详情侧边栏是 main 的兄弟节点：拖动手柄占满两个浮起面板之间的 8px 间隔 */
 .dock-resizer {
-    width: 4px;
+    width: 8px;
     flex-shrink: 0;
     position: relative;
     cursor: col-resize;
     background: transparent;
 }
-/* 悬停/拖动才在留白中间显一小段细线，平时只是一段背景留白；
-   上下各留出头部高度与边距，任何时候都不会贯穿顶栏把顶层切开 */
 .dock-resizer::after {
     content: '';
     position: absolute;
-    top: calc(var(--header-height) + 6px);
-    bottom: 8px;
+    top: 12px;
+    bottom: 12px;
     left: 50%;
     width: 2px;
     transform: translateX(-50%);
-    border-radius: 2px;
+    border-radius: var(--radius-pill);
     background: var(--primary);
     opacity: 0;
     transition: opacity var(--dur-fast);
@@ -1150,21 +1430,21 @@ async function onLogout() {
     opacity: 0.5;
 }
 
-/* <1024px：工作台不挤压正文，改为右侧整列浮层 + 遮罩 */
+/* <1024px：工作台浮在内容与遮罩之上，仍保留标题栏与 8px 外壳边距 */
 @media (max-width: 1023px) {
     .dock-backdrop {
         position: fixed;
-        inset: 0;
+        inset: var(--titlebar-height) 0 0;
         z-index: 2399;
         background: rgb(0 0 0 / 28%);
     }
     .workbench:not(.fullscreen) {
         position: fixed;
-        top: 0;
-        right: 0;
-        bottom: 0;
+        top: calc(var(--titlebar-height) + var(--space-2));
+        right: var(--space-2);
+        bottom: var(--space-2);
         z-index: 2400;
-        width: min(calc(100vw - 56px), 520px) !important;
+        width: min(calc(100vw - 72px), 520px) !important;
         box-shadow: var(--shadow-overlay);
     }
     .dock-resizer { display: none; }

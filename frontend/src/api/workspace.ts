@@ -1,5 +1,5 @@
 import http, { unwrap } from './http';
-import type { ApiResponse, FileNode } from '../types/api';
+import type { ApiResponse, FileNode, WorkspaceGitSummary } from '../types/api';
 
 /** 绑定工作区文件夹 */
 export function setWorkspacePath(projectId: number, path: string): Promise<unknown> {
@@ -15,6 +15,13 @@ export function setWorkspacePath(projectId: number, path: string): Promise<unkno
 export function pickFolder(): Promise<string | null> {
   return http
     .post<never, ApiResponse<string | null>>('/api/workspace/pick-folder', null, { timeout: 0 })
+    .then(unwrap);
+}
+
+/** B6b：读取工作区只读 Git 摘要（标题栏分支微标）；非 Git 目录/失败由调用方静默隐藏 */
+export function getWorkspaceGitSummary(projectId: number): Promise<WorkspaceGitSummary> {
+  return http
+    .get<never, ApiResponse<WorkspaceGitSummary>>(`/api/projects/${projectId}/workspace/git-summary`)
     .then(unwrap);
 }
 

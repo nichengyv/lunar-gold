@@ -6,7 +6,7 @@ export function fetchPendingChanges(projectId: number): Promise<PendingFileChang
   return http.get('/api/file-changes', { params: { projectId, status: 'PENDING' } });
 }
 
-/** 单条撤销；响应结构与批量撤回统一为 RevertResult */
+/** 单条撤回；响应结构与批量撤回统一为 RevertResult */
 export function revertChange(id: number): Promise<RevertResult> {
   return http.post(`/api/file-changes/${id}/revert`);
 }
@@ -16,7 +16,7 @@ export function acceptChange(id: number): Promise<{ ok: boolean }> {
   return http.post(`/api/file-changes/${id}/accept`);
 }
 
-/** 批量全部撤销 */
+/** 批量全部撤回 */
 export function revertAll(projectId: number): Promise<RevertResult> {
   return http.post('/api/file-changes/revert-all', null, { params: { projectId } });
 }

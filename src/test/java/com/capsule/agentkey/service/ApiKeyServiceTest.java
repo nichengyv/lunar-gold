@@ -3,6 +3,7 @@ package com.capsule.agentkey.service;
 import com.capsule.agentkey.client.ProviderCatalog;
 import com.capsule.agentkey.entity.UserApiKey;
 import com.capsule.agentkey.exception.BusinessException;
+import com.capsule.agentkey.exception.ErrorCode;
 import com.capsule.agentkey.repository.UserApiKeyRepository;
 import com.capsule.agentkey.util.AesUtil;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,6 +53,71 @@ class ApiKeyServiceTest {
         assertEquals("MYGATEWAY", saved.getProvider());
         assertEquals("https://proxy.example.com/v1", saved.getBaseUrl());
         assertEquals("enc", saved.getEncryptedKey());
+        assertNull(saved.getCustomModels(), "旧 5 参重载仍可用，未传自定义模型时保持为空");
+    }
+
+    @Test
+    void 自定义模型归一化支持中英文逗号换行并去重保序() {
+        assertEquals("m1,m2,m3",
+                service.normalizeCustomModels(" m1，m2\r\nm1\n , m3 "));
+        assertEquals(List.of("m1", "m2", "m3"),
+                service.parseCustomModels(" m1,m2，m3\nm1 "));
+    }
+
+    @Test
+    void 全空自定义模型归一化为null() {
+        assertNull(service.normalizeCustomModels(null));
+        assertNull(service.normalizeCustomModels("  \n，, "));
+        assertTrue(service.parseCustomModels(null).isEmpty());
+    }
+
+    @Test
+    void 自定义模型超长超量或含空白控制字符时拒绝() {
+        String tooLong = "m".repeat(129);
+        String fiftyOne = java.util.stream.IntStream.rangeClosed(1, 51)
+                .mapToObj(i -> "m" + i)
+                .collect(java.util.stream.Collectors.joining(","));
+        for (String bad : List.of(tooLong, fiftyOne, "bad model", "bad\tmodel", "bad\u0000id")) {
+            BusinessException ex = assertThrows(BusinessException.class,
+                    () -> service.normalizeCustomModels(bad));
+            assertEquals(ErrorCode.PARAM_INVALID, ex.getErrorCode());
+        }
+        String fifty = java.util.stream.IntStream.rangeClosed(1, 50)
+                .mapToObj(i -> "m" + i)
+                .collect(java.util.stream.Collectors.joining(","));
+        assertNotNull(service.normalizeCustomModels(fifty), "恰好 50 个应允许");
+        assertEquals(128, service.normalizeCustomModels("m".repeat(128)).length(),
+                "单个 ID 恰好 128 字符应允许");
+    }
+
+    @Test
+    void 保存时持久化自定义模型并支持回读() throws Exception {
+        when(aesUtil.encrypt("sk-test")).thenReturn("enc");
+        when(repo.findByUserIdAndProvider(1L, "MYGATEWAY")).thenReturn(Optional.empty());
+
+        service.saveApiKey(1L, "MYGATEWAY", "sk-test", "代理",
+                "https://proxy.example.com/v1", " model-a, model-b，model-a ");
+
+        ArgumentCaptor<UserApiKey> captor = ArgumentCaptor.forClass(UserApiKey.class);
+        verify(repo).save(captor.capture());
+        UserApiKey saved = captor.getValue();
+        assertEquals("model-a,model-b", saved.getCustomModels());
+        assertEquals(List.of("model-a", "model-b"),
+                service.parseCustomModels(saved.getCustomModels()));
+    }
+
+    @Test
+    void 重存空自定义模型可清空已有值() throws Exception {
+        UserApiKey existing = key("MYGATEWAY", "https://proxy.example.com/v1");
+        existing.setCustomModels("old-a,old-b");
+        when(repo.findByUserIdAndProvider(1L, "MYGATEWAY")).thenReturn(Optional.of(existing));
+        when(aesUtil.encrypt("sk-test")).thenReturn("enc");
+
+        service.saveApiKey(1L, "MYGATEWAY", "sk-test", "代理",
+                "https://proxy.example.com/v1", " \n，, ");
+
+        assertNull(existing.getCustomModels());
+        verify(repo).save(existing);
     }
 
     @Test
@@ -59,6 +125,15 @@ class ApiKeyServiceTest {
         assertThrows(BusinessException.class,
                 () -> service.saveApiKey(1L, "MYGATEWAY", "sk-test", "代理", null));
         verify(repo, never()).save(any());
+    }
+
+    @Test
+    void 测试已保存Key时越权或不存在的Key直接拒绝() {
+        UserApiKey other = key("DEEPSEEK", null);
+        other.setId(9L);
+        when(repo.findById(9L)).thenReturn(Optional.of(other));
+        assertThrows(BusinessException.class, () -> service.testSavedKey(2L, 9L));
+        assertThrows(BusinessException.class, () -> service.testSavedKey(1L, 404L));
     }
 
     @Test

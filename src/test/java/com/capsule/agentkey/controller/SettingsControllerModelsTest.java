@@ -63,6 +63,12 @@ class SettingsControllerModelsTest {
         return key("DEEPSEEK");
     }
 
+    private UserApiKey keyWithCustomModels(String provider, String customModels) {
+        UserApiKey key = key(provider);
+        key.setCustomModels(customModels);
+        return key;
+    }
+
     /** G5：设置接口统一返回 ApiResponse，这里取解包后的模型列表。 */
     private List<Map<String, Object>> body() {
         return controller.listModels().getData();
@@ -136,6 +142,54 @@ class SettingsControllerModelsTest {
 
         assertEquals(64_000, ds.get("contextWindowTokens"), "provider 元数据优先于本地目录的 128k");
         assertEquals(32_000, custom.get("contextWindowTokens"), "目录未收录也使用模型自身配置");
+    }
+
+    @Test
+    void 远端为空时仍返回自定义模型且保序() throws Exception {
+        when(apiKeyService.listByUserId(USER_ID))
+                .thenReturn(List.of(keyWithCustomModels("DEEPSEEK", "custom-b,custom-a")));
+        when(apiKeyService.listRemoteModelsCached(USER_ID, "DEEPSEEK")).thenReturn(List.of());
+        when(apiKeyService.parseCustomModels("custom-b,custom-a"))
+                .thenReturn(List.of("custom-b", "custom-a"));
+
+        List<Map<String, Object>> models = body();
+        List<String> ids = models.stream()
+                .filter(m -> "DEEPSEEK".equals(m.get("provider")))
+                .map(m -> (String) m.get("id")).toList();
+        assertEquals(List.of("custom-b", "custom-a"), ids);
+        assertTrue(models.stream()
+                .allMatch(m -> Boolean.TRUE.equals(m.get("available"))));
+    }
+
+    @Test
+    void 远端与自定义重名时只出现一次且远端在前() throws Exception {
+        when(apiKeyService.listByUserId(USER_ID))
+                .thenReturn(List.of(keyWithCustomModels("DEEPSEEK", "shared-model,custom-only")));
+        when(apiKeyService.listRemoteModelsCached(USER_ID, "DEEPSEEK"))
+                .thenReturn(List.of("deepseek-chat", "shared-model"));
+        when(apiKeyService.parseCustomModels("shared-model,custom-only"))
+                .thenReturn(List.of("shared-model", "custom-only"));
+
+        List<String> ids = body().stream()
+                .filter(m -> "DEEPSEEK".equals(m.get("provider")))
+                .map(m -> (String) m.get("id")).toList();
+        assertEquals(List.of("deepseek-chat", "shared-model", "custom-only"), ids);
+    }
+
+    @Test
+    void Tavily不混入对话模型列表() throws Exception {
+        UserApiKey tavily = keyWithCustomModels("TAVILY", "tavily-model");
+        when(apiKeyService.listByUserId(USER_ID)).thenReturn(List.of(deepSeekKey(), tavily));
+        when(apiKeyService.listRemoteModelsCached(USER_ID, "DEEPSEEK"))
+                .thenReturn(List.of("deepseek-flash"));
+
+        List<Map<String, Object>> models = body();
+        assertEquals(List.of("DEEPSEEK"),
+                models.stream().map(m -> (String) m.get("provider")).distinct().toList());
+        assertEquals(List.of("deepseek-flash"),
+                models.stream().map(m -> (String) m.get("id")).toList());
+        verify(apiKeyService, never()).listRemoteModelsCached(USER_ID, "TAVILY");
+        verify(apiKeyService, never()).parseCustomModels("tavily-model");
     }
 
     @Test

@@ -76,7 +76,7 @@ class ToolExecutorTest {
     @Test
     void 需要审批时先询问再执行() {
         ToolApprovalRegistry.Pending pending = pending("write_file");
-        when(gate.assess("write_file", "{}", AgentPolicy.Permission.MANUAL, 1L))
+        when(gate.assess("write_file", "{}", AgentPolicy.Permission.MANUAL, 1L, 1L))
                 .thenReturn(new ApprovalGate.Risk("WRITE", true));
         when(approvals.create(1L, 1L, "write_file", "{}", "WRITE")).thenReturn(pending);
         when(approvals.await(eq(pending), any()))
@@ -103,7 +103,7 @@ class ToolExecutorTest {
     @Test
     void 用户拒绝后不执行工具() {
         ToolApprovalRegistry.Pending pending = pending("run_command");
-        when(gate.assess(eq("run_command"), anyString(), any(), anyLong()))
+        when(gate.assess(eq("run_command"), anyString(), any(), anyLong(), anyLong()))
                 .thenReturn(new ApprovalGate.Risk("EXECUTE", true));
         when(approvals.create(anyLong(), anyLong(), eq("run_command"), anyString(), eq("EXECUTE")))
                 .thenReturn(pending);
@@ -122,7 +122,7 @@ class ToolExecutorTest {
 
     @Test
     void 无需审批时直接交给gate执行() {
-        when(gate.assess(eq("read_file"), anyString(), any(), anyLong()))
+        when(gate.assess(eq("read_file"), anyString(), any(), anyLong(), anyLong()))
                 .thenReturn(ApprovalGate.Risk.none());
         when(gate.dispatch(eq("read_file"), anyString(), any()))
                 .thenReturn(ToolResult.ok("content"));
@@ -186,7 +186,7 @@ class ToolExecutorTest {
                 new AtomicBoolean(false), List.of(), null);
         child.setPermissionCeiling(AgentPolicy.Permission.READ_ONLY);
         WorkspaceContext.set(child);
-        when(gate.assess("write_file", "{}", AgentPolicy.Permission.READ_ONLY, 1L))
+        when(gate.assess("write_file", "{}", AgentPolicy.Permission.READ_ONLY, 1L, 1L))
                 .thenReturn(ApprovalGate.Risk.none());
         when(gate.dispatch("write_file", "{}", AgentPolicy.Permission.READ_ONLY))
                 .thenReturn(ToolResult.fail("只读"));
