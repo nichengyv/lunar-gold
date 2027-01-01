@@ -28,8 +28,14 @@ import java.sql.Statement;
 public class DbLifecycleManager {
 
     static final String DB_FILE_NAME = "lunargold.db";
-    /** WAL 并发读 + 写锁等待 5s + 外键约束，走 JDBC URL 确保连接池每条连接生效 */
-    static final String JDBC_OPTIONS = "?journal_mode=WAL&busy_timeout=5000&foreign_keys=on";
+    /**
+     * WAL 并发读 + 写锁等待 10s + 外键约束 + 事务立即加写锁（IMMEDIATE）。
+     *
+     * <p>SQLite WAL 下默认 DEFERRED 事务先读后升级写锁时会无视 busy_timeout 立刻报 SQLITE_BUSY；
+     * transaction_mode=IMMEDIATE 让事务开始即排队拿写锁，配合 busy_timeout 根治快速审批并发写冲突。
+     * 走 JDBC URL 确保连接池每条连接生效。</p>
+     */
+    static final String JDBC_OPTIONS = "?journal_mode=WAL&busy_timeout=10000&foreign_keys=on&transaction_mode=IMMEDIATE";
 
     private final Path dataDir;
     private final Path databaseFile;

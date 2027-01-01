@@ -37,8 +37,9 @@ The numbers below come from real runs and tests on 2026-12-28 and reflect the cu
 |---|---|
 | Full `coding-bench` live run | **11/11 PASS**; Python/JavaScript/Java across 5 categories; prompt 461,135 / total 478,995 tokens; **cacheHitRate 79.41%**; average 4.82 rounds |
 | Repeated prompt-overhead A/B | 3 runs × 7 tasks for old vs optimized code: **21/21 PASS on both arms**; first-round fixed prompt **-1,018 tokens (-11.85%)**; prompt tokens/round **-9.27%** |
-| Backend tests | `mvn test`: **1,324** tests passed, 0 failures (14 skipped) |
-| Frontend unit tests | Vitest: **185** tests passed |
+| Backend tests | `mvn test`: **1,360** tests passed, 0 failures (14 skipped) |
+| Frontend unit tests | Vitest: **247** tests passed |
+| Frontend E2E / visual regression | Playwright: **73** tests passed |
 
 - `coding-bench` lives in [`eval/coding-bench/`](eval/coding-bench/): 11 isolated fixture tasks, each with an independent verification command, protected files and expected changes, supporting a zero-model-cost offline `gate` check and baseline comparison against live runs.
 - The repository also includes long-session live-model evaluation, offline evaluation gates and a Playwright frontend E2E suite; see [docs/TESTING.md](docs/TESTING.md) for layers, run commands and known limitations.

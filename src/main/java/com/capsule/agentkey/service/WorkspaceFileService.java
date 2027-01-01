@@ -872,9 +872,22 @@ public class WorkspaceFileService {
         // 编辑前冲突检测：读取快照 / expectedHash / expectedMtime 任一不匹配都拒绝写入
         FileState initialState = verifyEditableState(root, file, relativePath, expectedHash, expectedMtime);
 
+        String effectiveOldText = oldText;
+        String effectiveNewText = newText == null ? "" : newText;
         MatchScan scan;
         try {
-            scan = scanMatches(file, oldText);
+            scan = scanMatches(file, effectiveOldText);
+            if (scan.occurrences() == 0) {
+                String[] adapted = adaptLineEndings(file, effectiveOldText, effectiveNewText);
+                if (adapted != null) {
+                    MatchScan retry = scanMatches(file, adapted[0]);
+                    if (retry.occurrences() > 0) {
+                        scan = retry;
+                        effectiveOldText = adapted[0];
+                        effectiveNewText = adapted[1];
+                    }
+                }
+            }
         } catch (IOException e) {
             throw new BusinessException("读取文件失败：" + e.getMessage());
         }
@@ -888,10 +901,10 @@ public class WorkspaceFileService {
                     + "已拒绝写入：请扩大 oldText 范围使其唯一，或设置 replaceAll=true 全部替换");
         }
 
-        String replacement = newText == null ? "" : newText;
+        String replacement = effectiveNewText;
         StagedWrite staged;
         try {
-            staged = stageStreamingReplace(root, file, relativePath, oldText, replacement, replaceAll);
+            staged = stageStreamingReplace(root, file, relativePath, effectiveOldText, replacement, replaceAll);
         } catch (IOException e) {
             throw new BusinessException("生成编辑结果失败：" + e.getMessage());
         }
@@ -993,6 +1006,75 @@ public class WorkspaceFileService {
             }
         }
         return new MatchScan(occurrences, lines);
+    }
+
+    private enum LineEnding { CRLF, LF, NONE }
+
+    /** 探测文件换行风格；混合换行或无换行返回 NONE，不做自动适配以免改变原有风格 */
+    private static LineEnding detectLineEnding(Path file) throws IOException {
+        boolean crlf = false;
+        boolean lf = false;
+        boolean prevCr = false;
+        try (java.io.Reader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            char[] buffer = new char[8192];
+            int read;
+            while ((read = reader.read(buffer)) >= 0) {
+                for (int i = 0; i < read; i++) {
+                    char c = buffer[i];
+                    if (c == '\n') {
+                        if (prevCr) {
+                            crlf = true;
+                        } else {
+                            lf = true;
+                        }
+                        if (crlf && lf) {
+                            return LineEnding.NONE;
+                        }
+                    }
+                    prevCr = c == '\r';
+                }
+            }
+        }
+        if (crlf) {
+            return LineEnding.CRLF;
+        }
+        return lf ? LineEnding.LF : LineEnding.NONE;
+    }
+
+    /**
+     * 文件换行风格与入参不一致时（入参 LF 改 CRLF 文件，或反过来），在原样匹配 0 处后适配
+     * oldText/newText 再重扫；替换内容沿用文件原有换行风格，不污染 git diff。
+     */
+    private static String[] adaptLineEndings(Path file, String oldText, String newText) throws IOException {
+        LineEnding ending = detectLineEnding(file);
+        if (ending == LineEnding.CRLF && oldText.indexOf('\n') >= 0 && oldText.indexOf('\r') < 0) {
+            return new String[]{toCrlf(oldText), toCrlf(newText)};
+        }
+        if (ending == LineEnding.LF && oldText.indexOf("\r\n") >= 0) {
+            return new String[]{toLf(oldText), toLf(newText)};
+        }
+        return null;
+    }
+
+    /** 把单独的 LF 转成 CRLF；已有的 CRLF 保持不变，不产生 \r\r\n */
+    private static String toCrlf(String text) {
+        if (text == null || text.indexOf('\n') < 0) {
+            return text;
+        }
+        StringBuilder sb = new StringBuilder(text.length() + 16);
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\n' && (i == 0 || text.charAt(i - 1) != '\r')) {
+                sb.append("\r\n");
+            } else {
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String toLf(String text) {
+        return text == null ? null : text.replace("\r\n", "\n");
     }
 
     private static long countNewlines(CharSequence data, int from, int to) {
@@ -1209,9 +1291,22 @@ public class WorkspaceFileService {
                 String previousHash = initialStates.get(rel).sha256();
                 List<FileInversePatch.Step> steps = new ArrayList<>();
                 for (ResolvedEdit edit : entry.getValue()) {
+                    String effectiveOldText = edit.oldText();
+                    String effectiveNewText = edit.newText() == null ? "" : edit.newText();
                     MatchScan scan;
                     try {
-                        scan = scanMatches(source, edit.oldText());
+                        scan = scanMatches(source, effectiveOldText);
+                        if (scan.occurrences() == 0) {
+                            String[] adapted = adaptLineEndings(source, effectiveOldText, effectiveNewText);
+                            if (adapted != null) {
+                                MatchScan retry = scanMatches(source, adapted[0]);
+                                if (retry.occurrences() > 0) {
+                                    scan = retry;
+                                    effectiveOldText = adapted[0];
+                                    effectiveNewText = adapted[1];
+                                }
+                            }
+                        }
                     } catch (IOException e) {
                         throw new BusinessException("读取文件失败：" + rel + "：" + e.getMessage());
                     }
@@ -1226,10 +1321,10 @@ public class WorkspaceFileService {
                     }
                     occurrencesSum += scan.occurrences();
                     replacedSum += edit.replaceAll() ? scan.occurrences() : 1;
-                    String replacement = edit.newText() == null ? "" : edit.newText();
+                    String replacement = effectiveNewText;
                     StagedWrite next;
                     try {
-                        next = stageStreamingReplace(root, source, rel, edit.oldText(), replacement, edit.replaceAll());
+                        next = stageStreamingReplace(root, source, rel, effectiveOldText, replacement, edit.replaceAll());
                     } catch (IOException e) {
                         throw new BusinessException("生成编辑结果失败：" + rel + "：" + e.getMessage());
                     }

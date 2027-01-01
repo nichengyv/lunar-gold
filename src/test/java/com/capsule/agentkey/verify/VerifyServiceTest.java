@@ -190,6 +190,7 @@ class VerifyServiceTest {
 
         assertEquals(VerifyResult.Status.PASSED, result.status());
         assertTrue(result.configured());
+        assertEquals(3, result.maxAttempts(), "自动探测必须继承全局重试预算（1 次初验 + 2 次自修复）");
         assertEquals("mvn -B -q -DskipTests compile", result.commands().get(0).command());
         assertTrue(result.message().contains("自动探测自 pom.xml"),
                 "结论必须标注命令来源，不能冒充用户配置：" + result.message());

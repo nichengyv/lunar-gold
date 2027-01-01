@@ -8,27 +8,41 @@
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
-- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B6b 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d `93a3090` shell 三级命令策略与审批卡打磨、B5e `9273edd` 时间线扁平化 / 设置页去噪 / 提示词微调、B6a `1c67412` 自定义模型 ID + SQLite V2 + KeysView 联调、B6b 工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标）。B6b 位于当前分支 HEAD，已通过完整门禁并更新本文档；按用户要求暂不合并 `master`、不推送远程，后续进入最终封箱，详见 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md)、[docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
+- **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B6b 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d `93a3090` shell 三级命令策略与审批卡打磨、B5e `9273edd` 时间线扁平化 / 设置页去噪 / 提示词微调、B6a `1c67412` 自定义模型 ID + SQLite V2 + KeysView 联调、B6b 工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标）。B6b 之后完成 0.2.0 版本准备（`8fcd900`、`935f438`）及大仓库压测 4 项生产级修复；本轮已按用户要求以 `--no-ff` 合并回 `master`，暂不推送远程，详见 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md)、[docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
-- 最近验证（B0–B6b 全量最终门禁，2027-01-01）：
-  - 后端完整 `mvn test`：**1355 tests / 0 failures / 0 errors / 14 skipped**（`BUILD SUCCESS`；含新增 `WorkspaceGitServiceTest` 9、`GitToolsTest` 5，以及 `FlywaySqliteBaselineAcceptanceTest` 3、`ApiKeyServiceTest` 18、`SettingsControllerModelsTest` 9、`PromptCatalogTest` 7 等）；另显式执行 `mvn -q "-Dtest=EvalGate,RuntimeEvalGate" test`：**EvalGate 1/1、RuntimeEvalGate 1/1 通过**（Surefire 默认 `*Test` 不匹配 `*Gate`）；
+- 最近验证（2027-01-01 全量最终门禁 + 压测修复合入）：
+  - 后端完整 `mvn test`：**1360 tests / 0 failures / 0 errors / 14 skipped**（`BUILD SUCCESS`；含新增 `SqliteConcurrentWriteTest` 双线程并发写 0 次 `SQLITE_BUSY`、`WorkspaceFileServiceTest` 4 条 CRLF/LF 兼容用例、`VerifyServiceTest` 自动探测 `maxAttempts=3` 断言；以及 `WorkspaceGitServiceTest` 9、`GitToolsTest` 5、`FlywaySqliteBaselineAcceptanceTest` 3、`ApiKeyServiceTest` 18、`SettingsControllerModelsTest` 9、`PromptCatalogTest` 7 等）；另显式执行 `mvn -q "-Dtest=EvalGate,RuntimeEvalGate" test`：**EvalGate 1/1、RuntimeEvalGate 1/1 通过**（Surefire 默认 `*Test` 不匹配 `*Gate`；RuntimeEvalGate 16 cases PASS）；
   - 前端 Vitest：**35 files / 247 passed**（B6b 门禁，含对比度 18、styleGuard 2、KeysView 3 等）；styleGuard 基线总计 **hex 32 / radius 27 / font-size 44**（`AppLayout.vue`、`Icon.vue`、`KeysView.vue` 均 **0 / 0 / 0**；`Icon.vue` hex 1→0 为把 logo 金色星形改为 `--brand-gold` 样式类）；
   - Playwright：**73 passed / 1 skipped / 0 failed / 0 flaky**（B6b 全量 `--retries=0`，`E2E_CHANNEL=chrome`；新增 `git-badge.spec.ts` 8 例；暗/浅 V1–V24 视觉基线全部重生成，V1/V3/V4 标题栏微标人工核验通过）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
-- 版本/发布：版本 **0.1.8** 安装包 `release/installer/LunarGold-Setup-0.1.8.exe`（305.86 MiB，未签名）已构建；用户安装版（`D:\AgentKeyPack\lunar-gold`）已完成 4 轮真实模型验收与异常退出恢复；本地未见 `v0.1.8` tag，tag/release.yml 发布仍待确认。GitHub Actions CI Run 42（SQLite 合并后）曾全绿；**本轮 12-28 的新提交尚未推送**（按要求未自动 push）。
+- 版本/发布：**0.2.0** 产物已重新构建：`release/installer/LunarGold-Setup-0.2.0.exe`（329,464,489 bytes / 314.2 MiB，未签名）、`release/installer/LunarGold-0.2.0-win-portable.zip`（382,816,444 bytes）；`release/installer/SHA256SUMS.txt` 已刷新（exe `5ef458efdc745d36c05608d9b73e7791248419133b5c25bc3ebbf83cd196812c`、zip `80cb828805731b1b3a7df06e2521c33403a982b3b8cd465030d404e24bdc16e5`）。新私有 JRE 含 `jdk.compiler@21.0.11`，unpacked 内后端 jar 与 `target/agent-gateway-1.0.0.jar` SHA256 一致。本地未见 `v0.2.0` tag，`feat/ui-redesign` 已 no-ff 合并回 `master` 但**尚未推送远程**；tag/`release.yml` 发布与 GitHub Actions 绿灯待后续确认。此前 0.1.8 用户安装版验收记录保留于历史日志。
 - 环境：后端 8080、前端 5173 当前均已停止；临时 live 后端（18080/18081 等）也已停止。
-- Git：当前分支 `feat/ui-redesign`（基于 `master` `7c62c67`）。本轮主要提交：
+- Git：已切回 `master` 并合并 `feat/ui-redesign`（`--no-ff`，合并信息 `merge: Lunar Gold v0.2.0 UI redesign, review loop, command policy, custom models, git integration and stress-test hardening`）；暂不推送远程。近期主要提交：
+  - `fix(agent): harden packaged JRE jdk.compiler, CRLF edit, SQLite IMMEDIATE and verify retries`（本次压测 4 项修复）
+  - `935f438` chore(release): fix installer test isolation and desktop sse smoke baseUrl
+  - `8fcd900` chore(release): bump version to 0.2.0 and update README screenshots
   - `1e109ee` perf: trim repeated fixed prompt context for agent loop
   - `737c498` feat(eval): record prompt cache metrics in coding-bench reports
   - `361bf2f` fix(eval): filter zero-delta usage events in bench history
   - `62c1e95` feat(eval): add four offline coding-bench tasks
   - `860ef57` / `141f95b` / `037a35d` docs: 记录新 4 题实测、全量 11 题、重复 A/B 结果
   - `7c62c67` docs: rewrite README for desktop coding agent
-- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘；`56a5cc5` B5b、`11a6f99` B5c、`93a3090` B5d、`9273edd` B5e、`1c67412` B6a；B6b（工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标）为本次收尾提交。
+- 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘；`56a5cc5` B5b、`11a6f99` B5c、`93a3090` B5d、`9273edd` B5e、`1c67412` B6a；B6b（工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标）完成后，由 `8fcd900`、`935f438` 完成 0.2.0 版本与安装器隔离修正，再由本次压测修复提交封箱。
 
 ## 1. 近期完成（不要重做）
+
+### 2027-01-01：大仓库压测 4 项生产级修复与 0.2.0 复验（分支 feat/ui-redesign，已提交并 no-ff 合入 master）
+
+- **打包 JRE 补齐 `jdk.compiler`**：`scripts/build-desktop-runtime.ps1` 的 `$Modules` 新增 `jdk.compiler`，第 4 步自检解析 `java --list-modules` 并断言包含 `jdk.compiler`、`java.sql`、`jdk.crypto.ec`、`jdk.localedata`；修复打包版 `find_references`/`javac` 诊断因缺 `com.sun.source.tree` 报 `NoClassDefFoundError`。新 JRE 实测含 `jdk.compiler@21.0.11`。
+- **CRLF 编辑兼容**：`WorkspaceFileService` 的 `editFileInternal`/`editFilesInternal` 在原样扫描 0 匹配时自动检测文件换行风格，CRLF 文件收到纯 LF 入参（及反向 LF 文件收到 CRLF 入参）时转换 `oldText`/`newText` 后重扫，替换文本保持原文件换行风格；多处匹配拒绝与唯一匹配语义不变。`WorkspaceFileServiceTest` 新增 4 条 CRLF/LF 兼容测试。
+- **SQLite 并发写 `SQLITE_BUSY` 根治**：`DbLifecycleManager`、`application.yml`（及 gitignored 的 `application-dev.yml`）SQLite URL 改为 `?journal_mode=WAL&busy_timeout=10000&foreign_keys=on&transaction_mode=IMMEDIATE`，规避 WAL 下 DEFERRED 事务先读后升级写锁忽略 `busy_timeout` 立即 `SQLITE_BUSY`；Hikari 连接池保持 4/1（≥2，不因降为 1 饿死 `REQUIRES_NEW`）。新增 `SqliteConcurrentWriteTest` 双线程各 120 次 `tool_approval` 更新 + `agent_run_event` 插入，0 次 `SQLITE_BUSY`。
+- **自动探测验证重试预算**：`VerifyService` 自动探测分支 `new VerifyConfig(Boolean.TRUE, null, ...)` 继承全局 `properties.getMaxRetries()=2`，`maxAttempts=3`（1 次初验 + 2 次自修复重试），与显式 `verify.json` / `verifyJavaSources` 对齐；`VerifyServiceTest` 补充断言。
+- **压测题 C 口径核查**：`ContextCondenser` 对纯 L0 重复工具结果折叠会打印「上下文压缩」日志，但 `realCompression=false` 时不写 `pendingEvents`、不累计 `totalCompactions`、不发 SSE `context_compacted`；属于设计口径，不是漏发事件，未改代码。
+- **测试**：完整 `mvn test` 1360 tests / 0 failures / 0 errors / 14 skipped；`EvalGate`、`RuntimeEvalGate`（16 cases）通过；Vitest 247 passed；Playwright 73 passed / 1 skipped。
+- **0.2.0 重打包与产物**：官方 `scripts/build-desktop-installer.ps1` 无需手动传 `GIT_CEILING_DIRECTORIES` 一次构建 exit 0；`LunarGold-Setup-0.2.0.exe` 329,464,489 bytes（314.2 MiB，未签名）、`LunarGold-0.2.0-win-portable.zip` 382,816,444 bytes，`SHA256SUMS.txt` 已刷新（见 §0）。
+- **打包产物定点复验（独立临时目录、临时 DESKTOP_DATA_DIR/AGENT_BLOB_DIR，事后已清理且未污染正式 AppData）**：① 打包版 `find_references` 查 `resolveInWorkspace` 返回 20 处真实引用，无 `NoClassDefFoundError`；② `approval_required` 后 0ms 立即 POST APPROVE，压缩日志/后端日志 0 次 `SQLITE_BUSY`；③ CRLF 文件 `ShellCommandPolicy.java` 首次 `edit_file` 即成功，文件仍为纯 CRLF、无 python/字节绕路，5 轮 / 61,698 tokens（原 14 轮 / 约 321k，token 下降约 80.8%）；④ 临时 Maven 仓库复现 `ShellCommandPolicy.java` Bug，真模型修复后 `COMPLETED / VERIFY_PASSED`，自动探测验证 `maxAttempts=3`，独立离线复验 `ShellCommandPolicyTest` 20/20 通过，测试与 pom 未改。
 
 ### 2027-01-01：B6b 工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标（分支 feat/ui-redesign，已提交）
 
@@ -204,8 +218,8 @@
 
 ## 2. 下一步待办（按优先级）
 
-1. **UI 重设计（分支 `feat/ui-redesign`）**：B0–B6b 全部验收并提交（B6b 位于当前分支 HEAD）；按用户指示暂不合并 `master`、不推送远程；后续按 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md) §3 进入最终封箱（合并、GitHub Actions 绿灯、构建 Windows 安装包与真实 Electron 验收）。
-2. **0.1.8 发布收尾**：本地未见 `v0.1.8` tag；本轮 12-28 新提交尚未 push。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（产物未签名，SignPath 流程按 CI 现配置）。
+1. **UI 重设计（`feat/ui-redesign`）**：B0–B6b 与 0.2.0 压测修复已全部验收并已以 `--no-ff` 合并回 `master`；暂不推送远程。后续待远端同步、GitHub Actions 绿灯与真实 Electron 验收。
+2. **0.2.0 发布收尾**：本轮封箱合并已完成但**尚未 push**，本地未见 `v0.2.0` tag。发布前确认远端/GitHub Actions 绿灯，再打 tag 触发 `release.yml`（安装包未签名，SignPath 流程按 CI 现配置）。
 3. **产品评审落地（[新文档](docs/plans/2026-12-28-product-review-and-recommendations.md)）**，建议顺序：
    - P0：统一本地数据目录与附件写入位置（附件目前在 `user.dir/uploads/chat-attachments`，应迁入数据根目录）；冷启动专项优化（本机实测后端 Ready 约 12~13s）；同步 `docs/TESTING.md` 过期信息；
    - P1：run 开始前静态工具子集 A/B（整个 run 内不改 schema，守住 KV Prefix Cache）；扩充真实仓库级 benchmark；Provider 配置错误可读性；回滚边界一次性说明 + 长任务时间线折叠；
@@ -245,7 +259,7 @@
 
 ## 4. 关键约束与已知踩坑（仍生效）
 
-- **数据库（全环境 SQLite）**：默认 `./data/lunargold.db`（`DB_PATH` 覆盖，dev 用 `./build/dev-db/lunargold.db`），桌面端 `<data-dir>/db/lunargold.db`；非 desktop 由 `SqliteDataDirectoryInitializer` 启动前自动创建父目录；JDBC URL 参数 `journal_mode=WAL&busy_timeout=5000&foreign_keys=on`，连接池 4/1；SQLite 自增主键必须是 `INTEGER PRIMARY KEY`；Hibernate validate 需 `com.capsule.agentkey.config.SqliteDialect`（修正 BIGINT/INTEGER 等价误报）；Flyway 为 `V1__init.sql` 基线 + `V2__add_custom_models.sql` 增量（`user_api_key.custom_models`；已执行迁移文件不得修改内容），旧 PG V2~V40 与旧桌面 PG 数据不迁移；旧 trigram 索引已去掉，搜索走 LIKE。若并行子智能体/SSE 偶发 `SQLITE_BUSY_SNAPSHOT`，将连接池调为 1 或 URL 加 `transaction_mode=IMMEDIATE`。
+- **数据库（全环境 SQLite）**：默认 `./data/lunargold.db`（`DB_PATH` 覆盖，dev 用 `./build/dev-db/lunargold.db`），桌面端 `<data-dir>/db/lunargold.db`；非 desktop 由 `SqliteDataDirectoryInitializer` 启动前自动创建父目录；JDBC URL 参数固定 `journal_mode=WAL&busy_timeout=10000&foreign_keys=on&transaction_mode=IMMEDIATE`（不要退回 5000/DEFERRED，否则并发先读后写会忽略 `busy_timeout` 立刻 `SQLITE_BUSY`），连接池保持 4/1（≥2，避免 `REQUIRES_NEW` 饿死）；SQLite 自增主键必须是 `INTEGER PRIMARY KEY`；Hibernate validate 需 `com.capsule.agentkey.config.SqliteDialect`（修正 BIGINT/INTEGER 等价误报）；Flyway 为 `V1__init.sql` 基线 + `V2__add_custom_models.sql` 增量（`user_api_key.custom_models`；已执行迁移文件不得修改内容），旧 PG V2~V40 与旧桌面 PG 数据不迁移；旧 trigram 索引已去掉，搜索走 LIKE。
 - **后端启动期**：`WorkspaceFileService.walService` 的 `@Lazy` 与 `FileBlobStore(@Value String)` 构造器的 `@Autowired` 是 Spring 启动必需，不要移除。
 - **沙箱**：Trae Shell 沙箱不允许写 `%APPDATA%\lunargold`；在沙箱内启动后端会导致 blob 保存失败并触发「保存旧内容快照失败」。真实运行需在沙箱外/授权目录；本地临时评测可把 `AGENT_BLOB_DIR` 指向工作区内（仅测试旁路，不改产品默认）。
 - **WAL 文件保留**：正常完成后按设计保留 `<workspace>/.lunargold/wal/*.json` 审计文件（`FileWriteWalServiceTest` 明确断言）。benchmark 只忽略 `.lunargold/wal` 前缀，**不要整体忽略 `.lunargold`**（会漏掉受保护文件 `.lunargold/verify.json`）。
@@ -256,7 +270,7 @@
 - **`read_file`**：传入 `offset/limit` 时对所有文件大小只返回请求区间；整读按 path 去重、区间读取按 path+offset/limit 去重。绝对路径仅允许 toolSpillDir 内 `tool-*.txt` 只读回读（toRealPath 校验，禁止写/改/删）；工具结果超过分级 limit 即落盘，`run_command` / `background_command`（8k）预览尾重保留报错栈；启动清理 7 天前 `tool-*.txt`。
 - **附件与知识库**：文档知识库 + 向量检索已剥离，`CodeIndexService` 代码索引保留；聊天附件仅支持 txt/md 与图片（txt/md 按 UTF-8 读取，图片转视觉输入），PDF/Word/Excel 上传返回 400；旧附件已提取文本仍可读。
 - **审批等待**：`ToolApprovalRegistry.await` 无超时挂起直到用户批准/拒绝或停止会话；测试已改为无超时路径，重启恢复区分历史过期 TIMEOUT 与无超时 SYSTEM。
-- **CommandService**：子进程环境走 allowlist 并保留完整系统 PATH（Windows 注意 `Path`/`PATH` 大小写）；注入 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`；验证命令优先 `.lunargold/verify.json`；`unittest` 0 测试即使 exit=0 也判失败。
+- **CommandService**：子进程环境走 allowlist 并保留完整系统 PATH（Windows 注意 `Path`/`PATH` 大小写）；注入 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`；验证命令优先 `.lunargold/verify.json`，自动探测（pom 等）继承全局 `maxRetries=2` 即 `maxAttempts=3`（1 次初验 + 2 次自修复重试，不要写死 0）；`unittest` 0 测试即使 exit=0 也判失败。
 - **前后端文案/测试硬约束**：`ContextCondenserTest`、`LoopGuardTest`、`ContextAssemblerTest`、`ScriptedAgentLoopTest`、`CommandServiceShellModeTest`、前端 `ChatMessage/ExecutionTimeline/executionTimeline` 等核心测试要保持通过；审批处保留一次短副作用提示，时间线不再重复长提示。
 - **代理/模型**：`deepseek-v4.1-flash-1214` 在模型目录中映射 128k；无手动推理强度入口，默认 AUTO/STANDARD；`AGENT_CONTEXT_MODEL_WINDOW_TOKENS` 只用于压测验收。
 - **Prompt 固定块 v1**：`ReActAgentService` 仅在暴露 `mcp_*` 工具时注入 MCP 规则；7 个工具描述已压缩，回退会丢失 -11.85% 首轮固定块收益，勿随手改回。
@@ -270,7 +284,7 @@
 - **WAL 与撤回**：WAL 负责写入前落盘与崩溃恢复（PENDING/COMPLETED/ABORTED 等，启动只告警不静默改文件，用户选择回滚/继续/忽略）；`PendingFileChange` 负责正常审查与撤回；新写入旧内容统一走 blob，先 blob+fsync 再写 WAL；旧全文/逆补丁只读兼容；撤回冲突不覆盖且不部分提交；旧 V40 的 `old_blob_hash` / `revert_unsupported_reason` 可空列已并入 `V1__init.sql` 基线（仅 DDL，不做数据回填）。
 - **blob GC**：存活集合 = 未过期 PENDING 记录的 `oldBlobHash` + pending WAL 的 `oldBlobHash`；记录超过 30 天视为过期；孤儿 blob 有 600s 宽限期防并发误删；启动与会话结束时触发。
 - **安全模型（P1-3）**：提示注入边界是软防护，硬边界是审批与工作区作用域；命令风险分类为确定性纯函数、不调用模型；脱敏分为 `redact`（日志/SSE/摘要）与 `redactSecrets`（命令输出保留路径）；保持进程级白名单/Shell 策略/`ProcessSandbox`，不恢复写入隔离；不新增 telemetry。
-- **编辑可靠性**：`edit_file`/`edit_files` 支持外部修改检测（mtime/hash）、失败回滚、多文件变更集与原子撤回；大文件流式编辑上限 16MB；单据写入路径统一走工作区 realpath/符号链接校验。
+- **编辑可靠性**：`edit_file`/`edit_files` 支持外部修改检测（mtime/hash）、失败回滚、多文件变更集与原子撤回；大文件流式编辑上限 16MB；单据写入路径统一走工作区 realpath/符号链接校验；CRLF/LF 入参与目标文件换行风格不一致时自动适配并保持文件原换行风格，多处匹配拒绝与唯一匹配语义不变。
 - **Prompt/缓存设计**：v1 固定块瘦身已由重复 A/B 证实（首轮固定 prompt -1,018 tokens，-11.85%）；缓存读取走 provider 前缀缓存，同一 run 内保持工具与 system 前缀稳定；不做运行中工具增删。
 - **评测体系**：`coding-bench` 11 题（Python/JS/Java，5 类）支持离线 gate 与真实基线对比；缓存指标已接入报告；baseline 仍为原 7 题 1 次样本，不用于统计置信度结论；长会话评测与前端 E2E 保持分层。
 - **桌面数据布局（待改进）**：现状三处（data dir、APPDATA blobs、安装目录 uploads）已文档化，统一迁移列入产品评审 P0；改之前不要隐式改路径。

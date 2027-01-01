@@ -37,8 +37,9 @@ Lunar Gold 运行在你的 Windows 桌面，在项目工作区里读写文件、
 |---|---|
 | `coding-bench` 真实模型全量 | **11/11 PASS**；Python/JavaScript/Java 5 类任务；prompt 461,135 / total 478,995 tokens；**cacheHitRate 79.41%**；平均 4.82 轮 |
 | Prompt 固定开销重复 A/B | 旧代码 vs 优化后各 3 次 × 7 题：**两边均 21/21 PASS**；首轮 prompt 固定下降 **1,018 tokens（-11.85%）**；prompt/轮 **-9.27%** |
-| 后端测试 | `mvn test`：**1,324** 个测试通过，0 失败（14 个跳过） |
-| 前端单元测试 | Vitest：**185** 个用例通过 |
+| 后端测试 | `mvn test`：**1,360** 个测试通过，0 失败（14 个跳过） |
+| 前端单元测试 | Vitest：**247** 个用例通过 |
+| 前端端到端/视觉回归 | Playwright：**73** 个用例通过 |
 
 - `coding-bench` 位于 [`eval/coding-bench/`](eval/coding-bench/)：11 个隔离夹具任务，每个任务有独立验证命令、受保护文件与期望改动，支持零模型成本的离线 `gate` 校验与真实模型对比基线。
 - 仓库还包含长会话真实模型评测、离线评测门禁与前端 Playwright E2E 套件；分层说明、运行命令与已知限制见 [docs/TESTING.md](docs/TESTING.md)。

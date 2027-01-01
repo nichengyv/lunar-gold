@@ -29,7 +29,7 @@ class DbLifecycleManagerTest {
         assertEquals(manager.dataDirectory().resolve("lunargold.db"), manager.databaseFile());
         assertEquals(
                 "jdbc:sqlite:" + manager.databaseFile()
-                        + "?journal_mode=WAL&busy_timeout=5000&foreign_keys=on",
+                        + "?journal_mode=WAL&busy_timeout=10000&foreign_keys=on&transaction_mode=IMMEDIATE",
                 manager.jdbcUrl());
     }
 
@@ -54,7 +54,7 @@ class DbLifecycleManagerTest {
         try (Connection connection = DriverManager.getConnection(manager.jdbcUrl());
              Statement statement = connection.createStatement()) {
             assertEquals("wal", queryString(statement, "PRAGMA journal_mode"));
-            assertEquals(5000, queryInt(statement, "PRAGMA busy_timeout"));
+            assertEquals(10000, queryInt(statement, "PRAGMA busy_timeout"));
             assertEquals(1, queryInt(statement, "PRAGMA foreign_keys"));
         }
     }
