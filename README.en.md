@@ -6,6 +6,19 @@ A free, open-source local AI coding agent for Windows, with approval-gated comma
 
 Lunar Gold runs as a desktop AI agent on Windows. It reads and writes files in your project workspace, runs commands and verification, and extends its capabilities through MCP tools and LSP diagnostics. Command execution is guarded by approvals and policy checks, and file changes support diff review and per-turn revert. No account is required on desktop; bring your own model key. The project is currently focused on the Windows desktop edition.
 
+## Screenshots
+
+| Conversation and task flow | Per-file workbench review | Model settings |
+|---|---|---|
+| ![Conversation and task flow](docs/images/chat-overview.png) | ![Per-file workbench review](docs/images/workbench-review.png) | ![Model settings](docs/images/settings-models.png) |
+
+## What's New in v0.2.0
+
+- **Per-file workbench review and revert** — The workbench lists changed files for the current turn, with per-file diff review, single-file revert, and per-turn revert.
+- **Three-tier shell safety policy and streamlined approval cards** — Commands are pre-checked against allow / ask / deny rules, and approval cards explain risk and impact in plain language instead of engineering jargon.
+- **Custom model IDs for third-party gateways** — When adding an OpenAI-compatible gateway, you can enter custom model IDs that are saved alongside the API key.
+- **Read-only workspace Git support** — The title bar shows a read-only Git branch badge, and the agent can call the read-only `git_status` / `git_diff` / `git_log` tools to inspect repository state without changing your Git history.
+
 ## Core Features
 
 - **Local-first** — Ships a local SQLite database (managed by Flyway) and a private Java runtime, with no external database process. Projects, conversations, run history, change snapshots and model keys stay on your machine; there is no telemetry or crash upload.

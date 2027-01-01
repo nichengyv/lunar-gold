@@ -413,7 +413,7 @@ workspace:
       max-log-chars: ${WORKSPACE_BACKGROUND_MAX_LOG_CHARS:8000}
 
 app:
-  version: ${APP_VERSION:0.1.8}
+  version: ${APP_VERSION:0.2.0}
   mail:
     # 未配置 SMTP 时是否把验证码打到日志。仅开发环境可开，生产保持 false：
     # 否则会出现「接口成功、用户却收不到邮件」的静默故障
