@@ -216,17 +216,20 @@ for (const theme of THEMES) {
     const wb = page.locator('.workbench');
     await expect(wb).toBeVisible();
     await expect(wb.locator('.wb-change')).toHaveCount(3);
-    await expect(wb.locator('.wsc')).toContainText('上下文 10%');
+    // 顶栏不再占用状态胶囊宽度，上下文水位与缓存明细迁移到回答底部用量
+    await expect(wb.locator('.wsc')).toHaveCount(0);
+    await expect(page.locator('.msg-usage')).toContainText('上下文 10%');
+    await expect(page.locator('.msg-usage')).toContainText('缓存 79%');
 
-    // V14 工作台「变更」：2 条 PENDING（含 1 条不支持撤回）+ 1 条已保留，胶囊可见
+    // V14 工作台「变更」：2 条 PENDING（含 1 条不支持撤回）+ 1 条已保留，顶栏标签区更宽
     await snap(page, testInfo, theme, 'V14-workbench-changes');
 
-    // V17 胶囊悬停提示展开
-    await wb.locator('.wsc').hover();
-    await expect(page.locator('.wsc-tip')).toBeVisible();
-    await snap(page, testInfo, theme, 'V17-capsule-tooltip');
+    // V17 回答底部用量浮层展开
+    await page.locator('.msg-usage').hover();
+    await expect(page.locator('.usage-tip')).toBeVisible();
+    await snap(page, testInfo, theme, 'V17-usage-tooltip');
     await page.mouse.move(4, 4);
-    await expect(page.locator('.wsc-tip')).toHaveCount(0);
+    await expect(page.locator('.usage-tip')).toBeHidden();
 
     // V15 打开 PENDING 文件：头部保留/撤回 + diff 装饰 + 未保存状态
     await wb.locator('.wb-change', { hasText: 'src/App.java' }).locator('.wb-item-name').click();
@@ -243,21 +246,20 @@ for (const theme of THEMES) {
     await wb.locator('.wb-tab', { hasText: '变更' }).click();
     await expect(wb.locator('.wb-change').first()).toBeVisible();
     await page.mouse.move(4, 4);
-    await expect(page.locator('.wsc-tip')).toHaveCount(0);
+    await expect(page.locator('.usage-tip')).toBeHidden();
 
-    // V14（1024×700）：胶囊和标签不重叠，标签区可横向滚动，右侧工具区不被挤出
+    // V14（1024×700）：无胶囊占位，标签区与右侧工具区不重叠，标签区可横向滚轮滚动
     await page.setViewportSize(VIEWPORTS.medium);
     await page.waitForTimeout(200);
+    await expect(wb.locator('.wsc')).toHaveCount(0);
     const headerOverlap = await page.evaluate(() => {
       const tabs = document.querySelector('.workbench .wb-tabs')?.getBoundingClientRect();
-      const capsule = document.querySelector('.workbench .wsc')?.getBoundingClientRect();
       const trace = document.querySelector('.workbench .wb-trace-btn')?.getBoundingClientRect();
-      if (!tabs || !capsule || !trace) return null;
-      return { tabsRight: tabs.right, capsuleLeft: capsule.left, capsuleRight: capsule.right, traceRight: trace.right, vw: window.innerWidth };
+      if (!tabs || !trace) return null;
+      return { tabsRight: tabs.right, traceLeft: trace.left, traceRight: trace.right, vw: window.innerWidth };
     });
     expect(headerOverlap).not.toBeNull();
-    expect(headerOverlap!.tabsRight).toBeLessThanOrEqual(headerOverlap!.capsuleLeft + 1);
-    expect(headerOverlap!.capsuleRight).toBeLessThanOrEqual(headerOverlap!.traceRight);
+    expect(headerOverlap!.tabsRight).toBeLessThanOrEqual(headerOverlap!.traceLeft + 1);
     expect(headerOverlap!.traceRight).toBeLessThanOrEqual(headerOverlap!.vw);
     await snap(page, testInfo, theme, 'V14-workbench-changes-1024x700');
   });
@@ -413,6 +415,8 @@ for (const theme of THEMES) {
     await page.locator('.userq-option').first().click();
     await expect(page.locator('.userq-option.selected')).toBeVisible();
     await expect(page.locator('.userq-option.recommended')).toBeVisible();
+    // 补充说明默认收起为轻量触发项，点击后再展开 textarea
+    await page.locator('.userq-add-note').click();
     await page.locator('.userq-textarea').fill('尽量保留现有调用方式');
     await snap(page, testInfo, theme, 'V20-ask-user-card');
 

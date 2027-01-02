@@ -9,7 +9,7 @@
  * 设计约束：**用户必须明确做出选择才能提交**——
  * 不选也能自动用推荐项的行为已移除，避免临时离开时 agent 替用户做决定。
  */
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { useChatStore } from '../stores/chat';
 import type { UserQuestion } from '../types/chat';
 import Icon from './Icon.vue';
@@ -23,6 +23,9 @@ const chat = useChatStore();
 const selected = ref<string[]>([]);
 /** 用户自由输入文本（无 options 或需要补充说明时用） */
 const custom = ref('');
+/** 有选项时「补充说明」默认收起为单行触发项，点击后才展开 textarea */
+const showCustom = ref(false);
+const customInput = ref<HTMLTextAreaElement | null>(null);
 /** 已提交后禁用，防止重复提交 */
 const submitted = ref(false);
 
@@ -30,6 +33,22 @@ const hasOptions = computed(() => (props.question.options?.length ?? 0) > 0);
 
 function isRecommended(opt: { label: string; description?: string; recommended?: boolean }) {
   return opt.recommended ?? /recommended|推荐/i.test(`${opt.label} ${opt.description ?? ''}`);
+}
+
+/** 选项标题去掉前缀/后缀的 (Recommended) / （推荐），避免与橙色「推荐」徽标双重出现 */
+function cleanLabel(label: string): string {
+  const stripped = label
+    .replace(/^\s*[（(]\s*(?:recommended|推荐)\s*[)）]\s*/i, '')
+    .replace(/\s*[（(]\s*(?:recommended|推荐)\s*[)）]\s*$/i, '')
+    .trim();
+  return stripped || label;
+}
+
+async function openCustom() {
+  if (submitted.value) return;
+  showCustom.value = true;
+  await nextTick();
+  customInput.value?.focus();
 }
 
 /** 必须明确选择一个选项或输入文本才能提交 */
@@ -103,19 +122,39 @@ function onKeydown(e: KeyboardEvent) {
           type="button"
           @click="toggleOption(opt.label)"
         >
-          <span class="opt-label">{{ opt.label }}<span v-if="isRecommended(opt)" class="opt-badge">推荐</span></span>
+          <span class="opt-label">{{ cleanLabel(opt.label) }}<span v-if="isRecommended(opt)" class="opt-badge">推荐</span></span>
           <span v-if="opt.description" class="opt-desc">{{ opt.description }}</span>
         </button>
       </div>
 
-      <!-- 自由输入：有选项时作为补充说明，无选项时作为唯一答案 -->
+      <!-- 自由输入：有选项时默认收起为轻量触发项「+ 补充说明」，无选项时作为唯一答案 -->
       <div class="userq-free">
+        <template v-if="hasOptions">
+          <button
+            v-if="!showCustom"
+            type="button"
+            class="userq-add-note"
+            :disabled="submitted"
+            @click="openCustom"
+          >+ 补充说明</button>
+          <textarea
+            v-else
+            ref="customInput"
+            v-model="custom"
+            class="userq-textarea"
+            rows="2"
+            :disabled="submitted"
+            placeholder="补充说明（可选）…"
+            @keydown="onKeydown"
+          />
+        </template>
         <textarea
+          v-else
           v-model="custom"
           class="userq-textarea"
           rows="2"
           :disabled="submitted"
-          :placeholder="hasOptions ? '补充说明（可选）…' : '请输入你的想法…'"
+          placeholder="请输入你的想法…"
           @keydown="onKeydown"
         />
       </div>
@@ -137,7 +176,7 @@ function onKeydown(e: KeyboardEvent) {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
   margin: 0 20px 6px;
-  padding: 12px 14px;
+  padding: 9px 12px;
   flex-shrink: 0;
 }
 .userq-head {
@@ -149,19 +188,19 @@ function onKeydown(e: KeyboardEvent) {
 .userq-icon { color: var(--primary); flex-shrink: 0; }
 .userq-header { font-weight: 600; color: var(--text); }
 
-.userq-body { margin: 8px 0 10px; }
+.userq-body { margin: 6px 0 8px; }
 .userq-question {
   font-size: var(--fs-sm);
   color: var(--text);
   line-height: 1.5;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .userq-options {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-bottom: 8px;
+  gap: 5px;
+  margin-bottom: 6px;
 }
 .userq-option {
   position: relative;
@@ -169,7 +208,7 @@ function onKeydown(e: KeyboardEvent) {
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  padding: 8px 10px;
+  padding: 6px 9px;
   background: transparent;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
@@ -223,6 +262,18 @@ function onKeydown(e: KeyboardEvent) {
   outline: none;
   border-color: var(--primary);
   box-shadow: var(--focus-ring);
+}
+
+.userq-add-note {
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.userq-add-note:hover:not(:disabled) {
+  color: var(--text);
 }
 
 .userq-actions {

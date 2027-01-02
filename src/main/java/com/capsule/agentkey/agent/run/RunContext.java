@@ -98,6 +98,34 @@ public final class RunContext {
             new java.util.concurrent.atomic.AtomicLong(0);
     private final java.util.concurrent.atomic.AtomicLong verifiedEpoch =
             new java.util.concurrent.atomic.AtomicLong(-1);
+    /**
+     * 模型在最新文件变更之后通过 run_command 成功执行构建/测试命令的版本与时间戳。
+     * 用于打破 update_plan(requireVerify) 与收口后置 VerifyService 之间的死锁：
+     * 模型已经自己编译/测试成功时，计划证据应认可该命令验证覆盖了最新变更；
+     * 收口时的后置 VerifyService 仍照常执行兜底。
+     */
+    private final java.util.concurrent.atomic.AtomicLong commandVerifiedEpoch =
+            new java.util.concurrent.atomic.AtomicLong(-1);
+    private final java.util.concurrent.atomic.AtomicLong commandVerifiedAt =
+            new java.util.concurrent.atomic.AtomicLong(0);
+
+    /** 可识别的构建/测试命令：成功退出码 0 才算有效验证证据 */
+    private static final java.util.regex.Pattern BUILD_OR_TEST_COMMAND =
+            java.util.regex.Pattern.compile(
+                    "(?i)(?:^|[;&|]\\s*)(?:\\./)?(?:"
+                            + "(?:mvn|mvnw)(?:\\.cmd|\\.bat)?\\s+(?:[^;&|]*?\\s)?"
+                            + "(?:compile|test-compile|test|package|verify|install|integration-test|surefire:test)\\b"
+                            + "|(?:gradle|gradlew)(?:\\.bat|\\.cmd)?\\s+(?:[^;&|]*?\\s)?"
+                            + "(?:build|test|check|assemble|compileJava|compileTestJava)\\b"
+                            + "|(?:npm|pnpm|yarn|bun)\\s+(?:run\\s+)?(?:build|test|typecheck|type-check|compile|check|lint)\\b"
+                            + "|npx\\s+(?:tsc|vitest|jest)\\b"
+                            + "|tsc\\b"
+                            + "|pytest\\b"
+                            + "|python3?\\s+-m\\s+pytest\\b"
+                            + "|go\\s+(?:test|build|vet)\\b"
+                            + "|cargo\\s+(?:check|test|build|clippy)\\b"
+                            + "|(?:vitest|jest)\\b"
+                            + ")");
 
     /**
      * P5-08：本轮会话级工具统计（tool → [calls, success, fail]）。
@@ -303,11 +331,41 @@ public final class RunContext {
     public void restoreEpochs(long change, long verified) {
         changeEpoch.set(Math.max(0, change));
         verifiedEpoch.set(verified);
+        commandVerifiedEpoch.set(-1);
+        commandVerifiedAt.set(0);
     }
 
-    /** requireVerify 契约的判定条件：已通过的验证必须覆盖最新一次文件变更 */
+    /** 最近一次有效命令验证覆盖到的变更版本；从未记录时为 -1 */
+    public long commandVerifiedEpoch() { return commandVerifiedEpoch.get(); }
+
+    /** 最近一次有效命令验证的时间戳（毫秒）；从未记录时为 0 */
+    public long commandVerifiedAt() { return commandVerifiedAt.get(); }
+
+    /** 记录模型在最新文件变更后成功执行构建/测试命令，覆盖到当前变更版本 */
+    public void markCommandVerified(long atMillis) {
+        commandVerifiedEpoch.set(changeEpoch.get());
+        commandVerifiedAt.set(Math.max(0L, atMillis));
+    }
+
+    /** 有效命令验证是否覆盖最新一次文件变更 */
+    public boolean commandVerifyCoversLatestChange() {
+        return commandVerifiedEpoch.get() >= 0
+                && commandVerifiedEpoch.get() >= changeEpoch.get();
+    }
+
+    /** 判断命令是否属于构建/测试验证类命令（mvn/gradle/npm/pytest/go/cargo/tsc 等） */
+    public static boolean isBuildOrTestCommand(String command) {
+        return command != null && !command.isBlank()
+                && BUILD_OR_TEST_COMMAND.matcher(command).find();
+    }
+
+    /**
+     * requireVerify 契约的判定条件：已通过的验证或有效命令验证必须覆盖最新一次文件变更。
+     * 命令验证只认可模型在最新文件变更之后成功执行（退出码 0）的构建/测试命令。
+     */
     public boolean verifyCoversLatestChange() {
-        return verifiedEpoch.get() >= 0 && verifiedEpoch.get() >= changeEpoch.get();
+        return (verifiedEpoch.get() >= 0 && verifiedEpoch.get() >= changeEpoch.get())
+                || commandVerifyCoversLatestChange();
     }
 
     /** P5-08：会话级工具统计，并行只读工具共享同一份 */

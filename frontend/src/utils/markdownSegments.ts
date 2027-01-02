@@ -61,9 +61,16 @@ marked.use(
   })
 );
 
+/** 给表格套一层独立横向滚动容器，宽表格不撑出消息列表的水平滚动条 */
+function wrapTables(html: string): string {
+  return html
+    .replace(/<table([^>]*)>/g, '<div class="md-table-wrap"><table$1>')
+    .replace(/<\/table>/g, '</table></div>');
+}
+
 /** 整篇解析：非流式内容与流式结束后的最终结果 */
 export function renderMarkdown(content: string): string {
-  return DOMPurify.sanitize(marked.parse(content) as string, SANITIZE_CONFIG);
+  return wrapTables(DOMPurify.sanitize(marked.parse(content) as string, SANITIZE_CONFIG));
 }
 
 /** 流式解析：只重新渲染新增/变化的顶层段落，其余命中缓存 */
@@ -89,7 +96,7 @@ export function renderMarkdownStreaming(content: string): string {
   // 只保留本次仍出现的段落，避免跨消息缓存无限增长
   segmentCache.clear();
   next.forEach((html, key) => segmentCache.set(key, html));
-  return DOMPurify.sanitize(parts.join(''), SANITIZE_CONFIG);
+  return wrapTables(DOMPurify.sanitize(parts.join(''), SANITIZE_CONFIG));
 }
 
 /** 测试用：清空段落缓存，避免用例之间互相影响 */

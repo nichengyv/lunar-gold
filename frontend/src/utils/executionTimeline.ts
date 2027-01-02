@@ -72,6 +72,16 @@ export function splitThoughtParagraphs(text?: string): string[] {
  */
 const SYNTHETIC_TOOLS = new Set(['update_plan', 'delegate_subtasks']);
 
+/**
+ * 内部计划校验重试：update_plan 因「计划完成证据不满足」被打回是规划自检噪音，
+ * 模型随后会重试或补验证，不在时间线里刷红字；未知系统异常仍需展示。
+ */
+export function isInternalPlanEvidenceRetry(tool: ToolInvocation): boolean {
+  if (tool.name !== 'update_plan' || tool.status !== 'error') return false;
+  const message = `${tool.error ?? ''} ${tool.result ?? ''}`;
+  return message.includes('计划完成证据不满足');
+}
+
 function itemOfTool(tool: ToolInvocation, index: number): ExecutionItem {
   return { kind: 'tool', key: `tool-${index}`, at: tool.startedAt ?? 0, stepId: tool.stepId, tool };
 }
@@ -111,7 +121,8 @@ export function buildExecutionGroups(source: ExecutionSource): ExecutionGroup[] 
 
   const timed: { at: number; order: number; item: ExecutionItem }[] = [];
   source.tools.forEach((tool, i) => {
-    if (SYNTHETIC_TOOLS.has(tool.name) && tool.status !== 'error') return;
+    if (SYNTHETIC_TOOLS.has(tool.name)
+        && (tool.status !== 'error' || isInternalPlanEvidenceRetry(tool))) return;
     timed.push({ at: tool.startedAt ?? 0, order: i, item: itemOfTool(tool, i) });
   });
   (source.subtasks ?? []).forEach((task, i) => {

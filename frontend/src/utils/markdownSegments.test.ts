@@ -49,6 +49,14 @@ describe('markdownSegments', () => {
     expect(changed).toContain('第二段');
   });
 
+  it('宽表格被包进可横向滚动容器，整篇与流式渲染一致', () => {
+    const table = '| 列一 | 列二 |\n| --- | --- |\n| a | b |';
+    const html = renderMarkdown(table);
+    expect(html).toContain('<div class="md-table-wrap"><table>');
+    expect(html).toContain('</table></div>');
+    expect(renderMarkdownStreaming(table)).toBe(html);
+  });
+
   it('空内容返回空字符串', () => {
     expect(renderMarkdownStreaming('')).toBe('');
   });

@@ -226,13 +226,14 @@ export function questionStream(): string {
   ].join('');
 }
 
-/** 带 usage 事件的 SSE：用于上下文/缓存胶囊与视觉基线 */
+/** 带 usage 事件的 SSE：用于回答底部上下文/缓存用量与视觉基线 */
 export function usageStream(
   usage: Record<string, number> = {
     promptTokens: 12400,
     completionTokens: 1200,
     totalTokens: 13600,
     cacheReadTokens: 9800,
+    lastPromptTokens: 12400,
     round: 1,
     maxRounds: 30
   }
@@ -247,9 +248,15 @@ export function usageStream(
   ].join('');
 }
 
-/** 带 trace.usage 的历史消息：打开会话后胶囊能直接读取 */
+/** 带 trace.usage 的历史消息：打开会话后回答底部用量能直接读取 */
 export function historyWithUsage(
-  usage: Record<string, number> = { promptTokens: 12400, completionTokens: 1200, totalTokens: 13600, cacheReadTokens: 9800 }
+  usage: Record<string, number> = {
+    promptTokens: 12400,
+    completionTokens: 1200,
+    totalTokens: 13600,
+    cacheReadTokens: 9800,
+    lastPromptTokens: 12400
+  }
 ): unknown[] {
   return [
     { id: 101, role: 'USER', content: '完成修改', createTime: '2026-12-31T10:00:00' },

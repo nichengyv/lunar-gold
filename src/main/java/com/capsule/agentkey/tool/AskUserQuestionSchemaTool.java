@@ -36,7 +36,8 @@ public final class AskUserQuestionSchemaTool implements BaseTool {
     public String getDescription() {
         return """
                 在存在真实分叉、多个方案需选择或缺少用户才能提供的信息时提问；会暂停执行等待回答。
-                一次只问一个问题（questions 数组长度必须为 1），不要频繁调用。""";
+                一次只问一个问题（questions 数组长度必须为 1），不要频繁调用。
+                提问务必精炼：问题不超过 2 句，选项标题不超过 15 字，选项说明不超过 1 句。""";
     }
 
     @Override
@@ -52,7 +53,7 @@ public final class AskUserQuestionSchemaTool implements BaseTool {
 
         Map<String, Object> question = new LinkedHashMap<>();
         question.put("type", "string");
-        question.put("description", "要问用户的问题文本");
+        question.put("description", "要问用户的问题文本，精炼不超过 2 句");
         qProps.put("question", question);
 
         Map<String, Object> header = new LinkedHashMap<>();
@@ -68,9 +69,10 @@ public final class AskUserQuestionSchemaTool implements BaseTool {
         Map<String, Object> optProps = new LinkedHashMap<>();
         Map<String, Object> label = new LinkedHashMap<>();
         label.put("type", "string");
+        label.put("description", "选项标题，精炼不超过 15 字");
         Map<String, Object> desc = new LinkedHashMap<>();
         desc.put("type", "string");
-        desc.put("description", "选项的补充说明，帮助用户区分相近选项");
+        desc.put("description", "选项的补充说明，精炼不超过 1 句，帮助用户区分相近选项");
         optProps.put("label", label);
         optProps.put("description", desc);
         optionItems.put("properties", optProps);

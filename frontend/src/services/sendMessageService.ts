@@ -245,7 +245,8 @@ async function runStream(
             promptTokens: usage.promptTokens,
             completionTokens: usage.completionTokens,
             totalTokens: usage.totalTokens,
-            cacheReadTokens: usage.cacheReadTokens
+            cacheReadTokens: usage.cacheReadTokens,
+            lastPromptTokens: usage.lastPromptTokens
           };
         },
         onDone: () => {

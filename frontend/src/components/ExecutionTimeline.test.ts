@@ -218,6 +218,66 @@ describe('ExecutionTimeline 精简时间线', () => {
     wrapper.unmount();
   });
 
+  it('补全 git / update_plan / ask_user_question 工具中文名', async () => {
+    const msg: UiMessage = {
+      id: 12,
+      role: 'assistant',
+      content: '完成',
+      streaming: false,
+      tools: [
+        { name: 'git_status', args: '{}', status: 'success' },
+        { name: 'git_diff', args: '{}', status: 'success' },
+        { name: 'git_log', args: '{}', status: 'success' },
+        { name: 'ask_user_question', args: '{}', status: 'success' },
+        { name: 'update_plan', args: '{}', status: 'error', error: '系统内部异常' }
+      ]
+    };
+    const wrapper = mountTimeline(msg);
+    await wrapper.find('.progress-toggle').trigger('click');
+    const labels = wrapper.findAll('.step-label').map((node) => node.text());
+    expect(labels).toContain('查看 Git 状态');
+    expect(labels).toContain('查看 Git 差异');
+    expect(labels).toContain('查看 Git 历史');
+    expect(labels).toContain('发起询问');
+    expect(labels).toContain('更新计划');
+    expect(labels.every((label) => label !== '查找信息')).toBe(true);
+    wrapper.unmount();
+  });
+
+  it('内部计划完成证据打回不刷红字，未知系统异常仍展示', async () => {
+    const msg: UiMessage = {
+      id: 13,
+      role: 'assistant',
+      content: '完成',
+      streaming: false,
+      tools: [
+        {
+          name: 'update_plan',
+          args: '{}',
+          status: 'error',
+          error: '计划完成证据不满足：步骤 2 要求验证通过'
+        },
+        { name: 'read_file', args: '{"path":"a.java"}', status: 'success' }
+      ]
+    };
+    const wrapper = mountTimeline(msg);
+    await wrapper.find('.progress-toggle').trigger('click');
+    expect(wrapper.text()).not.toContain('计划完成证据不满足');
+    expect(wrapper.text()).not.toContain('更新计划');
+    expect(wrapper.text()).toContain('读取 a.java');
+
+    const broken = mountTimeline({
+      ...msg,
+      id: 14,
+      tools: [{ name: 'update_plan', args: '{}', status: 'error', error: '系统内部异常' }]
+    });
+    await broken.find('.progress-toggle').trigger('click');
+    expect(broken.text()).toContain('更新计划');
+    expect(broken.text()).toContain('系统内部异常');
+    wrapper.unmount();
+    broken.unmount();
+  });
+
   it('无真实思考时不出现思考区；单条命令点击行后展开原因/参数/结果', async () => {
     const msg: UiMessage = {
       id: 6,

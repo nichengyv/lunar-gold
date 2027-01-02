@@ -541,6 +541,30 @@ class UpdatePlanToolTest {
         assertTrue(result.getError().contains("早于最新文件变更"), result.getError());
     }
 
+    @Test
+    void 改文件后模型命令编译成功可使requireVerify步骤完成() throws Exception {
+        assertTrue(execute(List.of(requireVerifyStep("in_progress"))).isSuccess());
+        WorkspaceContext.get().runContext().bumpChangeEpoch();
+        WorkspaceContext.get().runContext().markCommandVerified(System.currentTimeMillis());
+
+        ToolResult result = execute(List.of(requireVerifyStep("completed")));
+
+        assertTrue(result.isSuccess(), result.getError());
+    }
+
+    @Test
+    void 命令编译成功后又改文件再次标记completed仍被拦截要求重验() throws Exception {
+        assertTrue(execute(List.of(requireVerifyStep("in_progress"))).isSuccess());
+        WorkspaceContext.get().runContext().bumpChangeEpoch();
+        WorkspaceContext.get().runContext().markCommandVerified(System.currentTimeMillis());
+        WorkspaceContext.get().runContext().bumpChangeEpoch();
+
+        ToolResult result = execute(List.of(requireVerifyStep("completed")));
+
+        assertFalse(result.isSuccess());
+        assertTrue(result.getError().contains("需要重新验证"), result.getError());
+    }
+
     // —— 任务规格预置的交付契约：模型只推进，不自拟判分标准 ——
 
     @Test

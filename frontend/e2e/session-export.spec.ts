@@ -30,6 +30,7 @@ test('当前会话的 ⋯ 菜单可以导出 Markdown，追踪面板不再有导
   expect(download.suggestedFilename()).toMatch(/\.md$/);
   const path = await download.path();
   expect(path).toBeTruthy();
+  await expect(page.locator('.el-message--success')).toContainText('已导出为 Markdown：');
   const md = await readFile(path!, 'utf8');
   expect(md).toContain('# 导出测试任务');
   expect(md).toContain('### 用户');

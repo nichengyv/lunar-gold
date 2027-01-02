@@ -93,7 +93,29 @@
     <div v-if="!msg.streaming && msg.content && !msg.failed" class="msg-actions">
       <button class="msg-action-btn" @click="onCopy" title="复制" aria-label="复制"><Icon name="copy" :size="13" /></button>
       <button class="msg-action-btn" @click="chat.regenerate(msg.id)" title="重新生成" aria-label="重新生成"><Icon name="refresh" :size="13" /></button>
-      <span v-if="usageText" class="msg-usage" :title="usageTitle">{{ usageText }}</span>
+      <el-tooltip v-if="usageText" effect="light" placement="top" :show-after="150">
+        <template #content>
+          <div class="usage-tip">
+            <div class="usage-tip-row">
+              <span>本轮累计输入</span>
+              <span>{{ formatTokenCount(usage?.promptTokens ?? 0) }} tokens</span>
+            </div>
+            <div v-if="cachePct !== null" class="usage-tip-row">
+              <span>其中缓存命中</span>
+              <span>{{ formatTokenCount(usage?.cacheReadTokens ?? 0) }}（{{ cachePct }}%）</span>
+            </div>
+            <div class="usage-tip-row">
+              <span>本轮累计输出</span>
+              <span>{{ formatTokenCount(usage?.completionTokens ?? 0) }}</span>
+            </div>
+            <div v-if="contextWatermark" class="usage-tip-row">
+              <span>最近单次上下文水位</span>
+              <span>{{ formatTokenCount(contextWatermark.used) }} / {{ formatTokenCount(contextWatermark.window) }} ({{ contextWatermark.pct }}%)</span>
+            </div>
+          </div>
+        </template>
+        <span class="msg-usage" :class="contextTone" :aria-label="usageTitle">{{ usageText }}</span>
+      </el-tooltip>
     </div>
 
     <button
@@ -290,19 +312,66 @@ const completionHint = computed(() => {
   return '';
 });
 
-/** 气泡操作栏右侧的本轮用量：耗时已在执行摘要里展示，这里只给 token */
-const usageText = computed(() =>
-  props.msg.usage?.totalTokens ? `${formatTokenCount(props.msg.usage.totalTokens)} token` : ''
-);
+const usage = computed(() => props.msg.usage);
+
+/** 缓存命中率：仅在有缓存命中 token 时展示 */
+const cachePct = computed(() => {
+  const u = usage.value;
+  if (!u || u.promptTokens <= 0 || !u.cacheReadTokens || u.cacheReadTokens <= 0) return null;
+  return Math.round((u.cacheReadTokens * 100) / u.promptTokens);
+});
+
+const contextWindowTokens = computed(() => {
+  const model = chat.modelOptions.find((m) => m.id === chat.model);
+  const tokens = model?.contextWindowTokens ?? 0;
+  return tokens > 0 ? tokens : 0;
+});
+
+/**
+ * 最近单次上下文水位：严禁用整轮累计 promptTokens 除以窗口（会算出 1511% 这类假水位）。
+ * 仅当后端透传了 lastPromptTokens > 0 且模型配置了 contextWindowTokens 时才计算。
+ */
+const contextWatermark = computed(() => {
+  const u = usage.value;
+  const last = u?.lastPromptTokens ?? 0;
+  const window = contextWindowTokens.value;
+  if (last <= 0 || window <= 0) return null;
+  return { used: last, window, pct: Math.round((last / window) * 100) };
+});
+
+/** 气泡操作栏右侧的本轮用量：耗时已在执行摘要里展示，这里合并展示 token 与水位/缓存摘要 */
+const contextTone = computed(() => {
+  const pct = contextWatermark.value?.pct;
+  if (pct == null) return '';
+  if (pct >= 95) return 'is-danger';
+  if (pct >= 80) return 'is-warning';
+  return '';
+});
+
+const usageText = computed(() => {
+  const u = usage.value;
+  if (!u?.totalTokens) return '';
+  const parts = [`${formatTokenCount(u.totalTokens)} token`];
+  if (contextWatermark.value) parts.push(`上下文 ${contextWatermark.value.pct}%`);
+  if (cachePct.value !== null) parts.push(`缓存 ${cachePct.value}%`);
+  return parts.join(' · ');
+});
 
 const usageTitle = computed(() => {
-  const usage = props.msg.usage;
-  if (!usage) return '';
-  return `输入 ${usage.promptTokens} / 输出 ${usage.completionTokens} token`;
+  const u = usage.value;
+  if (!u) return '';
+  const parts = [`本轮累计输入 ${u.promptTokens} / 输出 ${u.completionTokens} token`];
+  if (contextWatermark.value) {
+    parts.push(`最近单次上下文水位 ${formatTokenCount(contextWatermark.value.used)} / ${formatTokenCount(contextWatermark.value.window)} (${contextWatermark.value.pct}%)`);
+  }
+  if (cachePct.value !== null) parts.push(`缓存命中 ${cachePct.value}%`);
+  return parts.join('；');
 });
 
 function formatTokenCount(n: number): string {
-  if (n >= 10000) return `${Math.round(n / 1000)}k`;
+  if (!n || n <= 0) return '0';
+  if (n >= 1000000) return (n / 1000000).toFixed(2).replace(/\.?0+$/, '') + 'M';
+  if (n >= 100000) return `${Math.round(n / 1000)}k`;
   if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
   return String(n);
 }
@@ -495,5 +564,21 @@ async function onCopy() {
   0%, 80%, 100% { transform: scale(0.4); opacity: 0.4; }
   40% { transform: scale(1); opacity: 1; }
 }
+
+.usage-tip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 220px;
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.usage-tip-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.msg-usage.is-warning { color: var(--warning); }
+.msg-usage.is-danger { color: var(--danger); font-weight: 600; }
 
 </style>

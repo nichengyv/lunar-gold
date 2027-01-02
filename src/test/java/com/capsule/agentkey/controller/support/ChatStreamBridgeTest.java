@@ -44,7 +44,9 @@ class ChatStreamBridgeTest {
     private final AgentRunService agentRunService = mock(AgentRunService.class);
 
     private ChatStreamBridge newBridge(ChatSseChannel channel) {
-        return new ChatStreamBridge(channel, 99L, "turn-1", 10L, 1L, mock(AgentPolicy.class),
+        AgentPolicy policy = mock(AgentPolicy.class);
+        when(policy.reasoning()).thenReturn(AgentPolicy.Reasoning.STANDARD);
+        return new ChatStreamBridge(channel, 99L, "turn-1", 10L, 1L, policy,
                 "test-key", null, chatService, memoryService, agentRunService, new ObjectMapper(), 100_000L, 600L);
     }
 
@@ -389,9 +391,33 @@ class ChatStreamBridgeTest {
             assertEquals(200L, saved.get("usage").get("totalTokens").asLong());
             // A1-09：缓存命中随轨迹落库，运行详情刷新后仍能看到
             assertEquals(90L, saved.get("usage").get("cacheReadTokens").asLong());
+            assertEquals(120L, saved.get("usage").get("lastPromptTokens").asLong());
             verify(agentRunService).recordUsage(99L, 120L, 80L, 90L);
         } finally {
             channel.emitter().complete();
         }
+    }
+
+    @Test
+    void 多轮ReAct中promptTokens累加而lastPromptTokens只取最后一次请求() throws Exception {
+        ChatSseChannel channel = mock(ChatSseChannel.class);
+        when(channel.detached()).thenReturn(new java.util.concurrent.atomic.AtomicBoolean(false));
+        ChatStreamBridge bridge = newBridge(channel);
+
+        bridge.beginTurn();
+        bridge.onUsage(1200L, 300L);
+        bridge.onUsage(4100L, 500L);
+
+        ArgumentCaptor<String> usageEvents = ArgumentCaptor.forClass(String.class);
+        verify(channel, org.mockito.Mockito.times(2)).send(eq("usage"), usageEvents.capture());
+        List<String> events = usageEvents.getAllValues();
+        JsonNode first = new ObjectMapper().readTree(events.get(0));
+        JsonNode last = new ObjectMapper().readTree(events.get(1));
+
+        assertEquals(1200L, first.get("promptTokens").asLong());
+        assertEquals(1200L, first.get("lastPromptTokens").asLong());
+        assertEquals(5300L, last.get("promptTokens").asLong());
+        assertEquals(800L, last.get("completionTokens").asLong());
+        assertEquals(4100L, last.get("lastPromptTokens").asLong());
     }
 }

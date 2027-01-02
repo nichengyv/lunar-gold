@@ -74,6 +74,8 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
     // P4-07：本轮 token 累计；用量只落库一次，避免多处收尾重复累加
     private final AtomicLong turnPromptTokens = new AtomicLong(0);
     private final AtomicLong turnCompletionTokens = new AtomicLong(0);
+    // 最近一次单次 LLM 请求的输入 token（区别于整轮累加的 promptTokens），用于上下文水位
+    private final AtomicLong lastPromptTokens = new AtomicLong(0);
     // A1-09：本轮缓存命中的 prompt token；provider 不返回时保持 0，前端仅在大于 0 时展示
     private final AtomicLong turnCacheReadTokens = new AtomicLong(0);
     // P5-10-3：本轮已完成的模型轮次，用于向前端展示轮次预算
@@ -523,6 +525,8 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
         // P4-07：模型多次调用会分多次上报，这里只累加，终态时统一落库
         turnPromptTokens.addAndGet(promptTokens);
         turnCompletionTokens.addAndGet(completionTokens);
+        // 单次请求输入 token 只保留最近一次，绝不拿整轮累计值计算上下文水位
+        lastPromptTokens.set(Math.max(0L, promptTokens));
         // P5-10-3：每轮实时下发预算进度，前端不需要等到结束才知道用了多少
         turnRounds.incrementAndGet();
         sendUsageEvent(turnRounds.get());
@@ -725,6 +729,10 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
                     usageTrace.put("promptTokens", turnPrompt);
                     usageTrace.put("completionTokens", turnCompletion);
                     usageTrace.put("totalTokens", turnPrompt + turnCompletion);
+                    long lastPrompt = lastPromptTokens.get();
+                    if (lastPrompt > 0) {
+                        usageTrace.put("lastPromptTokens", lastPrompt);
+                    }
                     long turnCacheRead = turnCacheReadTokens.get();
                     if (turnCacheRead > 0) {
                         usageTrace.put("cacheReadTokens", turnCacheRead);
@@ -914,6 +922,7 @@ public final class ChatStreamBridge implements ReActAgentService.StreamCallback 
             data.put("promptTokens", p);
             data.put("completionTokens", c);
             data.put("totalTokens", p + c);
+            data.put("lastPromptTokens", lastPromptTokens.get());
             long cacheRead = turnCacheReadTokens.get();
             if (cacheRead > 0) {
                 data.put("cacheReadTokens", cacheRead);

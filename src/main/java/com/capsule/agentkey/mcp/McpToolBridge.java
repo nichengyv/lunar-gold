@@ -239,7 +239,7 @@ public class McpToolBridge implements ApplicationRunner {
         // 第六十七批：全局开关关闭时直接拒绝——MCP server 可能还在跑，但逻辑上禁止暴露给模型
         if (!globalSwitch.isEnabled()) {
             log.warn("MCP 全局开关已禁用，拒绝 [{}/{}]", serverName, remoteName);
-            return ToolResult.fail("MCP 外部工具已被禁用。请到设置页「MCP 工具」重新启用。");
+            return ToolResult.fail("扩展工具 (MCP) 已被禁用，请到设置页「扩展工具 (MCP)」重新启用。");
         }
         // 第五十二批：熔断检查——DOWN 的 server 直接拒绝，不浪费超时等待
         String blockReason = healthMonitor.checkBeforeInvoke(serverName);

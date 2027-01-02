@@ -202,11 +202,26 @@ public class PlanEvidenceService {
         }
         if (step.acceptance().requireVerify()) {
             VerifyResult verify = runContext.verify();
-            if (verify == null || !verify.passed()) {
-                issues.add(new Issue(step.id(), ISSUE_MISSING,
-                        "要求验证通过，但当前验证状态为 " + (verify == null ? "未运行" : verify.status().name())));
-            } else if (!runContext.verifyCoversLatestChange()) {
-                issues.add(new Issue(step.id(), ISSUE_STALE, "验证结果早于最新文件变更，需要重新验证"));
+            boolean verifyPassed = verify != null && verify.passed()
+                    && (runContext.verifiedEpoch() >= 0
+                        && runContext.verifiedEpoch() >= runContext.changeEpoch());
+            boolean commandPassed = runContext.commandVerifyCoversLatestChange();
+            if (!verifyPassed && !commandPassed) {
+                if (verify == null) {
+                    if (runContext.commandVerifiedEpoch() >= 0) {
+                        issues.add(new Issue(step.id(), ISSUE_STALE,
+                                "验证结果早于最新文件变更，需要重新验证"));
+                    } else {
+                        issues.add(new Issue(step.id(), ISSUE_MISSING,
+                                "要求验证通过，但当前验证状态为 未运行"));
+                    }
+                } else if (!verify.passed()) {
+                    issues.add(new Issue(step.id(), ISSUE_MISSING,
+                            "要求验证通过，但当前验证状态为 " + verify.status().name()));
+                } else {
+                    issues.add(new Issue(step.id(), ISSUE_STALE,
+                            "验证结果早于最新文件变更，需要重新验证"));
+                }
             }
         }
         return issues;

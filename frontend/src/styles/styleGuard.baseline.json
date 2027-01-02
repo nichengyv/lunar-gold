@@ -114,11 +114,6 @@
     "radius": 0,
     "fontSize": 0
   },
-  "components/WorkbenchStatusCapsule.vue": {
-    "hex": 0,
-    "radius": 0,
-    "fontSize": 0
-  },
   "components/WorkspaceFileTree.vue": {
     "hex": 0,
     "radius": 0,

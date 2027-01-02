@@ -239,6 +239,8 @@ export interface RunUsage {
   totalTokens: number;
   /** A1-09：缓存命中的输入 token；provider 不返回时缺省 */
   cacheReadTokens?: number;
+  /** 最近一次单次 LLM 请求的输入 token；上下文水位只能用它计算，禁止用累计 promptTokens */
+  lastPromptTokens?: number;
   /** 已完成的模型轮次，恢复后可能缺省 */
   round?: number;
   /** 当前推理档位的轮次上限 */

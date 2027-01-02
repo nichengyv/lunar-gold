@@ -107,14 +107,44 @@ class CapabilityGuardControllerTest {
 
         mockMvc.perform(get("/api/mcp/status"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.enabled").value(true));
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.message").value("success"))
+                .andExpect(jsonPath("$.data.enabled").value(true))
+                .andExpect(jsonPath("$.data.servers").exists())
+                .andExpect(jsonPath("$.data.timestamp").exists());
         mockMvc.perform(put("/api/mcp/enabled")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"enabled\":false}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.enabled").value(false));
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.message").value("success"))
+                .andExpect(jsonPath("$.data.enabled").value(false));
 
         assertFalse(globalSwitch.isEnabled());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 桌面端MCP默认启用且不依赖静态客户端存在() throws Exception {
+        McpHealthMonitor healthMonitor = mock(McpHealthMonitor.class);
+        McpGlobalSwitch globalSwitch = new McpGlobalSwitch();
+        ObjectProvider<List<McpSyncClient>> clientsProvider = mock(ObjectProvider.class);
+        when(clientsProvider.getIfAvailable()).thenReturn(List.of());
+        when(healthMonitor.snapshot()).thenReturn(Map.of("user-server", Map.of("status", "UP")));
+        MockMvc mockMvc = mockMvc(
+                new McpController(healthMonitor, globalSwitch, clientsProvider), "desktop");
+
+        mockMvc.perform(get("/api/mcp/status"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.enabled").value(true));
+
+        mockMvc.perform(put("/api/mcp/enabled")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"enabled\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.enabled").value(true));
+        assertEquals(true, globalSwitch.isEnabled());
     }
 
     @Test

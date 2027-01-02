@@ -606,6 +606,7 @@ body {
 .messages {
     flex: 1;
     overflow-y: auto;
+    overflow-x: hidden;
     padding: 20px 20px 10px;
     display: flex;
     flex-direction: column;
@@ -913,6 +914,7 @@ body {
 .answer-block {
     position: relative;
     width: min(var(--chat-text-width), 94%);
+    min-width: 0;
     margin-inline: auto;
 }
 
@@ -920,6 +922,7 @@ body {
 .ai-answer {
     position: relative;
     width: 100%;
+    min-width: 0;
     line-height: 1.75;
 }
 .md-content p { margin: 0 0 10px 0; }
@@ -967,13 +970,28 @@ body {
     line-height: 1.6;
 }
 
-/* P5-09：Markdown 表格统一边框 + 斑马纹，行高跟随密度档位 */
+/* P5-09：Markdown 表格统一边框 + 斑马纹，行高跟随密度档位；宽表格只在自身容器内横向滚动 */
+.md-content {
+    max-width: 100%;
+    min-width: 0;
+}
+.md-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    margin: 10px 0;
+}
 .md-content table {
     width: 100%;
     margin: 10px 0;
     border: 1px solid var(--border);
     border-collapse: collapse;
     font-size: var(--fs-sm);
+}
+.md-table-wrap table {
+    width: max-content;
+    min-width: 100%;
+    max-width: none;
+    margin: 0;
 }
 .md-content th,
 .md-content td {

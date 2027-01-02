@@ -142,18 +142,65 @@ test('编辑器头部「撤回」触发 revert 后重新加载文件内容', asy
   await expect(page.locator('.cm-content')).toContainText('const demo = 1;');
 });
 
-test('胶囊文字正确，没有 usage 时不显示', async ({ page }) => {
+test('回答底部展示上下文与缓存用量，工作台顶栏不再有状态胶囊，没有 usage 时不占位', async ({ page }) => {
   await mockApi(page, { stream: usageStream() });
   await page.goto('/chat');
   const wb = await openWorkbench(page);
+  // 胶囊已从工作台顶栏迁移到回答底部，顶栏不再占位
   await expect(wb.locator('.wsc')).toHaveCount(0);
+  await expect(page.locator('.msg-usage')).toHaveCount(0);
 
   await sendMessage(page, '修改 demo.ts');
-  const capsule = wb.locator('.wsc');
-  await expect(capsule).toContainText('上下文 10%');
-  await expect(capsule).toContainText('缓存 79%');
-  await capsule.hover();
-  await expect(page.locator('.wsc-tip')).toBeVisible();
-  await expect(page.locator('.wsc-tip')).toContainText('12.4k tokens');
-  await expect(page.locator('.wsc-tip')).toContainText('9.8k（79%）');
+  const usage = page.locator('.msg-usage');
+  await expect(usage).toContainText('上下文 10%');
+  await expect(usage).toContainText('缓存 79%');
+  await usage.hover();
+  const tip = page.locator('.usage-tip');
+  await expect(tip).toBeVisible();
+  await expect(tip).toContainText('12.4k tokens');
+  await expect(tip).toContainText('9.8k（79%）');
+  await expect(tip).toContainText('12.4k / 128k (10%)');
+});
+
+test('多文件标签超出宽度时，鼠标滚轮可横向滚动标签栏', async ({ page }) => {
+  const changes = Array.from({ length: 10 }, (_, i) => ({
+    id: 9300 + i,
+    runId: 101,
+    turnId: 'turn-e2e',
+    filePath: `src/feature-long-name-${i}.ts`,
+    action: 'modify',
+    source: 'edit_file',
+    additions: 1,
+    deletions: 0,
+    diffText: '@@ -1 +1 @@\n-old\n+new',
+    status: 'PENDING'
+  }));
+  const changeSet = changeSetFixture({
+    changes,
+    totals: { files: changes.length, additions: 10, deletions: 0, pending: changes.length, accepted: 0, reverted: 0 }
+  });
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await mockApi(page, { sessions, changeSet });
+  await page.goto('/chat');
+  await sendMessage(page, '修改多个文件');
+  await expect(page.locator('.pfc-card')).toBeVisible();
+
+  const wb = await openWorkbench(page);
+  await expect(wb.locator('.wsc')).toHaveCount(0);
+  for (let i = 0; i < changes.length; i += 1) {
+    await wb.locator('.wb-tab', { hasText: '变更' }).click();
+    await wb.locator('.wb-change', { hasText: changes[i].filePath }).locator('.wb-item-name').click();
+    await expect(wb.locator('.wb-tab-file')).toHaveCount(i + 1);
+  }
+
+  const tabs = wb.locator('.wb-tabs');
+  const before = await tabs.evaluate((el) => ({
+    left: el.scrollLeft,
+    scrollWidth: el.scrollWidth,
+    clientWidth: el.clientWidth
+  }));
+  expect(before.scrollWidth).toBeGreaterThan(before.clientWidth);
+  await tabs.hover();
+  await page.mouse.wheel(0, 200);
+  await expect.poll(() => tabs.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
 });
