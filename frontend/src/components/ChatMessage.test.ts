@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defineComponent } from 'vue';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import type { UiMessage } from '../types/api';
@@ -16,10 +17,15 @@ vi.mock('element-plus', () => ({
   ElMessage: { warning: vi.fn(), error: vi.fn(), success: vi.fn() }
 }));
 
+const ElTooltipStub = defineComponent({
+  name: 'ElTooltip',
+  template: '<span class="tooltip-stub"><slot /><span class="tooltip-content"><slot name="content" /></span></span>'
+});
+
 function mountMessage(msg: UiMessage, failedReply?: UiMessage) {
   return mount(ChatMessage, {
     props: { msg, failedReply },
-    global: { stubs: { Icon: true, MarkdownContent: true } }
+    global: { stubs: { Icon: true, MarkdownContent: true, 'el-tooltip': ElTooltipStub } }
   });
 }
 
@@ -143,7 +149,7 @@ describe('ChatMessage 本轮用量', () => {
     setActivePinia(createPinia());
   });
 
-  it('在重新生成右侧显示本轮 token', () => {
+  it('在重新生成右侧显示本轮 token，浮层展示累计输入输出', () => {
     const wrapper = mountMessage(
       message({
         content: '完成',
@@ -154,7 +160,107 @@ describe('ChatMessage 本轮用量', () => {
 
     const usage = wrapper.find('.msg-usage');
     expect(usage.text()).toBe('2.0k token');
-    expect(usage.attributes('title')).toBe('输入 1200 / 输出 800 token');
+    const tip = wrapper.find('.tooltip-content').text();
+    expect(tip).toContain('本轮累计输入');
+    expect(tip).toContain('1.2k tokens');
+    expect(tip).toContain('本轮累计输出');
+    expect(tip).toContain('800');
+    expect(tip).not.toContain('最近单次上下文水位');
+  });
+
+  it('同时显示上下文水位与缓存命中率，浮层给出完整明细', () => {
+    const chat = useChatStore();
+    chat.model = 'm1';
+    chat.modelOptions = [{ id: 'm1', contextWindowTokens: 128000 } as never];
+    const wrapper = mountMessage(
+      message({
+        content: '完成',
+        usage: {
+          promptTokens: 12400,
+          completionTokens: 1200,
+          totalTokens: 13600,
+          cacheReadTokens: 9800,
+          lastPromptTokens: 12400
+        }
+      })
+    );
+
+    const usage = wrapper.find('.msg-usage');
+    expect(usage.text()).toBe('13.6k token · 上下文 10% · 缓存 79%');
+    const tip = wrapper.find('.tooltip-content').text();
+    expect(tip).toContain('12.4k tokens');
+    expect(tip).toContain('9.8k（79%）');
+    expect(tip).toContain('最近单次上下文水位');
+    expect(tip).toContain('12.4k / 128k (10%)');
+  });
+
+  it('仅有上下文水位时不显示缓存', () => {
+    const chat = useChatStore();
+    chat.model = 'm1';
+    chat.modelOptions = [{ id: 'm1', contextWindowTokens: 128000 } as never];
+    const wrapper = mountMessage(
+      message({
+        content: '完成',
+        usage: { promptTokens: 12800, completionTokens: 500, totalTokens: 13300, lastPromptTokens: 12800 }
+      })
+    );
+
+    const usage = wrapper.find('.msg-usage');
+    expect(usage.text()).toContain('上下文 10%');
+    expect(usage.text()).not.toContain('缓存');
+  });
+
+  it('仅有缓存命中率时不显示上下文水位', () => {
+    const wrapper = mountMessage(
+      message({
+        content: '完成',
+        usage: { promptTokens: 12400, completionTokens: 1200, totalTokens: 13600, cacheReadTokens: 9800 }
+      })
+    );
+
+    const usage = wrapper.find('.msg-usage');
+    expect(usage.text()).toBe('13.6k token · 缓存 79%');
+    expect(usage.text()).not.toContain('上下文');
+  });
+
+  it('严禁用累计 promptTokens 计算上下文水位，缺少 lastPromptTokens 时不显示百分比', () => {
+    const chat = useChatStore();
+    chat.model = 'm1';
+    chat.modelOptions = [{ id: 'm1', contextWindowTokens: 128000 } as never];
+    const wrapper = mountMessage(
+      message({
+        content: '完成',
+        usage: { promptTokens: 102400, completionTokens: 1200, totalTokens: 103600 }
+      })
+    );
+
+    const usage = wrapper.find('.msg-usage');
+    expect(usage.text()).not.toContain('上下文');
+    expect(usage.text()).not.toContain('%');
+    expect(wrapper.find('.tooltip-content').text()).not.toContain('最近单次上下文水位');
+  });
+
+  it('上下文水位达到 80%/95% 时切换警示与危险样式', () => {
+    const chat = useChatStore();
+    chat.model = 'm1';
+    chat.modelOptions = [{ id: 'm1', contextWindowTokens: 128000 } as never];
+    const warning = mountMessage(
+      message({
+        content: '完成',
+        usage: { promptTokens: 102400, completionTokens: 100, totalTokens: 102500, lastPromptTokens: 102400 }
+      })
+    );
+    expect(warning.find('.msg-usage').classes()).toContain('is-warning');
+    expect(warning.find('.msg-usage').text()).toContain('上下文 80%');
+
+    const danger = mountMessage(
+      message({
+        content: '完成',
+        usage: { promptTokens: 122000, completionTokens: 100, totalTokens: 122100, lastPromptTokens: 122000 }
+      })
+    );
+    expect(danger.find('.msg-usage').classes()).toContain('is-danger');
+    expect(danger.find('.msg-usage').text()).toContain('上下文 95%');
   });
 
   it('没有 usage 时不占位，耗时只留在执行摘要', () => {

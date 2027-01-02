@@ -607,6 +607,16 @@ function stepLabel(tool: ToolInvocation): string {
       const label = cmd ? short(cmd) : '终端命令';
       return running ? `正在运行 ${label}…` : `运行 ${label}`;
     }
+    case 'git_status':
+      return '查看 Git 状态';
+    case 'git_diff':
+      return '查看 Git 差异';
+    case 'git_log':
+      return '查看 Git 历史';
+    case 'update_plan':
+      return '更新计划';
+    case 'ask_user_question':
+      return '发起询问';
     default:
       return '查找信息';
   }

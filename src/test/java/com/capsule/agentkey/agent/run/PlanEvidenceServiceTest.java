@@ -124,6 +124,29 @@ class PlanEvidenceServiceTest {
     }
 
     @Test
+    void 命令验证覆盖最新变更时满足() {
+        RunContext ctx = context();
+        ctx.bumpChangeEpoch();
+        ctx.markCommandVerified(System.currentTimeMillis());
+
+        assertTrue(service().checkCompleted(ctx, List.of(completedVerify())).isEmpty());
+    }
+
+    @Test
+    void 命令验证后又有文件变更仍报告过期() {
+        RunContext ctx = context();
+        ctx.bumpChangeEpoch();
+        ctx.markCommandVerified(System.currentTimeMillis());
+        ctx.bumpChangeEpoch();
+
+        List<PlanEvidenceService.Issue> issues =
+                service().checkCompleted(ctx, List.of(completedVerify()));
+
+        assertEquals(1, issues.size());
+        assertEquals(PlanEvidenceService.ISSUE_STALE, issues.get(0).kind());
+    }
+
+    @Test
     void 只核对已完成且有契约的步骤() throws Exception {
         Files.writeString(workspace.resolve("a.txt"), "x");
         PlanStep pending = new PlanStep("待办", "pending", "s3",

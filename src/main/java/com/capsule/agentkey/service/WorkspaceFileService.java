@@ -56,13 +56,28 @@ public class WorkspaceFileService {
     @Value("${workspace.max-list-depth:64}")
     private int maxListDepth;
 
-    /** 允许 Agent 读取的文本扩展名；二进制文件直接拒绝，避免乱码和上下文污染 */
+    /** 已知二进制扩展名：直接拒绝，避免乱码和上下文污染 */
+    private static final Set<String> BINARY_EXTENSIONS = Set.of(
+            "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp", "pdf",
+            "zip", "tar", "gz", "7z", "rar", "jar", "war", "class",
+            "exe", "dll", "so", "dylib", "bin", "wasm",
+            "mp3", "mp4", "avi", "mov",
+            "woff", "woff2", "ttf", "otf", "eot",
+            "db", "sqlite", "sqlite3", "pyc", "o", "a", "obj"
+    );
+
+    /** 已知文本扩展名：直接放行；未知扩展名再按前 8KB 是否含 NUL 探测 */
     private static final Set<String> TEXT_EXTENSIONS = Set.of(
             "txt", "md", "markdown", "json", "xml", "yaml", "yml", "toml", "ini", "conf", "cfg",
             "java", "kt", "scala", "py", "js", "ts", "tsx", "jsx", "vue", "html", "htm", "css",
             "scss", "less", "go", "rs", "c", "h", "cpp", "hpp", "cs", "php", "rb", "sh", "bash",
-            "sql", "proto", "gradle", "properties", "csv", "log", "env", "gitignore", "dockerfile"
+            "sql", "proto", "gradle", "properties", "csv", "log", "env", "gitignore", "dockerfile",
+            "lua", "ps1", "bat", "cmd", "cjs", "mjs", "ftl", "vm", "jsp", "graphql", "prisma",
+            "tf", "svg", "kts", "groovy", "dart", "swift", "r"
     );
+
+    /** 未知扩展名文本探测窗口：读取前 8KB，不含 NUL 字节即按文本放行 */
+    private static final int TEXT_PROBE_BYTES = 8192;
 
     /** 单次检索/文件遍历的时间预算（毫秒）；<=0 表示不限制 */
     @Value("${workspace.max-search-millis:60000}")
@@ -429,19 +444,40 @@ public class WorkspaceFileService {
         }
     }
 
-    /** 校验文件是否为可读取的文本类型 */
+    /** 校验文件是否为可读取的文本类型：二进制黑名单拒绝、已知文本放行、未知按前 8KB NUL 探测 */
     private void assertReadableText(Path file) {
         String name = file.getFileName().toString().toLowerCase();
         int dot = name.lastIndexOf('.');
         String ext = dot >= 0 ? name.substring(dot + 1) : "";
-        if (dot < 0) {
-            // 无扩展名：只允许小于 64KB 的纯文本试探读取（避免读取二进制）
-            // 实际上后面会按字节读并检测，这里放行让后面判断
-            return;
-        }
-        if (!TEXT_EXTENSIONS.contains(ext)) {
+        if (!ext.isEmpty() && BINARY_EXTENSIONS.contains(ext)) {
             throw new BusinessException("不支持读取的文件类型：" + ext);
         }
+        if (!ext.isEmpty() && TEXT_EXTENSIONS.contains(ext)) {
+            return;
+        }
+        if (!hasNoNulByte(file)) {
+            throw new BusinessException("不支持读取的文件类型：" + (ext.isEmpty() ? "无扩展名二进制" : ext));
+        }
+    }
+
+    /** 读取文件前 8KB 检查是否含 NUL 字节（0x00）；读不到内容视为二进制并拒绝 */
+    private static boolean hasNoNulByte(Path file) {
+        byte[] head = new byte[TEXT_PROBE_BYTES];
+        int n;
+        try (var in = Files.newInputStream(file)) {
+            n = in.read(head);
+        } catch (IOException e) {
+            return false;
+        }
+        if (n <= 0) {
+            return true;
+        }
+        for (int i = 0; i < n; i++) {
+            if (head[i] == 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     // ==================== 核心操作 ====================
@@ -2126,31 +2162,19 @@ public class WorkspaceFileService {
         return maxScanFiles;
     }
 
-    /** 简单判断是否为文本文件（已知文本扩展名直接通过；其余按前 512 字节是否含 NUL 判断） */
+    /** 判断是否为文本文件：二进制黑名单拒绝、已知文本放行、其余按前 8KB 是否含 NUL 探测 */
     private boolean isLikelyText(String fileName, Path p) {
         String name = fileName.toLowerCase(Locale.ROOT);
         int dot = name.lastIndexOf('.');
         if (dot >= 0) {
             String ext = name.substring(dot + 1);
             if (!ext.isEmpty()) {
-                if (!TEXT_EXTENSIONS.contains(ext)) return false;
+                if (BINARY_EXTENSIONS.contains(ext)) return false;
                 // 已知文本扩展名不再额外打开一次做 NUL 探测；非法编码由逐行读取时捕获
-                return true;
+                if (TEXT_EXTENSIONS.contains(ext)) return true;
             }
         }
-        try {
-            byte[] head = new byte[512];
-            int n;
-            try (var in = Files.newInputStream(p)) {
-                n = in.read(head);
-            }
-            for (int i = 0; i < n; i++) {
-                if (head[i] == 0) return false;
-            }
-            return true;
-        } catch (IOException e) {
-            return false;
-        }
+        return hasNoNulByte(p);
     }
 
     // ==================== 返回结构 ====================

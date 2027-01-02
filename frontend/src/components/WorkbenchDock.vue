@@ -5,7 +5,7 @@
     :style="fullscreen ? {} : { width: width + 'px' }"
   >
     <div class="wb-header">
-      <div class="wb-tabs">
+      <div class="wb-tabs" @wheel="onTabsWheel">
         <button v-if="hasLocalWorkspace" class="wb-tab" :class="{ active: chat.dockTab === 'changes' }" @click="select('changes')">
           变更
           <span v-if="changeCount" class="wb-tab-count">{{ changeCount }}</span>
@@ -37,7 +37,6 @@
           </span>
         </div>
       </div>
-      <WorkbenchStatusCapsule />
       <button
         class="wb-icon-btn wb-trace-btn"
         :class="{ active: chat.dockTab === 'trace' }"
@@ -453,7 +452,6 @@ import type { ApprovalHistoryItem } from '../types/chat';
 import Icon from './Icon.vue';
 import BriefFollowBar from './BriefFollowBar.vue';
 import FileEditorPane from './FileEditorPane.vue';
-import WorkbenchStatusCapsule from './WorkbenchStatusCapsule.vue';
 import { usePendingReview } from '../composables/usePendingReview';
 import { fmtMs } from '../utils/exportMarkdown';
 
@@ -470,6 +468,15 @@ defineEmits<{
 
 const chat = useChatStore();
 const meta = useMetaStore();
+
+/** 多文件标签栏：把鼠标垂直滚轮增量转为横向滚动，窄宽度下也能顺畅切换标签 */
+function onTabsWheel(e: WheelEvent) {
+  const el = e.currentTarget as HTMLElement | null;
+  if (!el || el.scrollWidth <= el.clientWidth) return;
+  if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  e.preventDefault();
+  el.scrollLeft += e.deltaY;
+}
 /** 网页端没有本地文件改动，工作台不展示「变更」页 */
 const hasLocalWorkspace = computed(() => meta.has('LOCAL_WORKSPACE'));
 

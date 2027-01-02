@@ -13,7 +13,7 @@
       "version": "v2",
       "scenario": "coding",
       "path": "prompts/coding/system-v2.md",
-      "sha256": "d6ed0a0d4795331a5ed30f71f0ce95111deb1290f2be39ebcc53d93e38d8d693",
+      "sha256": "5d90c611fed8e17e044a464efccb3a66988e931f26b0b90055ef0ad0176ba410",
       "default": true
     },
     {

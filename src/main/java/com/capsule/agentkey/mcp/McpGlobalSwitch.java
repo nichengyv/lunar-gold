@@ -13,17 +13,19 @@ import org.springframework.stereotype.Component;
  * 所以开关只控制「工具是否暴露给模型」：关掉后已注册的 MCP 工具仍然存在，
  * 但 McpToolBridge.invoke() 直接拒绝，ToolRegistry 返回失败给模型。
  *
- * 真正让模型看不到 MCP 工具需要重启（McpToolBridge.run() 在启动时注册）。
+ * <p>桌面端支持用户在设置页动态增删 MCP Server，不再依赖 Spring AI 静态自动配置
+ * {@code spring.ai.mcp.client.enabled:false} 的旧默认值：默认启用，仅在显式配置关闭
+ * （{@code agent.mcp.enabled=false} 或 {@code MCP_ENABLED=false}）时初始化为禁用。</p>
  */
 @Component
 @Slf4j
 public class McpGlobalSwitch {
 
-    @Value("${spring.ai.mcp.client.enabled:false}")
-    private boolean configuredEnabled;
+    @Value("${agent.mcp.enabled:${MCP_ENABLED:true}}")
+    private boolean configuredEnabled = true;
 
-    /** 默认关闭，启动时读取统一的 Spring AI MCP 配置 */
-    private volatile boolean enabled;
+    /** 默认启用；启动时再按显式配置覆盖 */
+    private volatile boolean enabled = true;
 
     /** McpController / McpToolBridge 都能读 */
     public boolean isEnabled() {
@@ -35,7 +37,7 @@ public class McpGlobalSwitch {
         log.info("MCP 全局开关已 {}", enabled ? "启用" : "禁用");
     }
 
-    /** 与 spring.ai.mcp.client.enabled 共用一份配置，避免客户端和逻辑开关状态相反。 */
+    /** 启动时按显式配置初始化，未配置时保持默认启用。 */
     @EventListener(ApplicationStartedEvent.class)
     public void init() {
         this.enabled = configuredEnabled;

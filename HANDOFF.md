@@ -4,23 +4,28 @@
 > 历史流水账见 [docs/worklog.md](docs/worklog.md)，详细方案/排障见 `docs/lessons/`，整理前的完整 HANDOFF 快照见 [docs/archive/handoff-pre-2026-12-24.md](docs/archive/handoff-pre-2026-12-24.md)。  
 > 原则：证据先于结论；一次只改一项；只做被要求的事；UI 改动必须浏览器验证；不改 Flyway 迁移文件内容（会破坏校验和）。
 
-## 0. 当前状态速览（2027-01-01）
+## 0. 当前状态速览（2027-01-02）
 
 - 产品定位：**桌面端优先的通用 coding agent**（网页端暂缓、不走 B 端 SaaS）；文档知识库 + 向量板块已剥离，保留代码索引。阶段规划见 [docs/plans/2026-12-20-general-coding-agent-plan.md](docs/plans/2026-12-20-general-coding-agent-plan.md)，prompt/coding-bench 计划见 [docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md](docs/plans/2026-12-28-prompt-cost-and-bench-ablation-plan.md)。
 - 规划主线 **M0–M4 已完成**，验收项全部勾选；**P2 增强项未开始**（不阻塞核心）。
 - **UI 重设计（分支 `feat/ui-redesign`）**：**B0–B6b 全部完成并提交**（B0 基线与清债、B1 设计系统与 Element Plus 皮肤、B2 外壳 + 侧栏、B3 资源管理器并入侧栏、B4a 设置页框架 + 基础设置、B4b Agent 指令 / 扩展工具 / 语言服务、B5a 工作台重塑 + 单文件保留/撤回闭环、B5a 收尾 `df52547`、B5b `56a5cc5`、B5c `11a6f99`、B5d `93a3090` shell 三级命令策略与审批卡打磨、B5e `9273edd` 时间线扁平化 / 设置页去噪 / 提示词微调、B6a `1c67412` 自定义模型 ID + SQLite V2 + KeysView 联调、B6b 工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标）。B6b 之后完成 0.2.0 版本准备（`8fcd900`、`935f438`）及大仓库压测 4 项生产级修复；本轮已按用户要求以 `--no-ff` 合并回 `master`，暂不推送远程，详见 [docs/plans/2026-12-31-b6-backend-execution-plan.md](docs/plans/2026-12-31-b6-backend-execution-plan.md)、[docs/plans/2026-12-29-ui-redesign-execution-plan.md](docs/plans/2026-12-29-ui-redesign-execution-plan.md) 与 [docs/plans/2026-12-30-b5-frontend-execution-plan.md](docs/plans/2026-12-30-b5-frontend-execution-plan.md)。
 - **本轮最新（2026-12-28）**：完成固定 prompt 开销 v1、coding-bench 缓存指标、coding-bench 扩题至 11 题、全量真实运行与 3 次重复 A/B、中英文 README 重写，并新增产品评审与改进建议文档 [docs/plans/2026-12-28-product-review-and-recommendations.md](docs/plans/2026-12-28-product-review-and-recommendations.md)（仅分析，未实施）。
-- 最近验证（2027-01-01 全量最终门禁 + 压测修复合入）：
-  - 后端完整 `mvn test`：**1360 tests / 0 failures / 0 errors / 14 skipped**（`BUILD SUCCESS`；含新增 `SqliteConcurrentWriteTest` 双线程并发写 0 次 `SQLITE_BUSY`、`WorkspaceFileServiceTest` 4 条 CRLF/LF 兼容用例、`VerifyServiceTest` 自动探测 `maxAttempts=3` 断言；以及 `WorkspaceGitServiceTest` 9、`GitToolsTest` 5、`FlywaySqliteBaselineAcceptanceTest` 3、`ApiKeyServiceTest` 18、`SettingsControllerModelsTest` 9、`PromptCatalogTest` 7 等）；另显式执行 `mvn -q "-Dtest=EvalGate,RuntimeEvalGate" test`：**EvalGate 1/1、RuntimeEvalGate 1/1 通过**（Surefire 默认 `*Test` 不匹配 `*Gate`；RuntimeEvalGate 16 cases PASS）；
+- **v0.2.1 真机 dogfooding 精修**：已从 `master`（`52d5065`）切出 `fix/v0.2.1-dogfooding` 完成 9 项修复并封箱合入 `master`（暂不 push）。覆盖 MCP 全局开关与 ApiResponse 统一、`requireVerify` 命令验证死锁、上下文水位 `lastPromptTokens`、`.lua` 等文本源码识别、工作台状态胶囊迁至回答底部用量 tooltip + 标签栏滚轮横滚、AskUserCard 瘦身与双标去重、时间线工具中文名与内部计划重试静默、宽表格容器内横滚、导出 Markdown Toast；版本号升至 `0.2.1`，README 评测计数同步为后端 1,373 / Vitest 253 / Playwright 73，`docs/images/workbench-review.png` 替换为新版暗色 V14 截图。详见 §1「2027-01-02」。
+- 最近验证（2027-01-02 v0.2.1 封箱门禁）：
+  - 后端完整 `mvn test`：**1373 tests / 0 failures / 0 errors / 14 skipped**（含新增 `McpGlobalSwitchTest` 与 MCP 控制器、命令验证、`lastPromptTokens`、WorkspaceFileService 文本识别用例）；另显式执行 `mvn -B "-Dtest=EvalGate,RuntimeEvalGate" test`：**2/2 通过**（EvalGate 1 + RuntimeEvalGate 1）；
+  - 前端 `npm run build`：通过；Vitest：**34 files / 253 passed**；Playwright 全量：**73 passed / 1 skipped**（`E2E_CHANNEL=chrome`；新增多文件标签滚轮用例后 `workbench-review.spec.ts` 复跑 6/6 通过）；暗/浅视觉基线已重生成（V17 更名 `V17-usage-tooltip`）；`styleGuard.baseline.json` 仅移除已删除组件 `WorkbenchStatusCapsule.vue` 的全零条目，无计数上升；
+  - 历史验证（2027-01-01 压测修复合入）：后端完整 `mvn test`：**1360 tests / 0 failures / 0 errors / 14 skipped**（`BUILD SUCCESS`；含新增 `SqliteConcurrentWriteTest` 双线程并发写 0 次 `SQLITE_BUSY`、`WorkspaceFileServiceTest` 4 条 CRLF/LF 兼容用例、`VerifyServiceTest` 自动探测 `maxAttempts=3` 断言；以及 `WorkspaceGitServiceTest` 9、`GitToolsTest` 5、`FlywaySqliteBaselineAcceptanceTest` 3、`ApiKeyServiceTest` 18、`SettingsControllerModelsTest` 9、`PromptCatalogTest` 7 等）；另显式执行 `mvn -q "-Dtest=EvalGate,RuntimeEvalGate" test`：**EvalGate 1/1、RuntimeEvalGate 1/1 通过**（Surefire 默认 `*Test` 不匹配 `*Gate`；RuntimeEvalGate 16 cases PASS）；
   - 前端 Vitest：**35 files / 247 passed**（B6b 门禁，含对比度 18、styleGuard 2、KeysView 3 等）；styleGuard 基线总计 **hex 32 / radius 27 / font-size 44**（`AppLayout.vue`、`Icon.vue`、`KeysView.vue` 均 **0 / 0 / 0**；`Icon.vue` hex 1→0 为把 logo 金色星形改为 `--brand-gold` 样式类）；
   - Playwright：**73 passed / 1 skipped / 0 failed / 0 flaky**（B6b 全量 `--retries=0`，`E2E_CHANNEL=chrome`；新增 `git-badge.spec.ts` 8 例；暗/浅 V1–V24 视觉基线全部重生成，V1/V3/V4 标题栏微标人工核验通过）；
   - `coding-bench` 离线 gate：**11/11 通过**；
   - `coding-bench` 全量真实运行（11 题，模型 `deepseek-v4.1-flash-1214`）：**11/11 PASS**，promptTokens 461,135 / completionTokens 17,860 / totalTokens 478,995，cacheReadTokens 366,208（cacheHitRate **79.41%**），平均 4.82 轮、7.18 工具调用，墙钟 145.4s；基线门禁 PASS（common=7, regressions=0），但 1 条 warning：7 道旧题总 token 254,042→320,165（+26%，由轮次波动主导；同轮次单轮 token 约降 11%~12%），**baseline 未更新**；
   - 重复 A/B（旧 `a723826` vs v1 `1e109ee`，7 题 × 每边 3 次）：两边 21/21 PASS；首轮固定 prompt 每任务均下降 **1,018 tokens（均值 8,587→7,569，-11.85%）**，prompt/轮 9,625.6→8,732.9（-9.27%），total tokens/轮 9,902.7→9,012.0（-9.0%），总 token 均值 326,789→306,407（-6.2%，轮次方差大）；cacheHitRate 78.4%→79.7%。
-- 版本/发布：**0.2.0** 产物已重新构建：`release/installer/LunarGold-Setup-0.2.0.exe`（329,464,489 bytes / 314.2 MiB，未签名）、`release/installer/LunarGold-0.2.0-win-portable.zip`（382,816,444 bytes）；`release/installer/SHA256SUMS.txt` 已刷新（exe `5ef458efdc745d36c05608d9b73e7791248419133b5c25bc3ebbf83cd196812c`、zip `80cb828805731b1b3a7df06e2521c33403a982b3b8cd465030d404e24bdc16e5`）。新私有 JRE 含 `jdk.compiler@21.0.11`，unpacked 内后端 jar 与 `target/agent-gateway-1.0.0.jar` SHA256 一致。本地未见 `v0.2.0` tag，`feat/ui-redesign` 已 no-ff 合并回 `master` 但**尚未推送远程**；tag/`release.yml` 发布与 GitHub Actions 绿灯待后续确认。此前 0.1.8 用户安装版验收记录保留于历史日志。
+- 版本/发布：**0.2.1** 已完成封箱（`desktop/package.json`、`desktop/package-lock.json`、`application.yml` APP_VERSION 均为 `0.2.1`），`fix/v0.2.1-dogfooding` 已提交并以 `--no-ff` 合并到 `master`；安装包与便携包在 `master` 上用官方脚本构建到 `release/installer/`，旧 `0.2.0` 产物已清理，`SHA256SUMS.txt` 仅含 `0.2.1` 两项并恢复 Medium 完整性。**尚未推送远程**。历史 0.2.0 产物记录：`LunarGold-Setup-0.2.0.exe`（329,464,489 bytes / 314.2 MiB，未签名）、`LunarGold-0.2.0-win-portable.zip`（382,816,444 bytes），exe `5ef458efdc745d36c05608d9b73e7791248419133b5c25bc3ebbf83cd196812c`、zip `80cb828805731b1b3a7df06e2521c33403a982b3b8cd465030d404e24bdc16e5`；新私有 JRE 含 `jdk.compiler@21.0.11`。
 - 环境：后端 8080、前端 5173 当前均已停止；临时 live 后端（18080/18081 等）也已停止。
-- Git：已切回 `master` 并合并 `feat/ui-redesign`（`--no-ff`，合并信息 `merge: Lunar Gold v0.2.0 UI redesign, review loop, command policy, custom models, git integration and stress-test hardening`）；暂不推送远程。近期主要提交：
-  - `fix(agent): harden packaged JRE jdk.compiler, CRLF edit, SQLite IMMEDIATE and verify retries`（本次压测 4 项修复）
+- Git：已切回 `master` 并合并 `fix/v0.2.1-dogfooding`（`--no-ff`，合并信息 `merge: Lunar Gold v0.2.1 dogfooding fixes and UX polish`）；暂不推送远程。近期主要提交：
+  - `fix(release): v0.2.1 dogfooding fixes (MCP switch, verify deadlock, context watermark, UX polish)`（v0.2.1 九项真机精修）
+  - 历史：已合并 `feat/ui-redesign`（`--no-ff`，合并信息 `merge: Lunar Gold v0.2.0 UI redesign, review loop, command policy, custom models, git integration and stress-test hardening`）
+  - `fix(agent): harden packaged JRE jdk.compiler, CRLF edit, SQLite IMMEDIATE and verify retries`（0.2.0 压测 4 项修复）
   - `935f438` chore(release): fix installer test isolation and desktop sse smoke baseUrl
   - `8fcd900` chore(release): bump version to 0.2.0 and update README screenshots
   - `1e109ee` perf: trim repeated fixed prompt context for agent loop
@@ -32,6 +37,17 @@
 - 本分支提交：`593c112` feat(ui): polish first-screen, pet composer, settings and approval flow；`7731189` chore(ui): B0 baseline cleanup, style guard and visual baseline；`2d4cedd` feat(ui): B1 design tokens and Element Plus skin；`4862585` feat(ui): B2 shell, titlebar and sidebar；`c79e46b` feat(ui): B3 merge project explorer into sidebar；`efe35e2` style(ui): dark shell gray and content panel near-black；`c1d40e3` feat(ui): B4a settings shell with sidebar navigation；B4b 设置面板重排与桌宠气泡底色随本笔提交落盘；`56a5cc5` B5b、`11a6f99` B5c、`93a3090` B5d、`9273edd` B5e、`1c67412` B6a；B6b（工作区只读 Git 摘要 + 只读 Git 工具 + 标题栏分支微标）完成后，由 `8fcd900`、`935f438` 完成 0.2.0 版本与安装器隔离修正，再由本次压测修复提交封箱。
 
 ## 1. 近期完成（不要重做）
+
+### 2027-01-02：v0.2.1 真机 dogfooding 9 项精修（分支 fix/v0.2.1-dogfooding，已提交并 no-ff 合入 master）
+
+- **【P0】MCP 全局开关与响应包装**：`McpGlobalSwitch` 默认启用（`true`），仅显式配置关闭时为 `false`，不再依赖静态 `spring.ai.mcp.client.enabled:false`；`McpController` 的 `GET /api/mcp/status` 与 `PUT /api/mcp/enabled` 统一返回 `ApiResponse.success(...)`；`McpToolBridge` 禁用文案改为「扩展工具 (MCP) 已被禁用，请到设置页「扩展工具 (MCP)」重新启用。」；新增 `McpGlobalSwitchTest` 并更新 `CapabilityGuardControllerTest`。
+- **【P0】`requireVerify` 死锁**：`RunContext` 新增 `commandVerifiedEpoch` / `commandVerifiedAt`、`markCommandVerified`、`commandVerifyCoversLatestChange`、`isBuildOrTestCommand`；`AgentOrchestrator` 在 `run_command` 成功执行构建/测试命令后记录命令验证；`PlanEvidenceService` 认可覆盖最新变更的命令验证（收口后置 `VerifyService` 继续兜底），命令验证后再改文件仍报告过期拦截。`UpdatePlanToolTest` / `PlanEvidenceServiceTest` / `RunContextTest` 补正反用例。
+- **【P1】上下文水位 `lastPromptTokens`**：`ChatStreamBridge` 的 SSE `usage` 事件新增 `lastPromptTokens`（最近一次单次 LLM 请求输入 token，区别于整轮累计 `promptTokens`），`trace.usage` 持久化并透传到前端 `UiMessage.usage`；`ChatStreamBridgeTest` 验证多轮 ReAct 累计与最后一次输入 token 的区分。
+- **【P1】文本源码识别**：`WorkspaceFileService` 改为二进制黑名单直接拒绝、文本白名单放行（补充 `lua/ps1/bat/cmd/cjs/mjs/ftl/vm/jsp/graphql/prisma/tf/svg/kts/groovy/dart/swift/r`），未知扩展名读前 8KB 检查 NUL 字节；`assertReadableText` 与 `isLikelyText` 共用该策略；`WorkspaceFileServiceTest` 覆盖 `.lua` 读取/搜索与含 NUL 伪造二进制被拒绝。
+- **【P1】工作台胶囊迁移与滚轮横滚**：`WorkbenchDock` 顶栏移除 `WorkbenchStatusCapsule`（删除组件与旧测试，断言迁入 `ChatMessage.test.ts`）；回答底部 token 用量以 `el-tooltip` 展示本轮累计输入/输出、缓存命中率与最近单次上下文水位，仅当 `lastPromptTokens > 0 && contextWindowTokens > 0` 时计算水位百分比，杜绝累计值算出 1511%；`.wb-tabs` 支持鼠标滚轮横向滚动，`workbench-review.spec.ts` 新增多文件标签滚轮用例。
+- **【P1】AskUserCard 瘦身与双标去重**：选项标题自动剥离 `(Recommended)` / `（推荐）`，补充说明默认收起为「+ 补充说明」点击展开，收紧卡片垂直间距；`AskUserQuestionSchemaTool` / `AskUserQuestionTool` 描述与 `system-v2.md` 增加提问精炼约束（问题 ≤ 2 句、选项标题 ≤ 15 字、说明 ≤ 1 句），`index.json` SHA-256 已更新；`AskUserCard.test.ts` 补齐。
+- **【P2】时间线、表格滚动与导出 Toast**：`ExecutionTimeline` 补全 `git_status/git_diff/git_log/update_plan/ask_user_question` 中文名，静默 `update_plan` 内部「计划完成证据不满足」重试（未知系统异常仍展示）；`markdownSegments` 以 `.md-table-wrap` 包裹表格，样式确保仅表格自身横向滚动；`AppLayout` 导出 Markdown 成功/失败弹出 `ElMessage`；对应 Vitest 与 Playwright 用例同步。
+- **验证**：后端完整 `mvn test` **1373 tests / 0 failures / 0 errors / 14 skipped**；`EvalGate`、`RuntimeEvalGate` 均通过；前端 `npm run build` 通过；Vitest **34 files / 253 passed**；Playwright 全量 **73 passed / 1 skipped**；`styleGuard` 基线仅移除已删组件全零条目（无上升）；暗/浅视觉基线重生成（V17 改名 `V17-usage-tooltip`）；`docs/images/workbench-review.png` 替换为新版暗色 V14 截图。
 
 ### 2027-01-01：大仓库压测 4 项生产级修复与 0.2.0 复验（分支 feat/ui-redesign，已提交并 no-ff 合入 master）
 
@@ -255,7 +271,7 @@
 - 后端全量回归：`mvn test`（审批测试已改为无超时路径，不再需要排除）
   - 评测门禁：`mvn -q "-Dtest=EvalGate,RuntimeEvalGate" test`（Surefire 默认 `*Test` 不匹配 `*Gate`）
   - 定向回归命令集合见 `docs/worklog.md` / `docs/TESTING.md`；SQLite 相关验收（`FlywaySqliteBaselineAcceptanceTest` / `RestartRecoveryAndMultiInstanceAcceptanceTest` / `DbLifecycleManagerTest`）全部使用临时 SQLite 文件，离线可跑，不再需要 `DESKTOP_PG_RUNTIME`。
-- 前端：`npm.cmd run test -- --run`（当前 35 files / 247 passed）、`npm.cmd run build`；Playwright：`E2E_CHANNEL=chrome npx playwright test`（当前 73 passed / 1 skipped）。
+- 前端：`npm.cmd run test -- --run`（当前 34 files / 253 passed）、`npm.cmd run build`；Playwright：`E2E_CHANNEL=chrome npx playwright test`（当前 73 passed / 1 skipped；新增滚轮用例后 `workbench-review.spec.ts` 6/6 通过）。
 
 ## 4. 关键约束与已知踩坑（仍生效）
 

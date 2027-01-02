@@ -737,6 +737,41 @@ class WorkspaceFileServiceTest {
         assertEquals("a\r\nb\r\n---\r\na\r\nb\r\n", Files.readString(file));
     }
 
+    @Test
+    void lua文本源码可正常读取与搜索() throws Exception {
+        Files.writeString(workspace.resolve("init.lua"), "local needle = 1\nreturn needle\n");
+
+        String text = service.readFile(workspace.toString(), "init.lua");
+
+        assertEquals("local needle = 1\nreturn needle\n", text);
+        List<WorkspaceFileService.SearchHit> hits =
+                service.searchInFiles(workspace.toString(), "needle", null, false);
+        assertEquals(2, hits.size());
+    }
+
+    @Test
+    void 未知扩展名含NUL的伪造二进制被拒绝且搜索跳过() throws Exception {
+        Files.write(workspace.resolve("fake.bar"), new byte[]{'a', 0, 'b', 'c'});
+        Files.writeString(workspace.resolve("real.bar"), "plain text needle\n");
+
+        assertThrows(BusinessException.class,
+                () -> service.readFile(workspace.toString(), "fake.bar"));
+        assertEquals("plain text needle\n",
+                service.readFile(workspace.toString(), "real.bar"));
+        List<WorkspaceFileService.SearchHit> hits =
+                service.searchInFiles(workspace.toString(), "needle", null, false);
+        assertEquals(1, hits.size());
+        assertEquals("real.bar", hits.get(0).file());
+    }
+
+    @Test
+    void 已知二进制扩展名即使看似文本也被拒绝() throws Exception {
+        Files.writeString(workspace.resolve("image.png"), "not really png");
+
+        assertThrows(BusinessException.class,
+                () -> service.readFile(workspace.toString(), "image.png"));
+    }
+
     private boolean createLink(Path link, Path target) {
         try {
             Files.createSymbolicLink(link, target);

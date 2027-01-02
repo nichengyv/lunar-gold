@@ -4,6 +4,7 @@ import {
   buildExecutionGroups,
   commandPurpose,
   currentActionText,
+  isInternalPlanEvidenceRetry,
   readRangeLabel,
   settleRunningTools,
   toolGroupLabel
@@ -62,6 +63,32 @@ describe('命令目的与分组文案', () => {
     expect(pair[0].items).toHaveLength(1);
     expect(pair[0].items[0].kind).toBe('tool-group');
     expect(toolGroupLabel(pair[0].items[0])).toBe('执行 2 条命令');
+  });
+});
+
+describe('内部计划校验重试静默消化', () => {
+  it('update_plan 因计划完成证据不满足被打回时不进入时间线', () => {
+    const retry = { ...tool('update_plan', 'error'), error: '计划完成证据不满足：步骤 2 需要验证' };
+    expect(isInternalPlanEvidenceRetry(retry)).toBe(true);
+    const groups = buildExecutionGroups({
+      tools: [
+        retry,
+        tool('read_file', 'success', '{"path":"a.java"}')
+      ]
+    });
+    const names = groups[0].items.flatMap((item) => item.kind === 'tool' ? [item.tool?.name] : (item.tools ?? []).map((t) => t.name));
+    expect(names).not.toContain('update_plan');
+    expect(names).toContain('read_file');
+  });
+
+  it('未知系统异常的 update_plan 仍保留在时间线中可见', () => {
+    const boom = { ...tool('update_plan', 'error'), error: 'NullPointerException: boom' };
+    expect(isInternalPlanEvidenceRetry(boom)).toBe(false);
+    const groups = buildExecutionGroups({
+      tools: [boom]
+    });
+    const names = groups[0].items.flatMap((item) => item.kind === 'tool' ? [item.tool?.name] : (item.tools ?? []).map((t) => t.name));
+    expect(names).toContain('update_plan');
   });
 });
 

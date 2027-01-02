@@ -1075,10 +1075,16 @@ function onSessionCommand(command: string, id: number, title?: string) {
   else if (command === 'delete') onDeleteSession(id);
   else if (command === 'export') {
     if (id !== chat.currentSessionId || chat.isProcessing) return;
-    const resolved = resolveSessionTitle(title, id);
-    const now = new Date();
-    const md = buildSessionMarkdown(resolved, chat.messages, now);
-    downloadMarkdown(exportFileName(resolved, now), md);
+    try {
+      const resolved = resolveSessionTitle(title, id);
+      const now = new Date();
+      const md = buildSessionMarkdown(resolved, chat.messages, now);
+      const fileName = exportFileName(resolved, now);
+      downloadMarkdown(fileName, md);
+      ElMessage.success('已导出为 Markdown：' + fileName);
+    } catch (e) {
+      ElMessage.error('导出 Markdown 失败：' + (e instanceof Error && e.message ? e.message : '请稍后重试'));
+    }
   }
 }
 

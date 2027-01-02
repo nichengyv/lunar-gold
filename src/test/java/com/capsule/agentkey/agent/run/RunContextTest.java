@@ -153,6 +153,43 @@ class RunContextTest {
     }
 
     @Test
+    void 命令验证覆盖最新变更后可被计划证据认可且新变更会失效() {
+        RunContext ctx = context(null, new ArrayList<>());
+        assertFalse(ctx.verifyCoversLatestChange());
+        assertEquals(-1, ctx.commandVerifiedEpoch());
+        assertEquals(0, ctx.commandVerifiedAt());
+
+        ctx.bumpChangeEpoch();
+        ctx.markCommandVerified(12345L);
+        assertTrue(ctx.commandVerifyCoversLatestChange());
+        assertTrue(ctx.verifyCoversLatestChange());
+        assertEquals(12345L, ctx.commandVerifiedAt());
+
+        ctx.bumpChangeEpoch();
+        assertFalse(ctx.commandVerifyCoversLatestChange());
+        assertFalse(ctx.verifyCoversLatestChange());
+    }
+
+    @Test
+    void 识别常见构建与测试命令而拒绝普通命令() {
+        assertTrue(RunContext.isBuildOrTestCommand("mvn compile"));
+        assertTrue(RunContext.isBuildOrTestCommand("mvn -q test"));
+        assertTrue(RunContext.isBuildOrTestCommand("mvn clean package -DskipTests"));
+        assertTrue(RunContext.isBuildOrTestCommand("gradle build"));
+        assertTrue(RunContext.isBuildOrTestCommand("./gradlew test"));
+        assertTrue(RunContext.isBuildOrTestCommand("npm run build"));
+        assertTrue(RunContext.isBuildOrTestCommand("npm test"));
+        assertTrue(RunContext.isBuildOrTestCommand("pytest -q"));
+        assertTrue(RunContext.isBuildOrTestCommand("go test ./..."));
+        assertTrue(RunContext.isBuildOrTestCommand("cargo check"));
+        assertTrue(RunContext.isBuildOrTestCommand("tsc --noEmit"));
+        assertTrue(RunContext.isBuildOrTestCommand("cd frontend && npm run test"));
+        assertFalse(RunContext.isBuildOrTestCommand("git status"));
+        assertFalse(RunContext.isBuildOrTestCommand("dir src"));
+        assertFalse(RunContext.isBuildOrTestCommand(null));
+    }
+
+    @Test
     void 任务契约按归一化路径保存且默认不存在() {
         RunContext ctx = context(null, new ArrayList<>());
         assertFalse(ctx.hasTaskContract());

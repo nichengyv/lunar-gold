@@ -41,6 +41,9 @@ import java.util.function.BooleanSupplier;
  *   <li>用户通过 {@code POST /api/agent/runs/{runId}/answer} 回答后恢复</li>
  * </ol>
  *
+ * <p>提示词约束：提问务必精炼（问题不超过 2 句，选项标题不超过 15 字，选项说明不超过 1 句），
+ * 避免打断用户阅读节奏和卡片过高。</p>
+ *
  * <p>设计约束（和 DeepSeek Harness 同方向）：</p>
  * <ul>
  *   <li>不支持子 agent 调用——只由 root agent 使用</li>

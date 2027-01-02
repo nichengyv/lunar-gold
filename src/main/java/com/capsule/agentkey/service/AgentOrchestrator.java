@@ -787,6 +787,13 @@ public class AgentOrchestrator {
                     // 立刻能看出旧验证不再覆盖最新文件
                     runContext.bumpChangeEpoch();
                 }
+                // R7c 死锁修复：模型在最新文件变更之后自己通过 run_command 成功执行了
+                // 构建/测试命令（退出码 0），记录一次有效命令验证，使 update_plan 的
+                // requireVerify 契约认可模型已完成编译/测试；收口后置 VerifyService 仍照常兜底。
+                if (result.isSuccess() && "run_command".equals(toolName)
+                        && isBuildOrTestCommand(arguments)) {
+                    runContext.markCommandVerified(System.currentTimeMillis());
+                }
                 for (com.capsule.agentkey.tool.FileChange change : fileChanges) {
                     callback.onFileChange(change);
                 }
@@ -1056,6 +1063,19 @@ public class AgentOrchestrator {
     /** P0-2b：慢验证节流判定。上次失败时不节流，保证模型能拿到修复反馈。 */
     static boolean shouldThrottleRoundVerify(long lastVerifyCostMs, boolean lastVerifyFailed) {
         return lastVerifyCostMs > VERIFY_ROUND_THROTTLE_MS && !lastVerifyFailed;
+    }
+
+    /** 从 run_command 参数里提取命令并判断是否属于构建/测试验证命令 */
+    private boolean isBuildOrTestCommand(String arguments) {
+        if (arguments == null || arguments.isBlank()) {
+            return false;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode node = mapper.readTree(arguments);
+            return RunContext.isBuildOrTestCommand(node.path("command").asText(""));
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** P5-06：执行一次项目验证；任何异常都降级为 UNAVAILABLE，并始终推送 onVerify */
